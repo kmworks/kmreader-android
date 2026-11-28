@@ -114,6 +114,14 @@ class SseContentSync @Inject constructor(
             val parsed = runCatching { parser.parse(event) }.getOrNull() ?: return@collect
             if (parsed.coverDtoIds.isNotEmpty()) refreshCovers(event, parsed)
             val change = parsed.change ?: return@collect
+            // A library change is configuration, not a row. The screens that cache the library list (browse scope,
+            // download filters, stats, tracker settings, media management) listen for this kind by name, and the
+            // screens that observe changes reload on anything they cannot patch — so it is forwarded as itself
+            // instead of being folded into the batched reload below (carrierOf has no carrier for it).
+            if (change is ContentChange.Libraries) {
+                contentChangeBus.notify(change, fromSse = true)
+                return@collect
+            }
             mutex.withLock { accumulate(change) }
             flushSignal.trySend(Unit)
         }
