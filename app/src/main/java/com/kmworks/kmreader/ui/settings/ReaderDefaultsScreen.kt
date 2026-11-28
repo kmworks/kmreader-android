@@ -206,13 +206,18 @@ fun ReaderDefaultsScreen(
                     title = stringResource(R.string.reader_upscale_title),
                     footer = stringResource(R.string.reader_upscale_hint),
                 ) {
-                    SettingsPickerRow(
-                        title = stringResource(R.string.reader_upscale_mode_title),
-                        selectedLabel = stringResource(divinaSettings.upscale.mode.labelRes),
-                        options = UpscaleMode.entries.map { it to stringResource(it.labelRes) },
-                        onSelect = { mode ->
+                    // Off/auto is a binary choice, so the defaults page shows a switch instead of
+                    // a two-item picker: on stores Auto (the only enabled trigger), off stores Off.
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.reader_upscale_enable),
+                        checked = divinaSettings.upscale.mode == UpscaleMode.Auto,
+                        onCheckedChange = { enabled ->
                             readerSettingsViewModel.update {
-                                it.copy(upscale = it.upscale.copy(mode = mode))
+                                it.copy(
+                                    upscale = it.upscale.copy(
+                                        mode = if (enabled) UpscaleMode.Auto else UpscaleMode.Off,
+                                    ),
+                                )
                             }
                         },
                         icon = Icons.Outlined.PhotoFilter,
