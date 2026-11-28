@@ -10,7 +10,8 @@ import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.ServerInstance
-import com.kmworks.kmreader.core.network.awaitResponse
+import com.kmworks.kmreader.core.network.SessionTokenStore
+import com.kmworks.kmreader.core.network.awaitRawResponse
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
@@ -32,6 +33,7 @@ import retrofit2.HttpException
 @HiltViewModel
 class ServerEditViewModel @Inject constructor(
     private val configStore: ServerConfigStore,
+    private val sessionTokens: SessionTokenStore,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -107,7 +109,14 @@ class ServerEditViewModel @Inject constructor(
         _state.update { it.copy(verifying = true, error = null) }
         viewModelScope.launch {
             try {
-                val user = ApiClients(config).currentUser.getCurrentUser().awaitResponse()
+                val response = ApiClients(config).currentUser.getCurrentUser().awaitRawResponse()
+                if (!response.isSuccessful) throw HttpException(response)
+                val user = response.body() ?: throw HttpException(response)
+                // The validation round-trip also hands back this host's session token: keep it for the
+                // address being validated, even when it is only a backup that never became active.
+                response.headers()[ApiClients.SESSION_TOKEN_HEADER]
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { sessionTokens.set(config.sessionIdentity, it) }
                 _state.update {
                     it.copy(
                         verifying = false,
@@ -157,6 +166,8 @@ class ServerEditViewModel @Inject constructor(
             val wasActive = active != null &&
                 active.normalizedBaseUrl == original.normalizedBaseUrl &&
                 active.username == original.username
+            // A replaced credential invalidates whatever token the old credential earned.
+            if (state.credentialsChanged) sessionTokens.clear(original.sessionIdentity)
             configStore.updateInstance(updated)
             if (wasActive) {
                 // The stale cover-id cache must not be reused after credential changes

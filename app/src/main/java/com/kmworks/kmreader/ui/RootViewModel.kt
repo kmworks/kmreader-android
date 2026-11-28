@@ -11,6 +11,7 @@ import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.network.SessionTokenStore
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.core.sse.SseConnectionState
 import com.kmworks.kmreader.core.sse.SseContentSync
@@ -48,6 +49,7 @@ class RootViewModel @Inject constructor(
     private val detailRepository: DetailRepository,
     private val downloadRepository: DownloadRepository,
     private val serverReachability: ServerReachability,
+    private val sessionTokens: SessionTokenStore,
 ) : ViewModel() {
 
     val config: StateFlow<ServerConfig?> = configStore.config
@@ -162,6 +164,13 @@ class RootViewModel @Inject constructor(
     /** Logout: clear the active session key but keep saved instance rows (mirrors the iOS default logout; you can switch back afterwards). */
     fun logout() {
         val clients = sessionManager.clients.value
+        // The session token belongs to the session that is ending: drop it with the credential so the
+        // next sign-in never rides on a token the server may still consider valid (iOS logout does the
+        // same). Saved instances keep their own tokens keyed by host + account.
+        val identity = clients?.config?.sessionIdentity.orEmpty()
+        // Stop accepting token writes from the session that is ending before the config clears:
+        // an in-flight response must not restore a token the user just signed out of.
+        sessionTokens.setActive("")
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 clients?.serverApi?.logout()?.execute()
@@ -169,7 +178,10 @@ class RootViewModel @Inject constructor(
                 // fire-and-forget: a failure does not block the local logout
             }
         }
-        viewModelScope.launch { configStore.clearActiveSession() }
+        viewModelScope.launch {
+            if (identity.isNotEmpty()) sessionTokens.clear(identity)
+            configStore.clearActiveSession()
+        }
         // The session ends here: drop the resume cursor too, so the next sign-in starts from a live stream instead of
         // replaying events addressed to the account that just left (iOS resets it on explicit logout the same way).
         sseService.stop(preserveCursor = false)

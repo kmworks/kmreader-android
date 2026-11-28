@@ -33,6 +33,9 @@ data class ServerInstance(
             runCatching { java.net.URI(normalizedBaseUrl).host }.getOrNull() ?: normalizedBaseUrl
         }
 
+    /** Host + account identity of this instance's Komga session token (see [ServerConfig.sessionIdentity]). */
+    val sessionIdentity: String get() = "$normalizedBaseUrl#$username"
+
     /** Convert to the active session configuration (written back to the ServerConfig single-value keys). */
     fun toConfig(): ServerConfig = ServerConfig(
         baseUrl = normalizedBaseUrl,

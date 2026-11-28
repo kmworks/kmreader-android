@@ -30,6 +30,15 @@ data class ServerConfig(
      * Used to namespace on-disk caches per server account, so it must never include credentials.
      */
     val cacheNamespace: String get() = "$normalizedBaseUrl#$username"
+
+    /**
+     * Host + account identity of the Komga session token (`X-Auth-Token`).
+     *
+     * Deliberately the same shape as [cacheNamespace] but kept separate: a session token is only
+     * valid on the host that issued it, so this must keep naming the actual address even if the
+     * cache identity later stops depending on a single endpoint.
+     */
+    val sessionIdentity: String get() = "$normalizedBaseUrl#$username"
 }
 
 /**
