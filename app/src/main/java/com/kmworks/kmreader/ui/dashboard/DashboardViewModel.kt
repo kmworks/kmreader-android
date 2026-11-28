@@ -213,12 +213,12 @@ class DashboardViewModel @Inject constructor(
         // the read-lists-in-progress strip, neither of which is a paged feed.
         SseEventKind.Series -> AffectedSections(SERIES_SECTIONS)
         SseEventKind.Book -> AffectedSections(BOOK_AND_SERIES_SECTIONS)
-        // Progress moves the continuation strip too, and the strip is a client-side join rather than a paged feed,
-        // so it is refreshed on its own. iOS posts every read-progress event through postReadStatusChanged →
-        // readStatusSections, which also carries the series strips: a completion flips their all-read badge.
-        // The SSE payload carries no progress value, so the recently added/released cards (which render progress
-        // and completion) cannot be patched here and are re-read with the rest of the affected set.
-        SseEventKind.ReadProgress -> AffectedSections(READ_STATUS_SECTIONS + READ_STATE_CARD_SECTIONS, lists = true)
+        // The same membership change the local channel takes a full reload for (see sectionsForChange): a book
+        // enters keepReading, leaves it for recentlyReadBooks, moves the onDeck pointer to the next book of its
+        // series. A windowed re-read cannot see a row enter or leave, which is why these sections never moved.
+        // iOS posts every read-progress event through postReadStatusChanged → readStatusSections for the same
+        // reason; the 5 s window below collapses a reading session's page-by-page reports into one reload.
+        SseEventKind.ReadProgress -> null
         SseEventKind.Collection, SseEventKind.ReadList -> AffectedSections(lists = true)
         else -> null
     }
@@ -239,21 +239,21 @@ class DashboardViewModel @Inject constructor(
         is ContentChange.Books -> when (change.kind) {
             // Rows appearing or disappearing can add or drop a whole section: only a full reload knows that.
             ContentChangeKind.Created, ContentChangeKind.Deleted -> null
-            // A read-state flip moves the read-state lists and the series strips (their all-read badge); a progress
-            // change carries the same set, mirroring iOS. The continuation strip is built from progress and is
-            // refreshed as a list either way.
-            ContentChangeKind.ReadStateChanged -> AffectedSections(READ_STATUS_SECTIONS, lists = true)
-            // Same set as a read-state flip: iOS posts progress through readStatusSections too (a completion
-            // changes the series badge without being distinguishable from raw progress here).
-            ContentChangeKind.ProgressChanged -> AffectedSections(READ_STATUS_SECTIONS, lists = true)
+            // A read-state flip or a progress report is a membership change, not a field change: the book leaves
+            // keepReading, appears in recentlyReadBooks, and onDeck moves to the next book of its series. A
+            // windowed re-read of those sections only re-reads the rows already on screen, so it cannot observe a
+            // row entering or leaving — the sections stayed exactly as they were. iOS re-reads the whole
+            // read-status set for the same reason; taking the full reload here is that request, and it also
+            // refreshes the continuation strip the read state feeds.
+            ContentChangeKind.ReadStateChanged, ContentChangeKind.ProgressChanged -> null
+            // Metadata does not move a book between sections: patch/re-read the rows in place.
             else -> AffectedSections(BOOK_AND_SERIES_SECTIONS)
         }
         is ContentChange.Series -> when (change.kind) {
             ContentChangeKind.Created, ContentChangeKind.Deleted -> null
-            ContentChangeKind.ReadStateChanged -> AffectedSections(READ_STATUS_SECTIONS, lists = true)
-            // Same set as a read-state flip: iOS posts progress through readStatusSections too (a completion
-            // changes the series badge without being distinguishable from raw progress here).
-            ContentChangeKind.ProgressChanged -> AffectedSections(READ_STATUS_SECTIONS, lists = true)
+            // Same reasoning as the book case: marking a series read/unread moves every book it holds between the
+            // read-state sections, so only a full reload sees the new membership.
+            ContentChangeKind.ReadStateChanged, ContentChangeKind.ProgressChanged -> null
             else -> AffectedSections(SERIES_SECTIONS)
         }
         // A collection / read list edit moves the strip only, and the dashboard does not show smart lists at all.
@@ -1355,15 +1355,10 @@ class DashboardViewModel @Inject constructor(
         )
 
         /**
-         * Sections a read-progress or read-state change can move: the read-state lists plus the series strips,
-         * whose cards carry an "all read" badge (unreadCount == 0) that a completion flips. iOS posts every
-         * read-progress event through `postReadStatusChanged` with `readStatusSections`
-         * (`readingProgressSections ∪ seriesContentSections`), so both event kinds share this set; the
-         * readListsInProgress strip rides along as a list refresh.
+         * Book strips whose cards render read progress / completion without being part of the read-state set.
+         * Patched in place by [patchRecentCards] for a local write; the SSE payload carries no values, so a remote
+         * event takes the full reload instead.
          */
-        val READ_STATUS_SECTIONS = setOf("keepReading", "onDeck", "recentlyReadBooks") + SERIES_SECTIONS
-
-        /** Book strips whose cards render read progress / completion without being part of the read-state set. */
         val READ_STATE_CARD_SECTIONS = setOf("recentlyAddedBooks", "recentlyReleasedBooks")
 
         /** Event kinds that trigger a dashboard refresh. */
