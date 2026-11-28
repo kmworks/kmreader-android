@@ -279,17 +279,26 @@ ncnn::Mat make_tile(const unsigned char* rgba, int stride, int w, int h,
  * driver-corrupted tile becomes a "flower screen" that then gets cached as a valid PNG.
  */
 bool write_tile(const ncnn::Mat& out_tile, unsigned char* rgba, int stride,
-                int dx, int dy, int w, int h) {
+                int dx, int dy, int w, int h, int write_from, int write_to) {
     // No output crop: the network's valid convolutions already consume the padding. Feeding a
     // (tile + 2*7) input yields exactly a (2*tile) output whose pixels correspond 1:1 to the
     // tile — see expected geometry in process_tile().
+    //
+    // [write_from, write_to) clips which destination rows this tile may commit, in the same
+    // coordinate space as dy. Bands compute a lifted region but only the rows they own may reach
+    // the bitmap: the lifted rows outside that window were computed against a clamp at the band
+    // edge, and committing them would overwrite a neighbour's correctly computed seam rows with
+    // duplicated edge content. Rows outside the window are still range-checked — a non-finite
+    // value anywhere means the run is broken, and half a page must not be cached as valid.
     const int sx = 0;
     const int sy = 0;
     const float* r = out_tile.channel(0).row(sy) + sx;
     const float* g = out_tile.channel(1).row(sy) + sx;
     const float* b = out_tile.channel(2).row(sy) + sx;
     for (int y = 0; y < h; y++) {
-        unsigned char* p = rgba + (size_t)(dy + y) * stride + (size_t)dx * 4;
+        const int row = dy + y;
+        const bool commit = row >= write_from && row < write_to;
+        unsigned char* p = commit ? rgba + (size_t)row * stride + (size_t)dx * 4 : nullptr;
         for (int x = 0; x < w; x++) {
             if (!std::isfinite(r[x]) || !std::isfinite(g[x]) || !std::isfinite(b[x]) ||
                 std::fabs(r[x]) > kMaxNetworkOutput ||
@@ -297,11 +306,13 @@ bool write_tile(const ncnn::Mat& out_tile, unsigned char* rgba, int stride,
                 std::fabs(b[x]) > kMaxNetworkOutput) {
                 return false;
             }
-            p[0] = to_u8(r[x]);
-            p[1] = to_u8(g[x]);
-            p[2] = to_u8(b[x]);
-            p[3] = 255;
-            p += 4;
+            if (commit) {
+                p[0] = to_u8(r[x]);
+                p[1] = to_u8(g[x]);
+                p[2] = to_u8(b[x]);
+                p[3] = 255;
+                p += 4;
+            }
         }
         r += out_tile.w;
         g += out_tile.w;
@@ -511,7 +522,8 @@ struct TileTiming {
 bool process_tile(Waifu2xContext* ctx,
                   const unsigned char* in, int in_stride, int w, int h,
                   unsigned char* out, int out_stride,
-                  int xi0, int yi0, int xi1, int yi1, TileTiming& timing) {
+                  int xi0, int yi0, int xi1, int yi1, int write_from, int write_to,
+                  TileTiming& timing) {
     using clock = std::chrono::steady_clock;
 
     const auto c0 = clock::now();
@@ -559,7 +571,8 @@ bool process_tile(Waifu2xContext* ctx,
     const auto w0 = clock::now();
     if (!write_tile(out_tile, out, out_stride,
                     xi0 * kScale, yi0 * kScale,
-                    (xi1 - xi0) * kScale, (yi1 - yi0) * kScale)) {
+                    (xi1 - xi0) * kScale, (yi1 - yi0) * kScale,
+                    write_from, write_to)) {
         set_error("non-finite network output in tile at (%d,%d)", xi0, yi0);
         return false;
     }
@@ -574,6 +587,7 @@ bool process_tile(Waifu2xContext* ctx,
  */
 bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                int w, int h, unsigned char* rgba_out, int out_stride,
+               int write_from, int write_to,
                TileTiming& timing, int& tiles, unsigned long long run_generation) {
     using clock = std::chrono::steady_clock;
     if (!wait_for_host(run_generation)) {
@@ -808,17 +822,22 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 set_error("fused: unexpected download page %dx%dx%d", page.w, page.h, page.c);
                 ok = false;
             } else {
-                for (int y = 0; y < out_h; y++) {
+                // Only the rows this band owns reach the bitmap; the rest of the lifted region is
+                // context for the network, not output (see write_tile).
+                const int copy_from = std::max(0, write_from);
+                const int copy_to = std::min(out_h, write_to);
+                for (int y = copy_from; y < copy_to; y++) {
                     std::memcpy(rgba_out + static_cast<size_t>(y) * out_stride, page.row(y),
                                 static_cast<size_t>(dstw_px) * 4);
                 }
-                // The postproc shader writes alpha 0 for a non-finite network value. Scan the real
-                // page area (row padding is not written) before this result can reach the cache.
+                // The postproc shader writes alpha 0 for a non-finite network value. Scan the rows
+                // this band just committed (the rest of the band's lifted region was not written,
+                // so its alpha is whatever the previous owner left there).
                 const int real_w = w * kScale;
                 bool opaque = true;
                 int bad_x = -1;
                 int bad_y = -1;
-                for (int y = 0; y < out_h && opaque; y++) {
+                for (int y = copy_from; y < copy_to && opaque; y++) {
                     const unsigned char* row = rgba_out + static_cast<size_t>(y) * out_stride;
                     for (int x = 0; x < real_w; x++) {
                         if (row[x * 4 + 3] != 255) {
@@ -873,13 +892,14 @@ bool load_and_verify(Waifu2xContext* ctx, bool fp16) {
  * any size process() admits.
  */
 bool run_staged_band(Waifu2xContext* ctx, const unsigned char* in, int in_stride, int w, int h,
-                     unsigned char* out, int out_stride, TileTiming& timing, int& tiles,
-                     unsigned long long run_generation) {
+                     unsigned char* out, int out_stride, int write_from, int write_to,
+                     TileTiming& timing, int& tiles, unsigned long long run_generation) {
     for (int yi = 0; yi < h; yi += kTileSize) {
         const int yi1 = std::min(h, yi + kTileSize);
         for (int xi = 0; xi < w; xi += kTileSize) {
             const int xi1 = std::min(w, xi + kTileSize);
-            if (!process_tile(ctx, in, in_stride, w, h, out, out_stride, xi, yi, xi1, yi1, timing)) {
+            if (!process_tile(ctx, in, in_stride, w, h, out, out_stride, xi, yi, xi1, yi1,
+                              write_from, write_to, timing)) {
                 return false;
             }
             tiles++;
@@ -931,10 +951,13 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 
     // A page taller than one fused pass is split into vertical bands, each with its own source
     // upload and 2x destination page in VRAM. A band also lifts kPrepadding source rows above and
-    // below itself and writes the whole lifted region, so the rows at a seam are computed twice:
-    // first clamped at the band edge, then again by the neighbour that actually has the context the
-    // network needs. The later write wins, so no seam is left behind — only the page's own top and
-    // bottom rows are ever clamped for real.
+    // below itself, because the network needs those rows as receptive-field context at a seam —
+    // but only the rows the band owns are ever written back. Committing the lifted rows too would
+    // hand the seam to whichever band ran last, and that band computed the overlap against a clamp
+    // at its own edge: 7 source rows of duplicated edge content per seam, i.e. a smear line. With
+    // a core-only window every committed row was computed with real context on both sides; the
+    // only clamped rows left are the page's own top and bottom. It also makes the write order
+    // irrelevant, so bands cannot race each other.
     const bool banded = out_h > kMaxPassOutputEdge;
     const int band_rows = banded ? kBandSourceRows : h;
 
@@ -943,13 +966,16 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
         const int by0 = std::max(0, y0 - kPrepadding);
         const int by1 = std::min(h, y1 + kPrepadding);
         const int band_h = by1 - by0;
+        // Output rows this band may commit, relative to band_out (which starts at by0 * 2).
+        const int write_from = (y0 - by0) * kScale;
+        const int write_to = (y1 - by0) * kScale;
         const unsigned char* band_in = rgba_in + static_cast<size_t>(by0) * in_stride;
         unsigned char* band_out = rgba_out + static_cast<size_t>(by0) * kScale * out_stride;
 
         bool band_ok = false;
         if (ctx->fused) {
-            if (run_fused(ctx, band_in, in_stride, w, band_h, band_out, out_stride, timing, tiles,
-                          run_generation)) {
+            if (run_fused(ctx, band_in, in_stride, w, band_h, band_out, out_stride, write_from,
+                          write_to, timing, tiles, run_generation)) {
                 band_ok = true;
                 fused_bands++;
             } else {
@@ -969,8 +995,8 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
             }
         }
         if (!band_ok) {
-            if (!run_staged_band(ctx, band_in, in_stride, w, band_h, band_out, out_stride, timing,
-                                 tiles, run_generation)) {
+            if (!run_staged_band(ctx, band_in, in_stride, w, band_h, band_out, out_stride,
+                                 write_from, write_to, timing, tiles, run_generation)) {
                 return false;
             }
             staged_bands++;
