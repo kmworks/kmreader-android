@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +88,12 @@ internal data class SettingsRow(
     val onClick: (() -> Unit)? = null,
     /** Marked in the hub when the split layout already shows this row's page in the detail pane. */
     val selected: Boolean = false,
+    /**
+     * Draw the iOS `SettingsBadgeRow` activity dot before [value]: an 8 dp dot in the value's own tone, the
+     * "that page has something running" mark iOS puts beside its server row's task count. A plain value alone
+     * reads as a static fact, so only the live count earns the dot.
+     */
+    val valueDot: Boolean = false,
 )
 
 /** A titled group of rows rendered as one rounded card. */
@@ -174,34 +182,54 @@ private fun SettingsRowContent(row: SettingsRow) {
             // A navigating row can also carry a value (the server row badges the live task-queue count): keep its
             // chevron, as iOS does with a badge beside the disclosure indicator, instead of dropping the affordance.
             value != null && row.onClick != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 180.dp),
-                )
+                SettingsValueText(value, row.valueDot)
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            value != null -> Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 180.dp),
-            )
+            value != null -> SettingsValueText(value, row.valueDot)
             row.onClick != null -> Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+/**
+ * Trailing value of a settings row: the number alone, or preceded by the iOS `SettingsBadgeRow` activity dot.
+ *
+ * The dot borrows the text's own tone instead of an accent because it is not a status color — it says "that page
+ * has something running", which is exactly what iOS marks beside its server row's count, and iOS draws it at
+ * 8 pt with 4 pt of air before the label.
+ */
+@Composable
+private fun SettingsValueText(value: String, dot: Boolean) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (dot) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant, CircleShape),
+            )
+        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // iOS weights the whole badge (dot and label together) semibold; the dot is what marks a row as a live
+            // badge rather than a static value like the server address.
+            fontWeight = if (dot) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 180.dp),
+        )
     }
 }
 

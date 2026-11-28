@@ -464,8 +464,10 @@ private fun settingsGroups(
                         icon = Icons.Outlined.AdminPanelSettings,
                         accent = SettingsAccent.Gray,
                         // The task queue badge iOS puts on its server row: it is the only thing that says the server
-                        // is busy without opening the page, and it updates itself from the stream.
+                        // is busy without opening the page, and it updates itself from the stream. iOS draws it as a
+                        // dot beside the count, so take the dot too rather than a bare number.
                         value = taskQueueCount?.toString(),
+                        valueDot = taskQueueCount != null,
                         selected = selectedPage == SettingsPage.Server,
                         onClick = { navigate(SettingsPage.Server) },
                     ),
