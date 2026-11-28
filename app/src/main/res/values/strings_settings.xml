@@ -117,7 +117,6 @@
     <string name="server_edit_credentials_changed">The address or credentials changed; validate the connection before saving</string>
     <string name="server_edit_display_name">Display Name</string>
     <string name="server_edit_display_name_hint">The server URL is used when left empty</string>
-    <string name="server_edit_server_url">Server URL</string>
     <string name="server_edit_auth_method">Authentication Method</string>
     <string name="server_username">Username</string>
     <string name="server_password">Password</string>
@@ -126,6 +125,25 @@
     <string name="server_admin_suffix">(Admin)</string>
     <string name="server_error_invalid_credentials">Invalid credentials</string>
     <string name="server_error_unreachable">Unable to connect to the server</string>
+
+    <!-- Multiple addresses for one server (mirrors iOS multiple endpoints) -->
+    <string name="server_endpoints_title">Server Addresses</string>
+    <string name="server_endpoints_hint">The selected address is used first; the others are tried in order when it fails.</string>
+    <string name="server_endpoint_label">Label</string>
+    <string name="server_endpoint_url">Address</string>
+    <string name="server_endpoint_add">Add Address</string>
+    <string name="server_endpoint_remove">Remove</string>
+    <string name="server_endpoint_move_up">Move Up</string>
+    <string name="server_endpoint_move_down">Move Down</string>
+    <string name="server_endpoint_active">Selected</string>
+    <string name="server_endpoint_current">In use</string>
+    <string name="server_endpoints_duplicate">Two addresses are the same; each address can appear only once</string>
+    <string name="server_endpoints_count">%1$d addresses</string>
+    <string name="server_endpoint_switched">Switched to %1$s</string>
+    <string name="server_endpoint_status_ms">%1$d ms</string>
+    <string name="server_endpoint_status_unauthorized">Sign-in refused</string>
+    <string name="server_endpoint_status_unreachable">Unreachable</string>
+    <string name="server_endpoint_status_checking">Checking…</string>
 
     <!-- Cache settings -->
     <string name="settings_cache_page">Page Images</string>

@@ -117,7 +117,6 @@
     <string name="server_edit_credentials_changed">地址或憑據已修改，儲存前需要驗證連線</string>
     <string name="server_edit_display_name">顯示名稱</string>
     <string name="server_edit_display_name_hint">留空時使用伺服器地址顯示</string>
-    <string name="server_edit_server_url">伺服器地址</string>
     <string name="server_edit_auth_method">認證方式</string>
     <string name="server_username">使用者名稱</string>
     <string name="server_password">密碼</string>
@@ -126,6 +125,25 @@
     <string name="server_admin_suffix">（管理員）</string>
     <string name="server_error_invalid_credentials">憑據無效</string>
     <string name="server_error_unreachable">無法連線伺服器</string>
+
+    <!-- Multiple addresses for one server (mirrors iOS multiple endpoints) -->
+    <string name="server_endpoints_title">伺服器位址</string>
+    <string name="server_endpoints_hint">優先使用選取的位址；無法連線時依序嘗試其他位址</string>
+    <string name="server_endpoint_label">備註名稱</string>
+    <string name="server_endpoint_url">位址</string>
+    <string name="server_endpoint_add">新增位址</string>
+    <string name="server_endpoint_remove">刪除</string>
+    <string name="server_endpoint_move_up">上移</string>
+    <string name="server_endpoint_move_down">下移</string>
+    <string name="server_endpoint_active">已選取</string>
+    <string name="server_endpoint_current">目前使用</string>
+    <string name="server_endpoints_duplicate">存在重複位址，每個位址只能新增一次</string>
+    <string name="server_endpoints_count">共 %1$d 個位址</string>
+    <string name="server_endpoint_switched">已切換到 %1$s</string>
+    <string name="server_endpoint_status_ms">%1$d 毫秒</string>
+    <string name="server_endpoint_status_unauthorized">認證失敗</string>
+    <string name="server_endpoint_status_unreachable">無法連線</string>
+    <string name="server_endpoint_status_checking">偵測中…</string>
 
     <!-- Cache settings -->
     <string name="settings_cache_page">頁面圖片</string>

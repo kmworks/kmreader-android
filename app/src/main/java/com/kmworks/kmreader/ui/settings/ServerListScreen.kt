@@ -1,8 +1,10 @@
 package com.kmworks.kmreader.ui.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,9 +45,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -61,12 +66,15 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.network.ServerEndpoint
+import com.kmworks.kmreader.core.network.ServerEndpointProbeStatus
 import com.kmworks.kmreader.core.network.ServerInstance
 import com.kmworks.kmreader.ui.RootViewModel
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.login.LoginScreen
 import java.text.SimpleDateFormat
 import java.util.Date
+import kotlinx.coroutines.launch
 
 /**
  * Server account list screen (mirrors iOS ServerListView management mode + ServerRowView rich cards):
@@ -86,10 +94,34 @@ fun ServerListScreen(
     val instances by viewModel.instances.collectAsStateWithLifecycle()
     val activeConfig by viewModel.activeConfig.collectAsStateWithLifecycle()
     val switchingId by viewModel.switchingInstanceId.collectAsStateWithLifecycle()
+    val switchingEndpointId by viewModel.switchingEndpointId.collectAsStateWithLifecycle()
+    val endpointStatuses by viewModel.endpointStatuses.collectAsStateWithLifecycle()
     var showAddServer by remember { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<ServerInstance?>(null) }
     var deleteTarget by remember { mutableStateOf<ServerInstance?>(null) }
     var showLogoutConfirm by remember { mutableStateOf(false) }
+
+    // Refresh the latency badges each time the list is shown (the store throttles repeat probes).
+    LaunchedEffect(instances) { viewModel.probeEndpoints(instances) }
+
+    val switchNotice by viewModel.switchNotice.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    // Resolve the notice text here (configuration-aware) and hand it to Toast, which only takes a string.
+    val switchNoticeText = switchNotice?.let { notice ->
+        when (notice.kind) {
+            ServerListViewModel.EndpointSwitchNotice.Switched ->
+                stringResource(R.string.server_endpoint_switched, notice.endpointName)
+            ServerListViewModel.EndpointSwitchNotice.Unreachable ->
+                stringResource(R.string.server_error_unreachable)
+            ServerListViewModel.EndpointSwitchNotice.Unauthorized ->
+                stringResource(R.string.server_error_invalid_credentials)
+        }
+    }
+    LaunchedEffect(switchNotice) {
+        val text = switchNoticeText ?: return@LaunchedEffect
+        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        viewModel.consumeSwitchNotice()
+    }
 
     if (showAddServer) {
         // Reuse the login form to add a server; on success it writes the active session and appears in the list (mirrors iOS presenting LoginView as a sheet)
@@ -140,15 +172,23 @@ fun ServerListScreen(
                 }
             }
             items(instances, key = { it.id }) { instance ->
+                // The active instance is the one whose session is signed in to *any* of its addresses,
+                // not necessarily the address currently configured (it may fail over later).
                 val active = activeConfig?.let {
-                    it.normalizedBaseUrl == instance.normalizedBaseUrl && it.username == instance.username
+                    instance.containsUrl(it.normalizedBaseUrl) && it.username == instance.username
                 } == true
+                val scope = rememberCoroutineScope()
                 ServerCard(
                     instance = instance,
                     active = active,
                     switching = switchingId == instance.id,
+                    switchingEndpointId = switchingEndpointId,
+                    endpointStatuses = endpointStatuses,
                     onClick = {
                         if (!active && switchingId == null) viewModel.switchTo(instance)
+                    },
+                    onSwitchEndpoint = { endpoint ->
+                        scope.launch { viewModel.switchEndpoint(instance, endpoint) }
                     },
                     onEdit = { editTarget = instance },
                     onDelete = { deleteTarget = instance },
@@ -182,7 +222,7 @@ fun ServerListScreen(
 
     deleteTarget?.let { target ->
         val isActive = activeConfig?.let {
-            it.normalizedBaseUrl == target.normalizedBaseUrl && it.username == target.username
+            target.containsUrl(it.normalizedBaseUrl) && it.username == target.username
         } == true
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -250,7 +290,10 @@ private fun ServerCard(
     instance: ServerInstance,
     active: Boolean,
     switching: Boolean,
+    switchingEndpointId: String?,
+    endpointStatuses: Map<String, ServerEndpointProbeStatus>,
     onClick: () -> Unit,
+    onSwitchEndpoint: (ServerEndpoint) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -391,6 +434,87 @@ private fun ServerCard(
                 icon = { InfoIcon(Icons.Outlined.Schedule) },
                 text = stringResource(R.string.server_last_used_format, relativeTime(instance.lastUsedAt)),
             )
+            val endpoints = instance.allEndpoints
+            if (endpoints.size > 1) {
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                Spacer(Modifier.height(8.dp))
+                InfoRow(
+                    icon = { InfoIcon(Icons.Outlined.Dns) },
+                    text = stringResource(R.string.server_endpoints_count, endpoints.size),
+                )
+                Spacer(Modifier.height(2.dp))
+                endpoints.forEach { endpoint ->
+                    val isCurrent = endpoint.normalizedUrl == instance.normalizedBaseUrl
+                    val busy = switchingEndpointId == endpoint.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            // Only the active instance can move between its addresses; on other cards the
+                            // tap falls through to the card and activates the instance instead.
+                            .clickable(
+                                enabled = active && !isCurrent && switchingEndpointId == null,
+                                onClick = { onSwitchEndpoint(endpoint) },
+                            )
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        isCurrent -> accent
+                                        endpointStatuses[endpoint.id] is ServerEndpointProbeStatus.Reachable ->
+                                            accent.copy(alpha = 0.55f)
+                                        endpointStatuses[endpoint.id] == ServerEndpointProbeStatus.Unreachable ->
+                                            MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                    },
+                                ),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = endpoint.displayName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isCurrent) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (endpoint.name.isNotBlank()) {
+                                Text(
+                                    text = endpoint.displayUrl,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        when {
+                            busy -> CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            isCurrent -> Text(
+                                text = stringResource(R.string.server_endpoint_current),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                            )
+                            else -> ServerEndpointStatusText(endpointStatuses[endpoint.id])
+                        }
+                    }
+                }
+            }
         }
         KmDropdownMenu(
             expanded = menuOpen,

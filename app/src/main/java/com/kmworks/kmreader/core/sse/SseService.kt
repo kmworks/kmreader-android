@@ -74,9 +74,17 @@ class SseService @Inject constructor(
     /**
      * Instance the cursor belongs to (mirrors the iOS `cursorInstanceId`): switching server or account clears the
      * resume point, because an event id from one stream means nothing to another.
+     *
+     * Keyed on [ApiClients.baseUrl] + account, not on the cache namespace: endpoint switching keeps the same
+     * instance (and therefore the same cache namespace) but changes the host, and a `Last-Event-ID` issued by
+     * the public address must not be replayed against the LAN one.
      */
     private var cursorInstance: String? = null
     private var activeClients: ApiClients? = null
+
+    /** Stream identity for the resume cursor: host + account. */
+    private fun streamIdentity(clients: ApiClients): String =
+        "${clients.baseUrl}#${clients.config.username}"
 
     /**
      * Open (or rebuild after switching instance) the long connection; repeated calls for the same instance are idempotent.
@@ -85,10 +93,11 @@ class SseService @Inject constructor(
      * reconnecting do not become events the screens never hear about.
      */
     fun start(clients: ApiClients) {
-        // Another server instance / account never resumes the previous stream's cursor
-        if (cursorInstance != clients.cacheNamespace) {
+        // Another server instance / account / address never resumes the previous stream's cursor
+        val identity = streamIdentity(clients)
+        if (cursorInstance != identity) {
             lastEventId = null
-            cursorInstance = clients.cacheNamespace
+            cursorInstance = identity
         }
         // A rebuilt client object with the same server and credentials is the same stream: ApiClients is
         // recreated by settings/instance writes, and dropping the socket for each of them meant the app spent

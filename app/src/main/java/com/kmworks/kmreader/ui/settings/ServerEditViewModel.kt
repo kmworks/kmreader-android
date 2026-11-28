@@ -9,6 +9,8 @@ import com.kmworks.kmreader.core.data.CoverUrlRegistry
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
+import com.kmworks.kmreader.core.network.ServerEndpoint
+import com.kmworks.kmreader.core.network.ServerEndpointHealthStore
 import com.kmworks.kmreader.core.network.ServerInstance
 import com.kmworks.kmreader.core.network.SessionTokenStore
 import com.kmworks.kmreader.core.network.awaitRawResponse
@@ -24,16 +26,21 @@ import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
 /**
- * Server edit view model (mirrors iOS ServerEditView): display name, URL, and credentials
- * (username/password or API Key).
- * Changing only the display name saves directly; URL or credential changes must pass
- * connection validation first. When saving the currently active instance, the active config
- * is written back as well (SessionManager rebuilds the connection automatically).
+ * Server edit view model (mirrors iOS ServerEditView): display name, an ordered list of addresses
+ * (which one is active) and credentials (username/password or API Key).
+ *
+ * Adding, relabelling, reordering or removing a *backup* address saves directly — an unreachable
+ * backup must still be storable, that is the whole point of adding it before travelling. Only a new
+ * active address or changed credentials have to pass connection validation first, because those
+ * alter the session that is currently in use. When saving the active instance, the active config is
+ * written back as well, and the cache anchor is preserved so switching address does not look like
+ * another server.
  */
 @HiltViewModel
 class ServerEditViewModel @Inject constructor(
     private val configStore: ServerConfigStore,
     private val sessionTokens: SessionTokenStore,
+    private val healthStore: ServerEndpointHealthStore,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -41,7 +48,9 @@ class ServerEditViewModel @Inject constructor(
         val loaded: Boolean = false,
         val original: ServerInstance? = null,
         val name: String = "",
-        val baseUrl: String = "",
+        /** Addresses in priority order, including the active one and any blank row being typed. */
+        val endpoints: List<ServerEndpoint> = emptyList(),
+        val activeEndpointId: String = "",
         val username: String = "",
         val password: String = "",
         val apiKey: String = "",
@@ -53,18 +62,39 @@ class ServerEditViewModel @Inject constructor(
         val error: String? = null,
         val saved: Boolean = false,
     ) {
+        val activeEndpoint: ServerEndpoint?
+            get() = endpoints.firstOrNull { it.id == activeEndpointId } ?: endpoints.firstOrNull()
+
+        val activeUrl: String get() = activeEndpoint?.url?.trim().orEmpty()
+
         val currentConfig: ServerConfig
             get() = ServerConfig(
-                baseUrl = baseUrl.trim(),
+                baseUrl = activeUrl,
                 username = username.trim(),
                 password = password,
                 apiKey = apiKey.trim(),
+                cacheKeyUrl = original?.normalizedCacheKeyUrl.orEmpty(),
             )
 
-        /** Whether the URL or credentials differ from the original instance (display name changes do not count). */
-        val credentialsChanged: Boolean
+        /** Addresses entered twice (trailing slash ignored); iOS blocks saving until they are unique. */
+        val duplicateUrls: Set<String>
+            get() = endpoints
+                .map { it.normalizedUrl }
+                .filter { it.isNotEmpty() }
+                .groupingBy { it }
+                .eachCount()
+                .filterValues { it > 1 }
+                .keys
+
+        val hasDuplicateEndpoints: Boolean get() = duplicateUrls.isNotEmpty()
+
+        /**
+         * Whether the *active* address or the credentials differ from the saved instance. Backup-only
+         * edits do not: they can be saved without a successful validation.
+         */
+        val requiresVerification: Boolean
             get() = original?.let {
-                baseUrl.trim() != it.baseUrl.trim() ||
+                ServerEndpoint.normalizeServerUrl(activeUrl) != it.normalizedBaseUrl ||
                     username.trim() != it.username ||
                     password != it.password ||
                     apiKey.trim() != it.apiKey
@@ -75,37 +105,101 @@ class ServerEditViewModel @Inject constructor(
 
         val canSave: Boolean
             get() = loaded && !verifying && !saving && currentConfig.isConfigured &&
-                (!credentialsChanged || verifiedConfig == currentConfig)
+                endpoints.any { it.normalizedUrl.isNotEmpty() } && !hasDuplicateEndpoints &&
+                (!requiresVerification || verifiedConfig == currentConfig)
     }
 
     private val _state = MutableStateFlow(UiState())
     val state = _state.asStateFlow()
 
+    /** Live probe results for the badges next to each address. */
+    val endpointStatuses = healthStore.statuses
+
     /** Binds the instance being edited (only bound once per instance). */
     fun start(instance: ServerInstance) {
         if (_state.value.original?.id == instance.id) return
+        val endpoints = instance.allEndpoints
+        val active = endpoints.firstOrNull { it.normalizedUrl == instance.normalizedBaseUrl }
+            ?: endpoints.firstOrNull()
+            ?: ServerEndpoint(url = instance.normalizedBaseUrl)
         _state.value = UiState(
             loaded = true,
             original = instance,
             name = instance.name,
-            baseUrl = instance.baseUrl,
+            endpoints = endpoints,
+            activeEndpointId = active.id,
             username = instance.username,
             password = instance.password,
             apiKey = instance.apiKey,
         )
+        healthStore.probeEndpoints(instance.toConfig(), endpoints)
     }
 
     fun updateName(value: String) = _state.update { it.copy(name = value, error = null) }
-    fun updateBaseUrl(value: String) = _state.update { it.copy(baseUrl = value, error = null) }
+
+    fun updateEndpointName(id: String, value: String) = _state.update { state ->
+        state.copy(
+            endpoints = state.endpoints.map { if (it.id == id) it.copy(name = value) else it },
+            error = null,
+        )
+    }
+
+    fun updateEndpointUrl(id: String, value: String) = _state.update { state ->
+        val changed = state.endpoints.any { it.id == id && it.normalizedUrl != ServerEndpoint.normalizeServerUrl(value) }
+        if (changed) {
+            // The old verdict was about the old address; asking again is the only honest badge.
+            healthStore.clear(id)
+        }
+        state.copy(
+            endpoints = state.endpoints.map { if (it.id == id) it.copy(url = value) else it },
+            // An edited active address invalidates the validation snapshot, like the old single-URL field did.
+            verifiedConfig = if (changed && state.activeEndpointId == id) null else state.verifiedConfig,
+            error = null,
+        )
+    }
+
     fun updateUsername(value: String) = _state.update { it.copy(username = value, error = null) }
     fun updatePassword(value: String) = _state.update { it.copy(password = value, error = null) }
     fun updateApiKey(value: String) = _state.update { it.copy(apiKey = value, error = null) }
 
-    /** Validates the connection (mirrors iOS testConnection: on success records the config snapshot and user info). */
+    fun addEndpoint() = _state.update {
+        it.copy(endpoints = it.endpoints + ServerEndpoint(url = ""), error = null)
+    }
+
+    fun removeEndpoint(id: String) = _state.update { state ->
+        if (state.endpoints.size <= 1) return@update state
+        healthStore.clear(id)
+        val remaining = state.endpoints.filterNot { it.id == id }
+        state.copy(
+            endpoints = remaining,
+            // Removing the active address promotes the one that takes its place in priority order.
+            activeEndpointId = if (state.activeEndpointId == id) remaining.first().id else state.activeEndpointId,
+            verifiedConfig = if (state.activeEndpointId == id) null else state.verifiedConfig,
+            error = null,
+        )
+    }
+
+    fun moveEndpoint(id: String, offset: Int) = _state.update { state ->
+        val index = state.endpoints.indexOfFirst { it.id == id }
+        val target = index + offset
+        if (index < 0 || target !in state.endpoints.indices) return@update state
+        val reordered = state.endpoints.toMutableList()
+        val moved = reordered.removeAt(index)
+        reordered.add(target, moved)
+        state.copy(endpoints = reordered)
+    }
+
+    fun selectActive(id: String) = _state.update { state ->
+        if (state.endpoints.none { it.id == id }) return@update state
+        state.copy(activeEndpointId = id, error = null)
+    }
+
+    /** Validates the active address with the entered credentials (mirrors iOS testConnection). */
     fun verify() {
         val state = _state.value
         if (!state.canVerify) return
         val config = state.currentConfig
+        val endpoint = state.activeEndpoint
         _state.update { it.copy(verifying = true, error = null) }
         viewModelScope.launch {
             try {
@@ -117,6 +211,7 @@ class ServerEditViewModel @Inject constructor(
                 response.headers()[ApiClients.SESSION_TOKEN_HEADER]
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { sessionTokens.set(config.sessionIdentity, it) }
+                if (endpoint != null) healthStore.probeEndpoint(config, endpoint, force = true)
                 _state.update {
                     it.copy(
                         verifying = false,
@@ -140,20 +235,27 @@ class ServerEditViewModel @Inject constructor(
         }
     }
 
-    /** Saves: display-name-only changes are persisted directly; credential changes require the current config to be validated. */
+    /**
+     * Saves: backup-address and display-name edits persist directly; a changed active address or
+     * credentials must have been validated. The cache anchor is never rewritten here — it belongs to
+     * the instance, not to one of its addresses.
+     */
     fun save() {
         val state = _state.value
         val original = state.original ?: return
         if (!state.canSave) return
+        val activeUrl = ServerEndpoint.normalizeServerUrl(state.activeUrl)
+        val endpoints = ServerEndpoint.normalized(state.endpoints + ServerEndpoint(url = activeUrl))
         // When credentials were validated, refresh the admin flag from the server roles; otherwise keep the original value
-        val isAdmin = if (state.credentialsChanged && state.verifiedUser != null) {
+        val isAdmin = if (state.requiresVerification && state.verifiedUser != null) {
             state.verifiedUser.roles.contains("ADMIN")
         } else {
             original.isAdmin
         }
         val updated = original.copy(
             name = state.name.trim(),
-            baseUrl = state.baseUrl.trim(),
+            baseUrl = activeUrl,
+            endpoints = endpoints,
             username = state.username.trim(),
             password = state.password,
             apiKey = state.apiKey.trim(),
@@ -161,17 +263,20 @@ class ServerEditViewModel @Inject constructor(
         )
         _state.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
-            // If the edited instance is the active one (matched by original URL + username), write the active config back too
+            // The edited instance is active when the session is signed in to any of its addresses.
             val active = configStore.config.first()
             val wasActive = active != null &&
-                active.normalizedBaseUrl == original.normalizedBaseUrl &&
+                original.containsUrl(active.normalizedBaseUrl) &&
                 active.username == original.username
-            // A replaced credential invalidates whatever token the old credential earned.
-            if (state.credentialsChanged) sessionTokens.clear(original.sessionIdentity)
+            // A replaced address or account invalidates the token the old identity earned; a password
+            // change keeps the token the validation just obtained under this address.
+            if (updated.sessionIdentity != original.sessionIdentity) {
+                sessionTokens.clear(original.sessionIdentity)
+            }
             configStore.updateInstance(updated)
             if (wasActive) {
-                // The stale cover-id cache must not be reused after credential changes
-                CoverUrlRegistry.clear()
+                // Switching address changes every cover URL, so the stale cover-id registry must go.
+                if (updated.normalizedBaseUrl != original.normalizedBaseUrl) CoverUrlRegistry.clear()
                 configStore.save(updated.toConfig())
             }
             _state.update { it.copy(saving = false, saved = true) }

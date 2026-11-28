@@ -89,6 +89,10 @@ class ApiClients(
                 komgaAuthHeaders(config, sessionToken).forEach { (name, value) -> header(name, value) }
                 if (sessionToken.isNotEmpty()) removeHeader("Authorization")
             }.build()
+            // A reply from an address this client no longer talks to (an endpoint switch happened
+            // while the call was in flight) says nothing about the new address: it must not drive the
+            // offline verdict or a failover, mirroring iOS `APIClient.targetsCurrentServer`.
+            val targetsCurrent = targetsBaseUrl(request.url.toString(), baseUrl)
             // Network-layer failure instrumentation: IO exceptions and non-2xx responses go to AppLog (evidence available on the logs page / in shares).
             // The same two outcomes feed ServerReachability: a response of any status means the server
             // answered (reachable), an IOException means nothing answered (a step towards offline).
@@ -97,7 +101,7 @@ class ApiClients(
             } catch (e: IOException) {
                 // A cancelled call (an image whose row scrolled away, a superseded request) proves nothing
                 // about the server: counting those let fast scrolling flip the offline indicator on its own.
-                if (!chain.call().isCanceled()) {
+                if (!chain.call().isCanceled() && targetsCurrent) {
                     AppLog.e("HTTP", "${request.method} ${request.url} network error", e)
                     reachability?.recordFailure()
                 }
@@ -109,12 +113,12 @@ class ApiClients(
             // Komga stamps every authenticated response with the session token it used (and with a
             // fresh one on login). Recording it here mirrors iOS `recordSessionTokenIfCurrent`: only
             // a response from the address this client talks to may write the session's token.
-            if (sessionTokens != null && targetsBaseUrl(request.url.toString(), baseUrl)) {
+            if (sessionTokens != null && targetsCurrent) {
                 response.header(SESSION_TOKEN_HEADER)
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { sessionTokens.putNow(sessionIdentity, it) }
             }
-            reachability?.recordSuccess()
+            if (targetsCurrent) reachability?.recordSuccess()
             response
         }
         .addInterceptor(
