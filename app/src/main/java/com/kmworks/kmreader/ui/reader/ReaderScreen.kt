@@ -1136,6 +1136,7 @@ fun ReaderScreen(
                                 } else {
                                     ImageEnhancer.PRIORITY_ADJACENT
                                 },
+                                cellVisible = index == pagerState.currentPage,
                             )
                         }
                     }
@@ -1174,6 +1175,7 @@ fun ReaderScreen(
                                 pageUrl = viewModel::pageImageUrl,
                                 firstHalfOnLeft = firstHalfOnLeft,
                                 enhancementPriority = priority,
+                                cellVisible = isActive,
                             )
                         }
                     }
@@ -1221,6 +1223,7 @@ fun ReaderScreen(
                                     } else {
                                         ImageEnhancer.PRIORITY_ADJACENT
                                     },
+                                    cellVisible = index == pagerState.currentPage,
                                 )
                             }
                         }
@@ -1808,6 +1811,9 @@ private fun ViewerPage(
     /** waifu2x queue level for this cell's pages (plan §7). A pre-composed neighbour passes
      * [ImageEnhancer.PRIORITY_ADJACENT] so the page being read always keeps the queue. */
     enhancementPriority: Int = ImageEnhancer.PRIORITY_VISIBLE,
+    /** True when this cell is the page on screen; null where the host has no such notion (a
+     * plain composable call site), which keeps the badge rule conservative. */
+    cellVisible: Boolean? = null,
 ) {
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -1863,6 +1869,7 @@ private fun ViewerPage(
                 half = if (item.secondHalf) 1 else 0,
                 firstHalfOnLeft = firstHalfOnLeft,
                 enhancementPriority = enhancementPriority,
+                cellVisible = cellVisible,
             )
 
             // The end pages own no pages and are rendered by the caller
@@ -1892,6 +1899,8 @@ private fun PageImage(
     alignment: Alignment = Alignment.Center,
     /** waifu2x queue level; see [ViewerPage]. */
     enhancementPriority: Int = ImageEnhancer.PRIORITY_VISIBLE,
+    /** True when this cell is the page on screen; null where the host has no such notion. */
+    cellVisible: Boolean? = null,
 ) {
     // The box is sized from the decoded page once it is available, like iOS (which fits by the loaded
     // UIImage size): the server page.width/height is only the pre-load guess, so missing or stale
@@ -1973,7 +1982,7 @@ private fun PageImage(
     } else {
         null
     }
-    val request = remember(context, url, crop, upscaleConfig, enhancementReady) {
+    val request = remember(context, url, crop, upscaleConfig, enhancementReady, half) {
         url?.let {
             ImageRequest.Builder(context).data(it).apply {
                 if (crop != BorderCropMode.Disabled) {
@@ -1991,6 +2000,9 @@ private fun PageImage(
                         // for it again, so the demotion only ever applies while the page is a
                         // preload.
                         priority = enhancementPriority,
+                        // A split half is a crop: the page is enlarged until it covers the cell, so
+                        // the trigger has to compare against the painted scale (see UpscaleDecision).
+                        cover = half != null,
                     )
                     // Coil's default compose equality compares memoryCacheKeyExtras but NOT typed
                     // extras. The ready flag and the upscale config must therefore live here, or a
@@ -2090,15 +2102,23 @@ private fun PageImage(
                 }
             }
             // Mirrors the iOS in-page waifu2x badge: a split page is one enhancement but two
-            // cells, so only its first cell owns the badge. It pulses while the page is queued or
-            // running and fades out when the enhanced bitmap is ready.
+            // cells, so the two halves must not both show a badge (it would read as two runs).
+            // The badge belongs to the half that is actually on screen instead of the first half
+            // by definition: turning to the second half while the first has slid away used to
+            // leave the page waiting with no indicator at all. Where the host cannot say which
+            // cell is visible, the old rule (first half owns it) stays.
             val badgeAlignment = when {
                 half == null -> Alignment.TopEnd
                 halfAnchorLeft -> Alignment.TopStart
                 else -> Alignment.TopEnd
             }
+            val badgeVisible = enhancementProcessing && when {
+                half == null -> true
+                cellVisible == null -> half == 0
+                else -> cellVisible
+            }
             UpscaleProcessingBadge(
-                visible = enhancementProcessing && (half == null || half == 0),
+                visible = badgeVisible,
                 modifier = Modifier
                     .align(badgeAlignment)
                     .padding(10.dp),

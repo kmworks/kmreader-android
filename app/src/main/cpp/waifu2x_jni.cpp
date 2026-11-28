@@ -3,10 +3,10 @@
 // HaoweiLi97/mihon_img_upscale (Apache-2.0).
 //
 // Two paths:
-//  * fused   — the page stays in VRAM: a preproc compute shader samples the padded tile out of
+//  * fused   —the page stays in VRAM: a preproc compute shader samples the padded tile out of
 //              the source page and a postproc compute shader writes the 2x result straight back
 //              into the output page, so there is one upload and one download per page.
-//  * staged  — the fallback: CPU builds the tile / converts the output. Slower, but it only
+//  * staged  —the fallback: CPU builds the tile / converts the output. Slower, but it only
 //              needs the network on the GPU, so it covers drivers where the shaders fail.
 // The shaders are compiled to SPIR-V at runtime with ncnn::compile_spirv_module plus glslang,
 // which is already linked into libncnn.a (no glslc build step). Alpha is forced to opaque, same
@@ -65,6 +65,20 @@ constexpr float kMaxNetworkOutput = 4.f;
 // upconv7 receptive field; equivalent to shrinkSize=7 in the iOS Core ML implementation.
 // (mihon's prepadding=18 is Real-CUGAN specific and does not apply here.)
 constexpr int kPrepadding = 7;
+
+// One fused pass holds the source page and its 2x result in VRAM at once, so this is the edge the
+// page-sized texture pair was sized for. A taller page is banded (see process()) rather than
+// refused, and a page wider than this still is: a spread that wide is never enlarged on a screen.
+constexpr int kMaxPassOutputEdge = 4096;
+// The output bitmap is what the caller had to allocate, so a banded page is bounded by that: the
+// budget mirrors Waifu2xBridge.MAX_OUTPUT_WIDTH/HEIGHT/PIXELS and must stay in step with it, or
+// the decision layer queues a page the engine refuses (which then counts as a failed run).
+constexpr int kMaxPageOutputWidth = 4096;
+constexpr int kMaxPageOutputHeight = 16384;
+constexpr long long kMaxPageOutputPixels = 20000000LL;
+// Source rows per band: 2x of it stays inside one fused pass (<= 2048 output rows) with room for
+// the receptive-field overlap on both sides.
+constexpr int kBandSourceRows = 1024;
 
 constexpr const char* kInputBlob = "Input1";
 constexpr const char* kOutputBlob = "Eltwise4";
@@ -265,17 +279,26 @@ ncnn::Mat make_tile(const unsigned char* rgba, int stride, int w, int h,
  * driver-corrupted tile becomes a "flower screen" that then gets cached as a valid PNG.
  */
 bool write_tile(const ncnn::Mat& out_tile, unsigned char* rgba, int stride,
-                int dx, int dy, int w, int h) {
+                int dx, int dy, int w, int h, int write_from, int write_to) {
     // No output crop: the network's valid convolutions already consume the padding. Feeding a
     // (tile + 2*7) input yields exactly a (2*tile) output whose pixels correspond 1:1 to the
-    // tile — see expected geometry in process_tile().
+    // tile —see expected geometry in process_tile().
+    //
+    // [write_from, write_to) clips which destination rows this tile may commit, in the same
+    // coordinate space as dy. Bands compute a lifted region but only the rows they own may reach
+    // the bitmap: the lifted rows outside that window were computed against a clamp at the band
+    // edge, and committing them would overwrite a neighbour's correctly computed seam rows with
+    // duplicated edge content. Rows outside the window are still range-checked —a non-finite
+    // value anywhere means the run is broken, and half a page must not be cached as valid.
     const int sx = 0;
     const int sy = 0;
     const float* r = out_tile.channel(0).row(sy) + sx;
     const float* g = out_tile.channel(1).row(sy) + sx;
     const float* b = out_tile.channel(2).row(sy) + sx;
     for (int y = 0; y < h; y++) {
-        unsigned char* p = rgba + (size_t)(dy + y) * stride + (size_t)dx * 4;
+        const int row = dy + y;
+        const bool commit = row >= write_from && row < write_to;
+        unsigned char* p = commit ? rgba + (size_t)row * stride + (size_t)dx * 4 : nullptr;
         for (int x = 0; x < w; x++) {
             if (!std::isfinite(r[x]) || !std::isfinite(g[x]) || !std::isfinite(b[x]) ||
                 std::fabs(r[x]) > kMaxNetworkOutput ||
@@ -283,11 +306,13 @@ bool write_tile(const ncnn::Mat& out_tile, unsigned char* rgba, int stride,
                 std::fabs(b[x]) > kMaxNetworkOutput) {
                 return false;
             }
-            p[0] = to_u8(r[x]);
-            p[1] = to_u8(g[x]);
-            p[2] = to_u8(b[x]);
-            p[3] = 255;
-            p += 4;
+            if (commit) {
+                p[0] = to_u8(r[x]);
+                p[1] = to_u8(g[x]);
+                p[2] = to_u8(b[x]);
+                p[3] = 255;
+                p += 4;
+            }
         }
         r += out_tile.w;
         g += out_tile.w;
@@ -497,7 +522,8 @@ struct TileTiming {
 bool process_tile(Waifu2xContext* ctx,
                   const unsigned char* in, int in_stride, int w, int h,
                   unsigned char* out, int out_stride,
-                  int xi0, int yi0, int xi1, int yi1, TileTiming& timing) {
+                  int xi0, int yi0, int xi1, int yi1, int write_from, int write_to,
+                  TileTiming& timing) {
     using clock = std::chrono::steady_clock;
 
     const auto c0 = clock::now();
@@ -545,7 +571,8 @@ bool process_tile(Waifu2xContext* ctx,
     const auto w0 = clock::now();
     if (!write_tile(out_tile, out, out_stride,
                     xi0 * kScale, yi0 * kScale,
-                    (xi1 - xi0) * kScale, (yi1 - yi0) * kScale)) {
+                    (xi1 - xi0) * kScale, (yi1 - yi0) * kScale,
+                    write_from, write_to)) {
         set_error("non-finite network output in tile at (%d,%d)", xi0, yi0);
         return false;
     }
@@ -560,6 +587,7 @@ bool process_tile(Waifu2xContext* ctx,
  */
 bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                int w, int h, unsigned char* rgba_out, int out_stride,
+               int write_from, int write_to,
                TileTiming& timing, int& tiles, unsigned long long run_generation) {
     using clock = std::chrono::steady_clock;
     if (!wait_for_host(run_generation)) {
@@ -580,6 +608,17 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
     opt.blob_vkallocator = blob_alloc;
     opt.workspace_vkallocator = blob_alloc;
     opt.staging_vkallocator = staging_alloc;
+
+    // Byte transfers run with storage casting off. ncnn applies opt.use_fp16_storage to record_clone
+    // as well, so on an fp16 engine the page was handed to VRAM as half values while the preproc
+    // shader decodes it as packed ARGB uint32 words: the tile it built was all-zero (the network
+    // answered with its bias constant, 2.58 / 3.28, and the page then failed the alpha self-check).
+    // Storage precision belongs to the network - the tile and the page textures stay fp32 - so the
+    // clone must be a raw byte copy whatever the engine runs at.
+    ncnn::Option raw_opt = opt;
+    raw_opt.use_fp16_packed = false;
+    raw_opt.use_fp16_storage = false;
+    raw_opt.use_bf16_storage = false;
 
     // The bitmaps are wrapped rather than copied: giving the Mat a width of stride/4 makes ncnn
     // read exactly the bitmap rows, padding included.
@@ -603,16 +642,57 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
         if (ok) {
             const auto c0 = clock::now();
             ncnn::VkCompute cmd(vkdev);
-            // Clone, not upload. record_upload() casts the source to fp16 on integrated GPUs
+            // Clone, not upload: record_upload() casts the source to fp16 on integrated GPUs
             // (cast_type_to = 2), which reinterprets our packed ARGB uint32 words as float pixels
-            // and hands the preproc shader garbage. A clone is a raw byte copy.
-            cmd.record_clone(src_cpu, src_vk, opt);
+            // and hands the preproc shader garbage. Even a clone honours use_fp16_storage, hence
+            // raw_opt —see the note where it is defined.
+            cmd.record_clone(src_cpu, src_vk, raw_opt);
             if (cmd.submit_and_wait() != 0) {
                 set_error("fused: page upload failed");
                 ok = false;
             }
             timing.convert_us += us(clock::now() - c0);
-            nlog("fused: page %dx%d uploaded (stride %d)", w, h, in_stride);
+            nlog("fused: source %dx%d uploaded (stride %d, elemsize %zu, pack %d)", w, h,
+                 in_stride, src_vk.elemsize, src_vk.elempack);
+
+            // Round-trip the transfer on small (self-test sized) pages. A cast to half on the way
+            // in is invisible from the outside: the preproc still "works", it just decodes half
+            // bytes as packed pixels and produces a zero tile. Comparing the bytes back to the
+            // caller's buffer is the only way to tell that apart from a broken dispatch.
+            if (w * h <= 60000) {
+                ncnn::Mat upload_probe;
+                ncnn::VkCompute vcmd(vkdev);
+                vcmd.record_clone(src_vk, upload_probe, raw_opt);
+                if (vcmd.submit_and_wait() == 0 && !upload_probe.empty() &&
+                    upload_probe.elemsize == 4u) {
+                    int mismatches = 0;
+                    int first_y = -1;
+                    int first_x = -1;
+                    for (int y = 0; y < h; y++) {
+                        const uint32_t* got =
+                            reinterpret_cast<const uint32_t*>(upload_probe.row(y));
+                        const unsigned char* want_row = rgba_in + (size_t)y * in_stride;
+                        for (int x = 0; x < srcw_px; x++) {
+                            if (got[x] != *reinterpret_cast<const uint32_t*>(want_row + x * 4)) {
+                                if (mismatches++ == 0) {
+                                    first_y = y;
+                                    first_x = x;
+                                }
+                            }
+                        }
+                    }
+                    nlog("fused: upload verify: %d differing pixel(s)%s", mismatches,
+                         mismatches ? " (first mismatch logged below)" : "");
+                    if (mismatches) {
+                        const uint32_t* got =
+                            reinterpret_cast<const uint32_t*>(upload_probe.row(first_y));
+                        const unsigned char* want_row = rgba_in + (size_t)first_y * in_stride;
+                        nlog("fused: upload verify: first at (%d,%d) got 0x%08x want 0x%08x",
+                             first_x, first_y, got[first_x],
+                             *reinterpret_cast<const uint32_t*>(want_row + first_x * 4));
+                    }
+                }
+            }
         }
 
         for (int yi = 0; ok && yi < h; yi += kTileSize) {
@@ -646,7 +726,7 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 pre_constants[8].i = yi;
                 // The dispatcher has to be a real Mat. A default-constructed VkMat with only w/h/c
                 // hand-filled keeps dims=0 and d=0, ncnn derives the group counts (z in particular)
-                // from those, and vkCmdDispatch(..., 0) legally does nothing — which is exactly how
+                // from those, and vkCmdDispatch(..., 0) legally does nothing —which is exactly how
                 // both dispatches silently became no-ops and the alpha self-test failed.
                 const ncnn::Mat pre_dispatcher(tw, th, 1);
                 cmd.record_pipeline(ctx->preproc.get(), {src_vk, tile_vk}, no_images,
@@ -679,7 +759,19 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 
                 const auto w0 = clock::now();
                 ncnn::VkMat out_tile;
-                vkdev->convert_packing(out_packed, out_tile, 1, /*cast_type_to=*/0, cmd, opt);
+                if (out_packed.elempack == 1) {
+                    // Hand the network's tensor straight to the postproc. convert_packing with
+                    // cast_type_to=1 was meant to widen an fp16 result to fp32, but on an fp16
+                    // engine it came back reporting fp32 element size while the buffer still held
+                    // halves: the postproc read pairs of halves as floats (values around 1e36),
+                    // missed its 4.0 plausibility bound and wrote the alpha-0 sentinel across the
+                    // page — the "non-finite output at (0,0)" that kept the fused path switched off
+                    // on every fp16 device. No cast is needed: there is an fp16 postproc shader,
+                    // and the download at the end of the page widens to fp32 on the way back.
+                    out_tile = out_packed;
+                } else {
+                    vkdev->convert_packing(out_packed, out_tile, 1, /*cast_type_to=*/0, cmd, opt);
+                }
                 if (out_tile.empty()) {
                     set_error("fused: output unpacking failed");
                     ok = false;
@@ -706,6 +798,8 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 post_constants[4].i = xi * kScale;
                 post_constants[5].i = yi * kScale;
                 const ncnn::Mat post_dispatcher(out_tile.w, out_tile.h, 1);
+                // The postproc variant follows the tensor the network actually produced: halves on
+                // an fp16 engine, floats on fp32.
                 const ncnn::Pipeline* post =
                     element_size == 2 ? ctx->postproc_fp16.get() : ctx->postproc_fp32.get();
                 cmd.record_pipeline(post, {out_tile, dst_vk}, no_images, post_constants,
@@ -731,39 +825,112 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                         // record_download() re-creates the Mat, so read the element size off the
                         // result: an fp16 tile comes back as fp32 here.
                         const size_t probe_elem = probe.elemsize / probe.elempack;
-                        const void* row = probe.channel(0).row(0);
-                        float v[3] = {-1.0f, -1.0f, -1.0f};
-                        for (int i = 0; i < 3; i++) {
-                            if (probe_elem == 4) {
-                                v[i] = static_cast<const float*>(row)[i];
-                            } else if (probe_elem == 2) {
-                                v[i] = ncnn::float16_to_float32(
-                                    static_cast<const unsigned short*>(row)[i]);
+                        float lo = INFINITY;
+                        float hi = -INFINITY;
+                        int nonfinite = 0;
+                        for (int c = 0; c < probe.c; c++) {
+                            for (int y = 0; y < probe.h; y++) {
+                                const void* row = probe.channel(c).row(y);
+                                for (int x = 0; x < probe.w; x++) {
+                                    float v;
+                                    if (probe_elem == 4) {
+                                        v = static_cast<const float*>(row)[x];
+                                    } else if (probe_elem == 2) {
+                                        v = ncnn::float16_to_float32(
+                                            static_cast<const unsigned short*>(row)[x]);
+                                    } else {
+                                        v = -1.f;
+                                    }
+                                    if (!std::isfinite(v)) {
+                                        nonfinite++;
+                                        continue;
+                                    }
+                                    lo = std::min(lo, v);
+                                    hi = std::max(hi, v);
+                                }
                             }
                         }
-                        nlog("fused: probe netout %dx%dx%d elemsize=%zu = %.3f %.3f %.3f", probe.w,
-                             probe.h, probe.c, probe_elem, v[0], v[1], v[2]);
+                        // A working network answers roughly 0..1 with real variation; a constant
+                        // near its bias means it was fed a zero tile; nonfinite>0 means the fp16
+                        // GPU path itself overflowed, which no shader fix can rescue.
+                        nlog("fused: probe netout %dx%dx%d elemsize=%zu min=%.3f max=%.3f nonfinite=%d",
+                             probe.w, probe.h, probe.c, probe_elem, lo, hi, nonfinite);
                     }
 
-                    // Preproc probe: ~0..1 means the shader wrote the tile, garbage means the
-                    // dispatch still does nothing.
-                    ncnn::Mat tile_probe;
-                    ncnn::VkCompute tcmd(vkdev);
-                    tcmd.record_clone(tile_vk, tile_probe, opt);
-                    if (tcmd.submit_and_wait() == 0 && !tile_probe.empty()) {
-                        const void* trow = tile_probe.channel(0).row(0);
-                        const size_t telem = tile_probe.elemsize / tile_probe.elempack;
-                        float tv[3] = {-1.0f, -1.0f, -1.0f};
-                        for (int i = 0; i < 3; i++) {
-                            if (telem == 4) {
-                                tv[i] = static_cast<const float*>(trow)[i];
-                            } else if (telem == 2) {
-                                tv[i] = ncnn::float16_to_float32(
-                                    static_cast<const unsigned short*>(trow)[i]);
+                    // The raw tensor before our unpack, plus the unpacked tile's real storage type
+                    // (the download above always comes back as fp32, so it cannot show it). Sane
+                    // values here with garbage in netout would put the bug in the cast, not in the
+                    // network; a packed fp16 tile with elempack > 1 means the postproc shaders, which
+                    // assume elempack 1, are indexing the wrong elements.
+                    nlog("fused: out_tile elemsize=%zu pack=%d (net output pack=%d elemsize=%zu)",
+                         out_tile.elemsize, out_tile.elempack, out_packed.elempack,
+                         out_packed.elemsize);
+                    ncnn::Mat raw_probe;
+                    ncnn::VkCompute rcmd(vkdev);
+                    rcmd.record_download(out_packed, raw_probe, raw_opt);
+                    if (rcmd.submit_and_wait() == 0 && !raw_probe.empty()) {
+                        const size_t raw_elem = raw_probe.elemsize / raw_probe.elempack;
+                        float rlo = INFINITY;
+                        float rhi = -INFINITY;
+                        int rnonfinite = 0;
+                        for (int c = 0; c < raw_probe.c; c++) {
+                            for (int y = 0; y < raw_probe.h; y++) {
+                                const void* row = raw_probe.channel(c).row(y);
+                                const int n = raw_probe.w * raw_probe.elempack;
+                                for (int x = 0; x < n; x++) {
+                                    float v = raw_elem == 2
+                                        ? ncnn::float16_to_float32(
+                                              static_cast<const unsigned short*>(row)[x])
+                                        : static_cast<const float*>(row)[x];
+                                    if (!std::isfinite(v)) {
+                                        rnonfinite++;
+                                        continue;
+                                    }
+                                    rlo = std::min(rlo, v);
+                                    rhi = std::max(rhi, v);
+                                }
                             }
                         }
-                        nlog("fused: probe tile %dx%dx%d elemsize=%zu = %.3f %.3f %.3f", tile_probe.w,
-                             tile_probe.h, tile_probe.c, telem, tv[0], tv[1], tv[2]);
+                        nlog("fused: probe netraw %dx%dx%d elemsize=%zu pack=%d min=%.3f max=%.3f nonfinite=%d",
+                             raw_probe.w, raw_probe.h, raw_probe.c, raw_elem, raw_probe.elempack,
+                             rlo, rhi, rnonfinite);
+                    }
+
+                    // Preproc probe: the tile must hold the 0..1 normalized pixels on every
+                    // channel. min/max over the plane is unambiguous —a dead dispatch leaves the
+                    // buffer at zero, and sampling one pixel could hit a legitimately black one.
+                    ncnn::Mat tile_probe;
+                    ncnn::VkCompute tcmd(vkdev);
+                    tcmd.record_clone(tile_vk, tile_probe, raw_opt);
+                    if (tcmd.submit_and_wait() == 0 && !tile_probe.empty()) {
+                        const size_t telem = tile_probe.elemsize / tile_probe.elempack;
+                        float lo = INFINITY;
+                        float hi = -INFINITY;
+                        int nonfinite = 0;
+                        for (int c = 0; c < 3; c++) {
+                            for (int y = 0; y < tile_probe.h; y++) {
+                                const void* row = tile_probe.channel(c).row(y);
+                                for (int x = 0; x < tile_probe.w; x++) {
+                                    float v;
+                                    if (telem == 4) {
+                                        v = static_cast<const float*>(row)[x];
+                                    } else if (telem == 2) {
+                                        v = ncnn::float16_to_float32(
+                                            static_cast<const unsigned short*>(row)[x]);
+                                    } else {
+                                        v = -1.f;
+                                    }
+                                    if (!std::isfinite(v)) {
+                                        nonfinite++;
+                                        continue;
+                                    }
+                                    lo = std::min(lo, v);
+                                    hi = std::max(hi, v);
+                                }
+                            }
+                        }
+                        nlog("fused: probe tile %dx%dx%d elemsize=%zu min=%.3f max=%.3f nonfinite=%d",
+                             tile_probe.w, tile_probe.h, tile_probe.c, telem, lo, hi, nonfinite);
                     }
                 }
                 timing.write_us += us(clock::now() - w0);
@@ -786,7 +953,7 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
             // replaced and would never receive the pixels.
             ncnn::Mat page;
             ncnn::VkCompute cmd(vkdev);
-            cmd.record_clone(dst_vk, page, opt);
+            cmd.record_clone(dst_vk, page, raw_opt);
             if (cmd.submit_and_wait() != 0) {
                 set_error("fused: result download failed");
                 ok = false;
@@ -794,17 +961,22 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 set_error("fused: unexpected download page %dx%dx%d", page.w, page.h, page.c);
                 ok = false;
             } else {
-                for (int y = 0; y < out_h; y++) {
+                // Only the rows this band owns reach the bitmap; the rest of the lifted region is
+                // context for the network, not output (see write_tile).
+                const int copy_from = std::max(0, write_from);
+                const int copy_to = std::min(out_h, write_to);
+                for (int y = copy_from; y < copy_to; y++) {
                     std::memcpy(rgba_out + static_cast<size_t>(y) * out_stride, page.row(y),
                                 static_cast<size_t>(dstw_px) * 4);
                 }
-                // The postproc shader writes alpha 0 for a non-finite network value. Scan the real
-                // page area (row padding is not written) before this result can reach the cache.
+                // The postproc shader writes alpha 0 for a non-finite network value. Scan the rows
+                // this band just committed (the rest of the band's lifted region was not written,
+                // so its alpha is whatever the previous owner left there).
                 const int real_w = w * kScale;
                 bool opaque = true;
                 int bad_x = -1;
                 int bad_y = -1;
-                for (int y = 0; y < out_h && opaque; y++) {
+                for (int y = copy_from; y < copy_to && opaque; y++) {
                     const unsigned char* row = rgba_out + static_cast<size_t>(y) * out_stride;
                     for (int x = 0; x < real_w; x++) {
                         if (row[x * 4 + 3] != 255) {
@@ -853,6 +1025,35 @@ bool load_and_verify(Waifu2xContext* ctx, bool fp16) {
     return false;
 }
 
+/**
+ * CPU fallback over one page or band: each padded tile is built on the CPU and its 2x result is
+ * written straight into the output bitmap, so this path needs no page-sized allocation and covers
+ * any size process() admits.
+ */
+bool run_staged_band(Waifu2xContext* ctx, const unsigned char* in, int in_stride, int w, int h,
+                     unsigned char* out, int out_stride, int write_from, int write_to,
+                     TileTiming& timing, int& tiles, unsigned long long run_generation) {
+    for (int yi = 0; yi < h; yi += kTileSize) {
+        const int yi1 = std::min(h, yi + kTileSize);
+        for (int xi = 0; xi < w; xi += kTileSize) {
+            const int xi1 = std::min(w, xi + kTileSize);
+            if (!process_tile(ctx, in, in_stride, w, h, out, out_stride, xi, yi, xi1, yi1,
+                              write_from, write_to, timing)) {
+                return false;
+            }
+            tiles++;
+            if (!wait_for_host(run_generation)) {
+                set_error("upscaling cancelled by the reader");
+                return false;
+            }
+            if (yi1 < h || xi1 < w) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(kTileYieldMs));
+            }
+        }
+    }
+    return true;
+}
+
 bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
              int w, int h, unsigned char* rgba_out, int out_stride) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -862,11 +1063,17 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
         g_last_stats.clear();
     }
 
-    // A 2x page bitmap is 4x the source pixels; beyond this the output allocation (and the
-    // GPU uploads) reliably OOMs on mid-range devices, so refuse instead of crashing.
-    constexpr int kMaxOutputEdge = 4096;
-    if (w <= 0 || h <= 0 || w * kScale > kMaxOutputEdge || h * kScale > kMaxOutputEdge) {
-        set_error("page too large to upscale: %dx%d -> %dx%d (limit %d)", w, h, w * kScale, h * kScale, kMaxOutputEdge);
+    // A 2x page bitmap is 4x the source pixels, so the page has an output budget rather than one
+    // edge limit: the width still has to fit a single fused pass, but a webtoon strip is far taller
+    // than that and is processed in bands below —its bound is the output bitmap the caller
+    // allocated. The numbers mirror Waifu2xBridge.MAX_OUTPUT_*; UpscaleDecision applies the same
+    // budget so an impossible page is never queued in the first place.
+    const int out_w = w * kScale;
+    const int out_h = h * kScale;
+    if (w <= 0 || h <= 0 || out_w > kMaxPageOutputWidth || out_h > kMaxPageOutputHeight ||
+        static_cast<long long>(out_w) * out_h > kMaxPageOutputPixels) {
+        set_error("page too large to upscale: %dx%d -> %dx%d (budget %dx%d, %lld px)", w, h, out_w,
+                  out_h, kMaxPageOutputWidth, kMaxPageOutputHeight, kMaxPageOutputPixels);
         return false;
     }
 
@@ -878,50 +1085,65 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 
     TileTiming timing;
     int tiles = 0;
-    bool used_fused = false;
+    int fused_bands = 0;
+    int staged_bands = 0;
 
-    if (ctx->fused) {
-        if (run_fused(ctx, rgba_in, in_stride, w, h, rgba_out, out_stride, timing, tiles,
-                      run_generation)) {
-            used_fused = true;
-        } else {
-            // A superseded page must not fall through into the staged path: that is the path that
-            // used to keep the GPU busy for another 10+ seconds after the reader closed.
-            if (g_generation.load(std::memory_order_relaxed) != run_generation) {
+    // A page taller than one fused pass is split into vertical bands, each with its own source
+    // upload and 2x destination page in VRAM. A band also lifts kPrepadding source rows above and
+    // below itself, because the network needs those rows as receptive-field context at a seam —
+    // but only the rows the band owns are ever written back. Committing the lifted rows too would
+    // hand the seam to whichever band ran last, and that band computed the overlap against a clamp
+    // at its own edge: 7 source rows of duplicated edge content per seam, i.e. a smear line. With
+    // a core-only window every committed row was computed with real context on both sides; the
+    // only clamped rows left are the page's own top and bottom. It also makes the write order
+    // irrelevant, so bands cannot race each other.
+    const bool banded = out_h > kMaxPassOutputEdge;
+    const int band_rows = banded ? kBandSourceRows : h;
+
+    for (int y0 = 0; y0 < h; y0 += band_rows) {
+        const int y1 = std::min(h, y0 + band_rows);
+        const int by0 = std::max(0, y0 - kPrepadding);
+        const int by1 = std::min(h, y1 + kPrepadding);
+        const int band_h = by1 - by0;
+        // Output rows this band may commit, relative to band_out (which starts at by0 * 2).
+        const int write_from = (y0 - by0) * kScale;
+        const int write_to = (y1 - by0) * kScale;
+        const unsigned char* band_in = rgba_in + static_cast<size_t>(by0) * in_stride;
+        unsigned char* band_out = rgba_out + static_cast<size_t>(by0) * kScale * out_stride;
+
+        bool band_ok = false;
+        if (ctx->fused) {
+            if (run_fused(ctx, band_in, in_stride, w, band_h, band_out, out_stride, write_from,
+                          write_to, timing, tiles, run_generation)) {
+                band_ok = true;
+                fused_bands++;
+            } else {
+                // A superseded page must not fall through into the staged path: that is the path
+                // that used to keep the GPU busy for another 10+ seconds after the reader closed.
+                if (g_generation.load(std::memory_order_relaxed) != run_generation) {
+                    return false;
+                }
+                // Sticky off: a driver that rejects the fused shaders will not start accepting
+                // them mid-page, and retrying would burn a page of work every time. A failed band
+                // may have written part of the output bitmap, but the staged path recomputes the
+                // whole band over it.
+                const std::string reason =
+                    g_last_error.empty() ? std::string("unknown") : g_last_error;
+                ctx->fused = false;
+                LOGW("fused path failed (%s); switching to the staged CPU path", reason.c_str());
+            }
+        }
+        if (!band_ok) {
+            if (!run_staged_band(ctx, band_in, in_stride, w, band_h, band_out, out_stride,
+                                 write_from, write_to, timing, tiles, run_generation)) {
                 return false;
             }
-            // Sticky off: a driver that rejects the fused shaders will not start accepting them
-            // mid-page, and retrying would burn a page of work every time. The fused path only
-            // writes into a VRAM page, so the output bitmap is untouched and the staged path can
-            // take over immediately.
-            const std::string reason = g_last_error.empty() ? std::string("unknown") : g_last_error;
-            ctx->fused = false;
-            tiles = 0;
-            timing = TileTiming();
-            LOGW("fused path failed (%s); switching to the staged CPU path", reason.c_str());
+            staged_bands++;
         }
     }
 
-    if (!used_fused) {
-        for (int yi = 0; yi < h; yi += kTileSize) {
-            const int yi1 = std::min(h, yi + kTileSize);
-            for (int xi = 0; xi < w; xi += kTileSize) {
-                const int xi1 = std::min(w, xi + kTileSize);
-                if (!process_tile(ctx, rgba_in, in_stride, w, h, rgba_out, out_stride,
-                                  xi, yi, xi1, yi1, timing)) {
-                    return false;
-                }
-                tiles++;
-                if (!wait_for_host(run_generation)) {
-                    set_error("upscaling cancelled by the reader");
-                    return false;
-                }
-                if (yi1 < h || xi1 < w) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(kTileYieldMs));
-                }
-            }
-        }
-    }
+    const char* path = fused_bands > 0 && staged_bands > 0 ? "mixed"
+                     : (staged_bands > 0 ? "staged" : "fused");
 
     const auto t1 = std::chrono::steady_clock::now();
     const long long total_ms =
@@ -930,15 +1152,15 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
     const long long infer_ms = timing.infer_us / 1000;
     const long long write_ms = timing.write_us / 1000;
     const long long accounted = convert_ms + infer_ms + write_ms;
-    LOGI("process %dx%d -> %dx%d: %d tiles, %lld ms (vulkan=%d fp16=%d path=%s) convert=%lld infer=%lld write=%lld",
-         w, h, w * kScale, h * kScale, tiles, total_ms, ctx->use_vulkan ? 1 : 0,
-         ctx->use_fp16 ? 1 : 0, used_fused ? "fused" : "staged", convert_ms, infer_ms, write_ms);
+    LOGI("process %dx%d -> %dx%d: %d tiles in %d band(s), %lld ms (vulkan=%d fp16=%d path=%s) convert=%lld infer=%lld write=%lld",
+         w, h, out_w, out_h, tiles, fused_bands + staged_bands, total_ms, ctx->use_vulkan ? 1 : 0,
+         ctx->use_fp16 ? 1 : 0, path, convert_ms, infer_ms, write_ms);
 
     char stats[256];
     snprintf(stats, sizeof(stats),
-             "tiles=%d total=%lldms convert=%lldms infer=%lldms write=%lldms other=%lldms precision=%s path=%s",
-             tiles, total_ms, convert_ms, infer_ms, write_ms,
-             total_ms - accounted, ctx->use_fp16 ? "fp16" : "fp32", used_fused ? "fused" : "staged");
+             "tiles=%d bands=%d total=%lldms convert=%lldms infer=%lldms write=%lldms other=%lldms precision=%s path=%s",
+             tiles, fused_bands + staged_bands, total_ms, convert_ms, infer_ms, write_ms,
+             total_ms - accounted, ctx->use_fp16 ? "fp16" : "fp32", path);
     {
         std::lock_guard<std::mutex> lock(g_error_mutex);
         g_last_stats = stats;
@@ -977,9 +1199,9 @@ Java_com_kmworks_kmreader_core_image_upscale_Waifu2xBridge_nativeInit(
     }
 
     // precision_mode mirrors the Kotlin UpscalePrecision enum:
-    //   0 = Auto  — try FP16 storage, prove it on this driver, fall back to FP32
-    //   1 = Fp16  — force FP16 storage (still self-tested)
-    //   2 = Fp32  — force FP32 storage
+    //   0 = Auto  —try FP16 storage, prove it on this driver, fall back to FP32
+    //   1 = Fp16  —force FP16 storage (still self-tested)
+    //   2 = Fp32  —force FP32 storage
     // Every real page is additionally range-checked below, because a synthetic self-test cannot
     // reproduce every input that makes a driver overflow FP16.
     bool ok = false;
