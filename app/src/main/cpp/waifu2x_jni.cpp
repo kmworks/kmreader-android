@@ -609,6 +609,17 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
     opt.workspace_vkallocator = blob_alloc;
     opt.staging_vkallocator = staging_alloc;
 
+    // Byte transfers run with storage casting off. ncnn applies opt.use_fp16_storage to record_clone
+    // as well, so on an fp16 engine the page was handed to VRAM as half values while the preproc
+    // shader decodes it as packed ARGB uint32 words: the tile it built was all-zero (the network
+    // answered with its bias constant, 2.58 / 3.28, and the page then failed the alpha self-check).
+    // Storage precision belongs to the network - the tile and the page textures stay fp32 - so the
+    // clone must be a raw byte copy whatever the engine runs at.
+    ncnn::Option raw_opt = opt;
+    raw_opt.use_fp16_packed = false;
+    raw_opt.use_fp16_storage = false;
+    raw_opt.use_bf16_storage = false;
+
     // The bitmaps are wrapped rather than copied: giving the Mat a width of stride/4 makes ncnn
     // read exactly the bitmap rows, padding included.
     const int srcw_px = in_stride / 4;
@@ -631,16 +642,18 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
         if (ok) {
             const auto c0 = clock::now();
             ncnn::VkCompute cmd(vkdev);
-            // Clone, not upload. record_upload() casts the source to fp16 on integrated GPUs
+            // Clone, not upload: record_upload() casts the source to fp16 on integrated GPUs
             // (cast_type_to = 2), which reinterprets our packed ARGB uint32 words as float pixels
-            // and hands the preproc shader garbage. A clone is a raw byte copy.
-            cmd.record_clone(src_cpu, src_vk, opt);
+            // and hands the preproc shader garbage. Even a clone honours use_fp16_storage, hence
+            // raw_opt — see the note where it is defined.
+            cmd.record_clone(src_cpu, src_vk, raw_opt);
             if (cmd.submit_and_wait() != 0) {
                 set_error("fused: page upload failed");
                 ok = false;
             }
             timing.convert_us += us(clock::now() - c0);
-            nlog("fused: source %dx%d uploaded (stride %d)", w, h, in_stride);
+            nlog("fused: source %dx%d uploaded (stride %d, elemsize %zu, pack %d)", w, h,
+                 in_stride, src_vk.elemsize, src_vk.elempack);
         }
 
         for (int yi = 0; ok && yi < h; yi += kTileSize) {
@@ -707,7 +720,13 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 
                 const auto w0 = clock::now();
                 ncnn::VkMat out_tile;
-                vkdev->convert_packing(out_packed, out_tile, 1, /*cast_type_to=*/0, cmd, opt);
+                // cast_type_to 0 keeps the network's storage type, so an fp16 engine left the result
+                // as halves and the postproc had to decode them through unpackHalf2x16 — a path no
+                // device has ever run. Pin fp32 instead: the widening is exact, it costs one cheap
+                // GPU pass per tile, and the postproc stays the shader that has produced correct
+                // pages. The fp16 variant is only kept as a fallback in case a driver ignores the
+                // request.
+                vkdev->convert_packing(out_packed, out_tile, 1, /*cast_type_to=*/1, cmd, opt);
                 if (out_tile.empty()) {
                     set_error("fused: output unpacking failed");
                     ok = false;
@@ -734,6 +753,8 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 post_constants[4].i = xi * kScale;
                 post_constants[5].i = yi * kScale;
                 const ncnn::Mat post_dispatcher(out_tile.w, out_tile.h, 1);
+                // element_size stays 4 whenever the widening above was honoured; the fp16 shader
+                // only runs if it was not.
                 const ncnn::Pipeline* post =
                     element_size == 2 ? ctx->postproc_fp16.get() : ctx->postproc_fp32.get();
                 cmd.record_pipeline(post, {out_tile, dst_vk}, no_images, post_constants,
@@ -773,25 +794,35 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                              probe.h, probe.c, probe_elem, v[0], v[1], v[2]);
                     }
 
-                    // Preproc probe: ~0..1 means the shader wrote the tile, garbage means the
-                    // dispatch still does nothing.
+                    // Preproc probe: ~0..1 means the shader wrote the tile, all-zero means the
+                    // dispatch did nothing. Sampled at the tile centre as well, because pixel 0 is
+                    // a replicated edge pixel that can legitimately be black in a test image and
+                    // used to make a dead dispatch look like a working one.
                     ncnn::Mat tile_probe;
                     ncnn::VkCompute tcmd(vkdev);
-                    tcmd.record_clone(tile_vk, tile_probe, opt);
+                    tcmd.record_clone(tile_vk, tile_probe, raw_opt);
                     if (tcmd.submit_and_wait() == 0 && !tile_probe.empty()) {
-                        const void* trow = tile_probe.channel(0).row(0);
                         const size_t telem = tile_probe.elemsize / tile_probe.elempack;
-                        float tv[3] = {-1.0f, -1.0f, -1.0f};
-                        for (int i = 0; i < 3; i++) {
-                            if (telem == 4) {
-                                tv[i] = static_cast<const float*>(trow)[i];
-                            } else if (telem == 2) {
-                                tv[i] = ncnn::float16_to_float32(
-                                    static_cast<const unsigned short*>(trow)[i]);
+                        auto sample = [&](int row_index, float tv[3]) {
+                            const void* trow = tile_probe.channel(0).row(row_index);
+                            for (int i = 0; i < 3; i++) {
+                                if (telem == 4) {
+                                    tv[i] = static_cast<const float*>(trow)[i];
+                                } else if (telem == 2) {
+                                    tv[i] = ncnn::float16_to_float32(
+                                        static_cast<const unsigned short*>(trow)[i]);
+                                } else {
+                                    tv[i] = -1.0f;
+                                }
                             }
-                        }
-                        nlog("fused: probe tile %dx%dx%d elemsize=%zu = %.3f %.3f %.3f", tile_probe.w,
-                             tile_probe.h, tile_probe.c, telem, tv[0], tv[1], tv[2]);
+                        };
+                        float corner[3];
+                        float centre[3];
+                        sample(0, corner);
+                        sample(tile_probe.h / 2, centre);
+                        nlog("fused: probe tile %dx%dx%d elemsize=%zu = %.3f %.3f %.3f (centre %.3f %.3f %.3f)",
+                             tile_probe.w, tile_probe.h, tile_probe.c, telem, corner[0], corner[1],
+                             corner[2], centre[0], centre[1], centre[2]);
                     }
                 }
                 timing.write_us += us(clock::now() - w0);
@@ -814,7 +845,7 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
             // replaced and would never receive the pixels.
             ncnn::Mat page;
             ncnn::VkCompute cmd(vkdev);
-            cmd.record_clone(dst_vk, page, opt);
+            cmd.record_clone(dst_vk, page, raw_opt);
             if (cmd.submit_and_wait() != 0) {
                 set_error("fused: result download failed");
                 ok = false;
