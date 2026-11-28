@@ -25,6 +25,7 @@ import okhttp3.sse.EventSourceListener
 @Singleton
 class SseService @Inject constructor(
     private val scope: CoroutineScope,
+    private val taskQueueStore: TaskQueueStore,
 ) {
 
     private val _connectionState = MutableStateFlow<SseConnectionState>(SseConnectionState.Disconnected)
@@ -140,6 +141,8 @@ class SseService @Inject constructor(
             lastEventId = null
             cursorInstance = null
         }
+        // The queue belonged to this socket; see TaskQueueStore.clear() (iOS does the same in `disconnect`).
+        taskQueueStore.clear()
         _connectionState.value = SseConnectionState.Disconnected
     }
 
@@ -223,6 +226,7 @@ class SseService @Inject constructor(
                 // Keep-alives stay out of the log (the server ticks its task counter every 10 s, which would be pure
                 // noise); the per-connection summary below still reports how many frames the stream carried, so
                 // "silent socket" and "healthy stream" remain distinguishable. Content events are rare enough to log.
+                // The task counter is still delivered to [events]: SseContentSync turns it into the queue badge.
                 if (name != TASK_QUEUE_STATUS) {
                     contentCount++
                     _lastContentAt.value = now
@@ -289,13 +293,17 @@ class SseService @Inject constructor(
             it.className.startsWith("com.kmworks") && !it.className.endsWith("SseService")
         }?.let { "${it.className.substringAfterLast('.')}.${it.methodName}" } ?: "unknown"
 
-    private companion object {
+    internal companion object {
         const val TAG = "SseService"
         const val INITIAL_BACKOFF_MS = 2_000L
         const val MAX_BACKOFF_MS = 60_000L
 
-        /** The server's 10 s admin-only task counter: proves the stream is alive but is not content. */
-        const val TASK_QUEUE_STATUS = "TaskQueueStatus"
+        /**
+         * The server's admin-only task counter, re-sent every 10 s while the queue is non-empty: it is both the
+         * cheapest keep-alive the stream has and the queue snapshot [TaskQueueStore] publishes. It carries no content
+         * delta, so it stays out of the content-frame accounting and out of the event log.
+         */
+        internal const val TASK_QUEUE_STATUS = "TaskQueueStatus"
 
         /** Quiet period between two gap announcements, so a flapping stream cannot turn into a re-read storm. */
         const val GAP_SIGNAL_MIN_INTERVAL_MS = 20_000L
