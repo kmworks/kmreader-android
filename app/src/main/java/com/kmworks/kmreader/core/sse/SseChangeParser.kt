@@ -4,6 +4,7 @@ import com.kmworks.kmreader.core.data.ContentChange
 import com.kmworks.kmreader.core.data.ContentChangeKind
 import com.kmworks.kmreader.core.data.booksChanged
 import com.kmworks.kmreader.core.data.collectionsChanged
+import com.kmworks.kmreader.core.data.librariesChanged
 import com.kmworks.kmreader.core.data.readListsChanged
 import com.kmworks.kmreader.core.data.seriesChanged
 import com.kmworks.kmreader.core.data.smartListsChanged
@@ -43,11 +44,28 @@ class SseChangeParser @Inject constructor() {
     fun parse(event: SseEvent): ParsedSseChange? {
         val name = event.name
         // Nothing to act on: the long connection's keep-alive, the task queue counter and the session expiry
-        // (RootViewModel logs out on that one). Libraries are re-read by the dashboard only.
-        if (name.startsWith("Library") || name.startsWith("Task") || name == "SessionExpired") return null
+        // (RootViewModel logs out on that one).
+        if (name.startsWith("Task") || name == "SessionExpired") return null
         if (CONTENT_EVENT_PREFIXES.none { name.startsWith(it) }) return null
 
         return when (name) {
+            // Libraries --------------------------------------------------------------------------------------
+            // Not a row: a screen that shows library lists or library-scoped menus re-reads them, and a screen that
+            // observes changes reloads on anything it cannot patch. These used to be dropped here (the prefix
+            // filter excluded "Library"), so a library added, renamed or removed on another device never reached
+            // the Browse scope, the download filters, the stats or the media-management screens.
+            "LibraryAdded" -> decodable<LibraryPayload>(event.data) { payload ->
+                payload.libraryId?.let { ParsedSseChange(librariesChanged(listOf(it), ContentChangeKind.Created)) }
+            }
+
+            "LibraryDeleted" -> decodable<LibraryPayload>(event.data) { payload ->
+                payload.libraryId?.let { ParsedSseChange(librariesChanged(listOf(it), ContentChangeKind.Deleted)) }
+            }
+
+            "LibraryChanged" -> decodable<LibraryPayload>(event.data) { payload ->
+                payload.libraryId?.let { ParsedSseChange(librariesChanged(listOf(it), ContentChangeKind.MetadataChanged)) }
+            }
+
             // Books ------------------------------------------------------------------------------------------
             "BookAdded", "BookImported" -> decodable<BookPayload>(event.data) { payload ->
                 payload.bookId?.let { ParsedSseChange(booksChanged(listOf(it), ContentChangeKind.Created, libraryId = payload.libraryId)) }
@@ -187,10 +205,15 @@ class SseChangeParser @Inject constructor() {
     private companion object {
         /** Event names whose payload this class understands; anything else is a keep-alive or a category we skip. */
         val CONTENT_EVENT_PREFIXES = setOf(
-            "Book", "Series", "ReadProgress", "Collection", "ReadList", "SmartList", "Thumbnail",
+            "Library", "Book", "Series", "ReadProgress", "Collection", "ReadList", "SmartList", "Thumbnail",
         )
     }
 }
+
+@Serializable
+private data class LibraryPayload(
+    val libraryId: String? = null,
+)
 
 @Serializable
 private data class BookPayload(
