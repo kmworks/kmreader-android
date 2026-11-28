@@ -18,6 +18,15 @@ data class ServerConfig(
     val apiKey: String = "",
     /** Determined from UserDto.roles during the login probe and saved with the session (gates admin capabilities such as komf). */
     val isAdmin: Boolean = false,
+    /**
+     * Address that names this instance's local caches, independent of which endpoint is active.
+     *
+     * Same server, several routes: switching from the public URL to the LAN address must not look
+     * like another server, or every cache, pin and per-instance preference would go cold. Blank
+     * means "use [baseUrl]" — which is exactly the pre-endpoint behaviour, so existing installs
+     * keep their cache namespace without a migration.
+     */
+    val cacheKeyUrl: String = "",
 ) {
     val useApiKey: Boolean get() = apiKey.isNotBlank()
     val isConfigured: Boolean get() = baseUrl.isNotBlank() && (useApiKey || (username.isNotBlank() && password.isNotBlank()))
@@ -25,11 +34,24 @@ data class ServerConfig(
     /** Normalized base URL (trailing slash removed). */
     val normalizedBaseUrl: String get() = baseUrl.trimEnd('/')
 
+    /** Address that anchors the caches (see [cacheKeyUrl]). */
+    val normalizedCacheKeyUrl: String
+        get() = cacheKeyUrl.trimEnd('/').ifBlank { normalizedBaseUrl }
+
     /**
      * Stable, non-secret identity of this instance (same key the instance list dedupes on).
      * Used to namespace on-disk caches per server account, so it must never include credentials.
      */
-    val cacheNamespace: String get() = "$normalizedBaseUrl#$username"
+    val cacheNamespace: String get() = "$normalizedCacheKeyUrl#$username"
+
+    /**
+     * Host + account identity of the Komga session token (`X-Auth-Token`).
+     *
+     * Deliberately the same shape as [cacheNamespace] but kept separate: a session token is only
+     * valid on the host that issued it, so this must keep naming the actual address even if the
+     * cache identity later stops depending on a single endpoint.
+     */
+    val sessionIdentity: String get() = "$normalizedBaseUrl#$username"
 }
 
 /**
@@ -61,6 +83,8 @@ class ServerConfigStore(private val context: Context) {
         val Password = stringPreferencesKey("password")
         val ApiKey = stringPreferencesKey("api_key")
         val IsAdmin = booleanPreferencesKey("is_admin")
+        /** Address anchoring the instance's caches, independent of the active endpoint (blank = base_url). */
+        val CacheKeyUrl = stringPreferencesKey("cache_key_url")
         /** Saved server instance list (JSON array, mirrors the iOS komga_instance table). */
         val InstancesJson = stringPreferencesKey("instances_json")
     }
@@ -78,6 +102,7 @@ class ServerConfigStore(private val context: Context) {
                 password = prefs[Keys.Password].orEmpty(),
                 apiKey = prefs[Keys.ApiKey].orEmpty(),
                 isAdmin = prefs[Keys.IsAdmin] ?: false,
+                cacheKeyUrl = prefs[Keys.CacheKeyUrl].orEmpty(),
             )
         }
     }
@@ -99,6 +124,7 @@ class ServerConfigStore(private val context: Context) {
                                 password = prefs[Keys.Password].orEmpty(),
                                 apiKey = prefs[Keys.ApiKey].orEmpty(),
                                 isAdmin = prefs[Keys.IsAdmin] ?: false,
+                                cacheKeyUrl = prefs[Keys.CacheKeyUrl].orEmpty(),
                             ),
                         ),
                     )
@@ -109,7 +135,10 @@ class ServerConfigStore(private val context: Context) {
 
     private fun decodeInstances(raw: String?): List<ServerInstance> =
         raw?.takeIf { it.isNotBlank() }?.let { text ->
-            runCatching { json.decodeFromString<List<ServerInstance>>(text) }.getOrNull()
+            runCatching { json.decodeFromString<List<ServerInstance>>(text) }
+                // Rows written before endpoints existed carry only baseUrl: normalized() derives the
+                // endpoint list and the cache anchor from it, which is the key the caches already use.
+                .getOrNull()?.map { it.normalized() }
         }.orEmpty()
 
     suspend fun save(config: ServerConfig) {
@@ -119,11 +148,12 @@ class ServerConfigStore(private val context: Context) {
             prefs[Keys.Password] = config.password
             prefs[Keys.ApiKey] = config.apiKey
             prefs[Keys.IsAdmin] = config.isAdmin
+            prefs[Keys.CacheKeyUrl] = config.normalizedCacheKeyUrl
         }
     }
 
     /**
-     * Persist a successful login (mirrors iOS upsertInstance): deduped by normalizedBaseUrl + username;
+     * Persist a successful login (mirrors iOS upsertInstance): deduped by any saved address + username;
      * repeated logins only refresh credentials and lastUsedAt, avoiding orphan instances.
      * [displayName] is the custom name entered while adding the server; when blank, an existing
      * instance keeps its name and a new instance keeps the default (host fallback at display time).
@@ -132,8 +162,10 @@ class ServerConfigStore(private val context: Context) {
         val trimmedName = displayName?.trim().orEmpty()
         context.serverConfigStore.edit { prefs ->
             val list = decodeInstances(prefs[Keys.InstancesJson]).toMutableList()
+            // Signing in through a different address of an already saved server must refresh that
+            // instance, not create a duplicate with its own caches.
             val existingIndex = list.indexOfFirst {
-                it.normalizedBaseUrl == config.normalizedBaseUrl && it.username == config.username
+                it.username == config.username && it.containsUrl(config.normalizedBaseUrl)
             }
             val instance = if (existingIndex >= 0) {
                 val existing = list[existingIndex]
@@ -142,6 +174,8 @@ class ServerConfigStore(private val context: Context) {
                     existingId = existing.id,
                     createdAt = existing.createdAt,
                     name = trimmedName.ifBlank { existing.name },
+                    endpoints = existing.endpoints,
+                    cacheKeyUrl = existing.cacheKeyUrl,
                 )
             } else {
                 ServerInstance.fromConfig(config, name = trimmedName)
@@ -156,7 +190,7 @@ class ServerConfigStore(private val context: Context) {
         context.serverConfigStore.edit { prefs ->
             val list = decodeInstances(prefs[Keys.InstancesJson])
             val index = list.indexOfFirst {
-                it.normalizedBaseUrl == config.normalizedBaseUrl && it.username == config.username
+                it.username == config.username && it.containsUrl(config.normalizedBaseUrl)
             }
             if (index >= 0) {
                 val updated = list.toMutableList()
@@ -167,21 +201,44 @@ class ServerConfigStore(private val context: Context) {
     }
 
     /**
-     * Full instance update (saved from the edit page): replaced by id; if the updated baseUrl+username
-     * collides with another instance, that other instance is removed (mirrors the dedup semantics of iOS
-     * upsertInstance).
+     * Record the address an instance is now using, keeping the cache anchor untouched
+     * (mirrors iOS `updateInstanceActiveEndpoint`). The new address joins the endpoint list
+     * when switching to one that was not saved yet.
+     */
+    suspend fun updateInstanceActiveEndpoint(id: String, url: String) {
+        val normalized = ServerEndpoint.normalizeServerUrl(url)
+        if (id.isBlank() || normalized.isEmpty()) return
+        context.serverConfigStore.edit { prefs ->
+            val list = decodeInstances(prefs[Keys.InstancesJson]).toMutableList()
+            val index = list.indexOfFirst { it.id == id }
+            if (index < 0) return@edit
+            val instance = list[index]
+            list[index] = instance.copy(
+                baseUrl = normalized,
+                endpoints = ServerEndpoint.normalized(instance.endpoints + ServerEndpoint(url = normalized)),
+            )
+            prefs[Keys.InstancesJson] = json.encodeToString(list)
+        }
+    }
+
+    /**
+     * Full instance update (saved from the edit page): replaced by id; if any of the updated
+     * addresses already belongs to another instance of the same account, that other instance is
+     * removed (mirrors the dedup semantics of the iOS upsertInstance).
      */
     suspend fun updateInstance(updated: ServerInstance) {
         context.serverConfigStore.edit { prefs ->
             val list = decodeInstances(prefs[Keys.InstancesJson])
             if (list.none { it.id == updated.id }) return@edit
+            val normalized = updated.normalized()
             val next = list
-                .filter {
-                    it.id == updated.id ||
-                        !(it.normalizedBaseUrl == updated.normalizedBaseUrl &&
-                            it.username == updated.username)
+                .filter { other ->
+                    if (other.id == normalized.id) return@filter true
+                    val sharesAddress = other.username == normalized.username &&
+                        other.allEndpoints.any { normalized.containsUrl(it.normalizedUrl) }
+                    !sharesAddress
                 }
-                .map { if (it.id == updated.id) updated else it }
+                .map { if (it.id == normalized.id) normalized else it }
                 .sortedByDescending { it.lastUsedAt }
             prefs[Keys.InstancesJson] = json.encodeToString(next)
         }
@@ -203,6 +260,8 @@ class ServerConfigStore(private val context: Context) {
             prefs.remove(Keys.Password)
             prefs.remove(Keys.ApiKey)
             prefs.remove(Keys.IsAdmin)
+            // The cache anchor goes with the session: the next sign-in re-establishes its own.
+            prefs.remove(Keys.CacheKeyUrl)
         }
     }
 

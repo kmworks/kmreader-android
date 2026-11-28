@@ -42,6 +42,7 @@ class SessionManager @Inject constructor(
     configStore: ServerConfigStore,
     appSettings: AppSettingsStore,
     reachability: ServerReachability,
+    sessionTokens: SessionTokenStore,
     scope: CoroutineScope,
 ) {
 
@@ -58,7 +59,11 @@ class SessionManager @Inject constructor(
         configStore.config.distinctUntilChanged(),
         appSettings.networkTimeoutSeconds.distinctUntilChanged(),
     ) { config, timeoutSeconds ->
-        config?.takeIf { it.isConfigured }?.let { ApiClients(it, timeoutSeconds, reachability) }
+        val active = config?.takeIf { it.isConfigured }
+        // Session tokens are host scoped: bind the store to the session that is signing in. A token
+        // captured by a late response from an address the app already left is dropped (putNow).
+        sessionTokens.setActive(active?.sessionIdentity.orEmpty())
+        active?.let { ApiClients(it, timeoutSeconds, reachability, sessionTokens) }
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /**

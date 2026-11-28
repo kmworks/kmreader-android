@@ -11,6 +11,8 @@ import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.network.SessionTokenStore
+import com.kmworks.kmreader.core.network.ServerFailoverCoordinator
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.core.sse.SseConnectionState
 import com.kmworks.kmreader.core.sse.SseContentSync
@@ -48,6 +50,8 @@ class RootViewModel @Inject constructor(
     private val detailRepository: DetailRepository,
     private val downloadRepository: DownloadRepository,
     private val serverReachability: ServerReachability,
+    private val sessionTokens: SessionTokenStore,
+    private val failoverCoordinator: ServerFailoverCoordinator,
 ) : ViewModel() {
 
     val config: StateFlow<ServerConfig?> = configStore.config
@@ -73,18 +77,23 @@ class RootViewModel @Inject constructor(
      */
     fun retryConnection() {
         if (_probingServer.value) return
-        val clients = sessionManager.clients.value ?: return
         viewModelScope.launch(Dispatchers.IO) {
             _probingServer.value = true
             try {
-                clients.serverApi.getServerInfo().execute()
-            } catch (_: Exception) {
-                // still unreachable: the interceptor already counted the failure
+                // A reachable backup address is the better answer: moving there clears the offline
+                // verdict on its own (the rebuilt clients reset the reachability counter).
+                if (failoverCoordinator.attemptFailover()) return@launch
+                val clients = sessionManager.clients.value ?: return@launch
+                try {
+                    clients.serverApi.getServerInfo().execute()
+                } catch (_: Exception) {
+                    // still unreachable: the interceptor already counted the failure
+                }
             } finally {
                 _probingServer.value = false
             }
             if (!serverReachability.offline.value && sseEnabled.value) {
-                sseService.restart(clients)
+                sessionManager.clients.value?.let { sseService.restart(it) }
             }
         }
     }
@@ -99,8 +108,18 @@ class RootViewModel @Inject constructor(
      * whatever happened while the app was away, so the screens catch up instead of silently staying stale.
      */
     fun onForeground() {
-        val clients = sessionManager.clients.value ?: return
         if (!sseEnabled.value) return
+        val clients = sessionManager.clients.value ?: return
+        if (serverReachability.offline.value) {
+            // Returning to the foreground is the natural moment to try the other addresses;
+            // re-dialing the dead one first would only cost another timeout.
+            viewModelScope.launch {
+                if (!failoverCoordinator.attemptFailover()) {
+                    sessionManager.clients.value?.let { sseService.restart(it) }
+                }
+            }
+            return
+        }
         sseService.restart(clients)
     }
 
@@ -124,6 +143,8 @@ class RootViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadedIndex())
 
     init {
+        // Before showing the app as offline, try the instance's other addresses.
+        failoverCoordinator.start()
         // SSE: hold the long connection while a session exists and the switch is on, otherwise disconnect
         viewModelScope.launch {
             combine(sessionManager.clients, appSettings.sseEnabled) { clients, enabled ->
@@ -162,6 +183,13 @@ class RootViewModel @Inject constructor(
     /** Logout: clear the active session key but keep saved instance rows (mirrors the iOS default logout; you can switch back afterwards). */
     fun logout() {
         val clients = sessionManager.clients.value
+        // The session token belongs to the session that is ending: drop it with the credential so the
+        // next sign-in never rides on a token the server may still consider valid (iOS logout does the
+        // same). Saved instances keep their own tokens keyed by host + account.
+        val identity = clients?.config?.sessionIdentity.orEmpty()
+        // Stop accepting token writes from the session that is ending before the config clears:
+        // an in-flight response must not restore a token the user just signed out of.
+        sessionTokens.setActive("")
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 clients?.serverApi?.logout()?.execute()
@@ -169,7 +197,10 @@ class RootViewModel @Inject constructor(
                 // fire-and-forget: a failure does not block the local logout
             }
         }
-        viewModelScope.launch { configStore.clearActiveSession() }
+        viewModelScope.launch {
+            if (identity.isNotEmpty()) sessionTokens.clear(identity)
+            configStore.clearActiveSession()
+        }
         // The session ends here: drop the resume cursor too, so the next sign-in starts from a live stream instead of
         // replaying events addressed to the account that just left (iOS resets it on explicit logout the same way).
         sseService.stop(preserveCursor = false)

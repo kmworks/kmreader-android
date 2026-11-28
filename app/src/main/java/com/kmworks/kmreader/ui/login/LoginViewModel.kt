@@ -9,7 +9,8 @@ import com.kmworks.kmreader.core.api.model.UserDto
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
-import com.kmworks.kmreader.core.network.awaitResponse
+import com.kmworks.kmreader.core.network.SessionTokenStore
+import com.kmworks.kmreader.core.network.awaitRawResponse
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
@@ -52,6 +53,7 @@ data class LoginUiState(
 @HiltViewModel
 class LoginViewModel @Inject constructor(
     private val configStore: ServerConfigStore,
+    private val sessionTokens: SessionTokenStore,
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
@@ -80,13 +82,21 @@ class LoginViewModel @Inject constructor(
         _uiState.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
             try {
-                val user = ApiClients(config).currentUser.getCurrentUser().awaitResponse()
+                val response = ApiClients(config).currentUser.getCurrentUser().awaitRawResponse()
+                if (!response.isSuccessful) throw HttpException(response)
+                val user = response.body() ?: throw HttpException(response)
                 val finalConfig = config.copy(isAdmin = user.roles.contains("ADMIN"))
                 // The admin flag is saved with the session (capability gates such as komf read ServerConfig.isAdmin)
                 configStore.save(finalConfig)
                 // Upsert into the instance list (mirrors iOS upsertInstance: repeat logins dedupe and refresh);
                 // the instance name entered on this form is persisted with the row.
                 configStore.upsertInstance(finalConfig, state.instanceName)
+                // Komga issues a session token with every authenticated response; keep it so later requests
+                // carry only `X-Auth-Token` (iOS AuthService.establishSession stores it the same way).
+                // Temporary clients never record it themselves — this is the explicit "credentials accepted" write.
+                response.headers()[ApiClients.SESSION_TOKEN_HEADER]
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { sessionTokens.set(finalConfig.sessionIdentity, it) }
                 _uiState.update { it.copy(loading = false, connectedUser = user) }
             } catch (e: HttpException) {
                 val message = if (e.code() == 401 || e.code() == 403) {

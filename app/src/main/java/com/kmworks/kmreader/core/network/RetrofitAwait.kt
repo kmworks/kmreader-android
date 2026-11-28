@@ -25,3 +25,20 @@ internal suspend fun <T> Call<T>.awaitResponse(): T = suspendCancellableCoroutin
         }
     })
 }
+
+/**
+ * Retrofit Call → suspend, keeping the whole [Response] so callers can read response headers
+ * (the login probe needs the `X-Auth-Token` the server issues).
+ */
+internal suspend fun <T> Call<T>.awaitRawResponse(): Response<T> = suspendCancellableCoroutine { cont ->
+    cont.invokeOnCancellation { cancel() }
+    enqueue(object : Callback<T> {
+        override fun onResponse(call: Call<T>, response: Response<T>) {
+            cont.resume(response) { }
+        }
+
+        override fun onFailure(call: Call<T>, t: Throwable) {
+            cont.resumeWithException(t)
+        }
+    })
+}

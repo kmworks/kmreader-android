@@ -18,7 +18,6 @@ import com.kmworks.kmreader.core.server.ServerApi
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
-import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -32,13 +31,21 @@ import retrofit2.converter.scalars.ScalarsConverterFactory
 
 /**
  * All Komga API clients built from an instance configuration.
- * Authentication: an apiKey goes through the `X-API-Key` header; otherwise every request carries Basic
- * Auth (Komga supports both; a session cookie is not required).
+ *
+ * Authentication mirrors iOS `APIClient`: when a session token is available it is sent as
+ * `X-Auth-Token` and the full credential is not repeated; API-key instances send the key as well
+ * (Komga skips re-authenticating a key while the token is valid). With no token the request falls
+ * back to Basic Auth / the API key, so a fresh install logs in exactly like before.
+ *
+ * [sessionTokens] is null for temporary clients (login and edit-server validation): those must
+ * neither inherit a token from another session nor record the token they get back — the caller
+ * persists it explicitly once the credentials are accepted.
  */
 class ApiClients(
     config: ServerConfig,
     timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
     reachability: ServerReachability? = null,
+    private val sessionTokens: SessionTokenStore? = null,
 ) {
 
     init {
@@ -56,6 +63,9 @@ class ApiClients(
     /** Identity of the instance this client was built for (namespaces the on-disk image caches). */
     val cacheNamespace: String = config.cacheNamespace
 
+    /** Host + account the session token belongs to (see [SessionTokenStore]). */
+    private val sessionIdentity: String = config.sessionIdentity
+
     private val json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
@@ -67,17 +77,22 @@ class ApiClients(
         .readTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
         .writeTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
         .addInterceptor { chain ->
+            // The token is read per request (not captured once at build time): a refresh issued by
+            // the authenticator, or by any other in-flight call, applies to the very next request
+            // without rebuilding the client (which would tear down SSE and the image loaders).
+            val sessionToken = sessionTokens?.token(sessionIdentity).orEmpty()
             val request = chain.request().newBuilder().apply {
                 // Every outbound request carries the app's own UA (mirrors iOS APIClient.applyUserAgent): the
                 // default `okhttp/x.y.z` is what reverse proxies and WAFs (openresty/Cloudflare rule sets)
                 // refuse outright, which shows up as an SSE endpoint that "cannot connect" on such servers.
                 header("User-Agent", USER_AGENT)
-                if (config.useApiKey) {
-                    header("X-API-Key", config.apiKey)
-                } else {
-                    header("Authorization", Credentials.basic(config.username, config.password))
-                }
+                komgaAuthHeaders(config, sessionToken).forEach { (name, value) -> header(name, value) }
+                if (sessionToken.isNotEmpty()) removeHeader("Authorization")
             }.build()
+            // A reply from an address this client no longer talks to (an endpoint switch happened
+            // while the call was in flight) says nothing about the new address: it must not drive the
+            // offline verdict or a failover, mirroring iOS `APIClient.targetsCurrentServer`.
+            val targetsCurrent = targetsBaseUrl(request.url.toString(), baseUrl)
             // Network-layer failure instrumentation: IO exceptions and non-2xx responses go to AppLog (evidence available on the logs page / in shares).
             // The same two outcomes feed ServerReachability: a response of any status means the server
             // answered (reachable), an IOException means nothing answered (a step towards offline).
@@ -86,7 +101,7 @@ class ApiClients(
             } catch (e: IOException) {
                 // A cancelled call (an image whose row scrolled away, a superseded request) proves nothing
                 // about the server: counting those let fast scrolling flip the offline indicator on its own.
-                if (!chain.call().isCanceled()) {
+                if (!chain.call().isCanceled() && targetsCurrent) {
                     AppLog.e("HTTP", "${request.method} ${request.url} network error", e)
                     reachability?.recordFailure()
                 }
@@ -95,12 +110,25 @@ class ApiClients(
             if (!response.isSuccessful) {
                 AppLog.w("HTTP", "HTTP ${response.code} ${request.method} ${request.url}")
             }
-            reachability?.recordSuccess()
+            // Komga stamps every authenticated response with the session token it used (and with a
+            // fresh one on login). Recording it here mirrors iOS `recordSessionTokenIfCurrent`: only
+            // a response from the address this client talks to may write the session's token.
+            if (sessionTokens != null && targetsCurrent) {
+                response.header(SESSION_TOKEN_HEADER)
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { sessionTokens.putNow(sessionIdentity, it) }
+            }
+            if (targetsCurrent) reachability?.recordSuccess()
             response
         }
         .addInterceptor(
             HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC },
         )
+        // 401 → refresh the session token once and retry (iOS re-login actor). Temporary clients pass
+        // no token store, so they never refresh and stay a pure credential probe.
+        .apply {
+            sessionTokens?.let { authenticator(KomgaSessionAuthenticator(config, it)) }
+        }
         .build()
 
     /**
@@ -162,5 +190,8 @@ class ApiClients(
 
         /** Read timeout of the SSE connection: see [sseHttpClient]. */
         const val SSE_READ_TIMEOUT_SECONDS = 45L
+
+        /** Response header Komga uses for the session token (see [SessionTokenStore]). */
+        const val SESSION_TOKEN_HEADER = "X-Auth-Token"
     }
 }

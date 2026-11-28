@@ -3,8 +3,12 @@ package com.kmworks.kmreader.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.core.data.CoverUrlRegistry
+import com.kmworks.kmreader.core.network.EndpointSwitchResult
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
+import com.kmworks.kmreader.core.network.ServerEndpoint
+import com.kmworks.kmreader.core.network.ServerEndpointHealthStore
+import com.kmworks.kmreader.core.network.ServerEndpointSwitchService
 import com.kmworks.kmreader.core.network.ServerInstance
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -19,6 +23,8 @@ import kotlinx.coroutines.launch
 @HiltViewModel
 class ServerListViewModel @Inject constructor(
     private val configStore: ServerConfigStore,
+    private val switchService: ServerEndpointSwitchService,
+    private val healthStore: ServerEndpointHealthStore,
 ) : ViewModel() {
 
     val instances: StateFlow<List<ServerInstance>> = configStore.instances
@@ -31,6 +37,26 @@ class ServerListViewModel @Inject constructor(
 
     /** Instance currently being activated; the card shows a progress indicator (iOS isSwitching). */
     val switchingInstanceId: StateFlow<String?> = _switchingInstanceId.asStateFlow()
+
+    private val _switchingEndpointId = MutableStateFlow<String?>(null)
+
+    /** Endpoint currently being switched to inside the active card. */
+    val switchingEndpointId: StateFlow<String?> = _switchingEndpointId.asStateFlow()
+
+    /** Live probe results shared by every card's address rows. */
+    val endpointStatuses = healthStore.statuses
+
+    /** One-shot feedback after an address switch (resolved to text in the UI layer). */
+    enum class EndpointSwitchNotice { Switched, Unreachable, Unauthorized }
+
+    data class SwitchNotice(val kind: EndpointSwitchNotice, val endpointName: String)
+
+    private val _switchNotice = MutableStateFlow<SwitchNotice?>(null)
+    val switchNotice: StateFlow<SwitchNotice?> = _switchNotice.asStateFlow()
+
+    fun consumeSwitchNotice() {
+        _switchNotice.value = null
+    }
 
     /**
      * Switches the active instance (mirrors iOS switchTo): writes the instance credentials back
@@ -52,6 +78,39 @@ class ServerListViewModel @Inject constructor(
             } finally {
                 _switchingInstanceId.value = null
             }
+        }
+    }
+
+    /** Probe every saved address of the listed instances (badges; throttled inside the store). */
+    fun probeEndpoints(instances: List<ServerInstance>) {
+        healthStore.probeInstances(instances)
+    }
+
+    fun probeInstance(instance: ServerInstance, force: Boolean = true) {
+        healthStore.probeInstances(listOf(instance), force)
+    }
+
+    /**
+     * Move the active instance to another of its addresses without logging out (iOS switchEndpoint):
+     * the address is probed first, and a refused credential keeps the current address.
+     */
+    suspend fun switchEndpoint(instance: ServerInstance, endpoint: ServerEndpoint): EndpointSwitchResult {
+        if (_switchingEndpointId.value != null) return EndpointSwitchResult.NotActiveInstance
+        _switchingEndpointId.value = endpoint.id
+        return try {
+            val result = switchService.switchEndpoint(instance, endpoint)
+            when (result) {
+                EndpointSwitchResult.Switched ->
+                    _switchNotice.value = SwitchNotice(EndpointSwitchNotice.Switched, endpoint.displayName)
+                EndpointSwitchResult.Unreachable ->
+                    _switchNotice.value = SwitchNotice(EndpointSwitchNotice.Unreachable, endpoint.displayName)
+                EndpointSwitchResult.Unauthorized ->
+                    _switchNotice.value = SwitchNotice(EndpointSwitchNotice.Unauthorized, endpoint.displayName)
+                EndpointSwitchResult.NotActiveInstance -> Unit
+            }
+            result
+        } finally {
+            _switchingEndpointId.value = null
         }
     }
 
