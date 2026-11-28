@@ -27,8 +27,9 @@ import com.kmworks.kmreader.ui.reader.UpscalePrecision
  * thumbnails and plain page loads keep the default decoder. Flow:
  *
  * 1. decode bounds only
- * 2. [UpscaleDecision]: not worth it → plain sampled decode of the source
- * 3. [EnhancementCache] hit → return the cached enhanced bitmap
+ * 2. [EnhancementCache] hit → return the cached enhanced bitmap (before the trigger, so a layout
+ *    change cannot hide a page that was already upscaled)
+ * 3. [UpscaleDecision]: not worth it → plain sampled decode of the source
  * 4. miss, but another denoise variant of the page is cached → return that one immediately and
  *    regenerate the requested variant in the background (a denoise switch must not re-run the book)
  * 5. full-res decode → [ImageEnhancer] queue (priority from the request) → write cache
@@ -50,6 +51,8 @@ class EnhancementDecoder private constructor(
     private val context: Context,
     private val cache: EnhancementCache,
     private val enhancer: ImageEnhancer,
+    /** The page is cropped into its cell (a split spread half) rather than fitted; see the decision. */
+    private val cover: Boolean,
 ) : Decoder {
 
     override suspend fun decode(): DecodeResult? {
@@ -59,15 +62,36 @@ class EnhancementDecoder private constructor(
             return null
         }
 
+        val cacheKey = EnhancementCache.cacheKey(pageUrl, config.denoise, config.precision)
+
+        if (priority == ImageEnhancer.PRIORITY_PRELOAD && enhancer.isSlow) {
+            // Background precompute cannot keep up on this device. Do not even decode the full
+            // source, or every settle would still allocate a multi-megapixel bitmap for nothing.
+            return decodeSampled(srcWidth, srcHeight, PRELOAD_DECODE_TARGET, PRELOAD_DECODE_TARGET)
+        }
+
+        // Cache before the trigger: the trigger asks whether the layout would enlarge this page, and
+        // the answer changes with the layout (a fitted cell vs the cropped half of a split spread,
+        // a rotation, a different neighbour slot) while an enhanced page is better than the source
+        // in all of them. Looking the cache up first is what makes a split/no-split toggle, and
+        // flipping the threshold back, land on the run that already exists instead of silently
+        // going back to the blurred source. It is also the guard against re-running a page whose
+        // enhancement is already on disk.
+        cache.read(cacheKey)?.let {
+            info("cache hit (${it.width}x${it.height}): $pageUrl")
+            return DecodeResult(it.asImage(), false)
+        }
+
         val (targetWidth, targetHeight) = resolveTargetSize()
         val upscale = UpscaleDecision.shouldUpscale(
             srcWidth, srcHeight, targetWidth, targetHeight, config,
             maxTextureWidth = textureLimits.first,
             maxTextureHeight = textureLimits.second,
+            cover = cover,
         )
         info(
             "decision: src=${srcWidth}x$srcHeight target=${targetWidth}x$targetHeight " +
-                "mode=${config.mode} threshold=${config.autoTriggerScale} -> upscale=$upscale",
+                "mode=${config.mode} threshold=${config.autoTriggerScale} cover=$cover -> upscale=$upscale",
         )
         if (!upscale) {
             // Preload requests only warm the disk source cache: decoding the full page here would
@@ -78,18 +102,6 @@ class EnhancementDecoder private constructor(
             } else {
                 decodeSampled(srcWidth, srcHeight, targetWidth, targetHeight)
             }
-        }
-
-        if (priority == ImageEnhancer.PRIORITY_PRELOAD && enhancer.isSlow) {
-            // Background precompute cannot keep up on this device. Do not even decode the full
-            // source, or every settle would still allocate a multi-megapixel bitmap for nothing.
-            return decodeSampled(srcWidth, srcHeight, PRELOAD_DECODE_TARGET, PRELOAD_DECODE_TARGET)
-        }
-
-        val cacheKey = EnhancementCache.cacheKey(pageUrl, config.denoise, config.precision)
-        cache.read(cacheKey)?.let {
-            info("cache hit (${it.width}x${it.height}): $pageUrl")
-            return DecodeResult(it.asImage(), false)
         }
 
         // Stale-while-revalidate: the exact denoise variant is missing (the level was just changed, or
@@ -267,9 +279,10 @@ class EnhancementDecoder private constructor(
                 precision = enumExtra(extras[KEY_PRECISION], UpscalePrecision.Auto),
             )
             val priority = extras[KEY_PRIORITY] ?: ImageEnhancer.PRIORITY_VISIBLE
-            Log.i(TAG, "marked for upscaling: $pageUrl (mode=${config.mode}, denoise=${config.denoise}, priority=$priority)")
-            AppLog.i(APP_TAG, "marked for upscaling (mode=${config.mode}, denoise=${config.denoise}, priority=$priority)")
-            return EnhancementDecoder(result.source, pageUrl, config, priority, options, context, cache, enhancer)
+            val cover = extras[KEY_COVER] == true
+            Log.i(TAG, "marked for upscaling: $pageUrl (mode=${config.mode}, denoise=${config.denoise}, priority=$priority, cover=$cover)")
+            AppLog.i(APP_TAG, "marked for upscaling (mode=${config.mode}, denoise=${config.denoise}, priority=$priority, cover=$cover)")
+            return EnhancementDecoder(result.source, pageUrl, config, priority, options, context, cache, enhancer, cover)
         }
     }
 
@@ -290,16 +303,25 @@ class EnhancementDecoder private constructor(
         private val KEY_AUTO_SCALE = Extras.Key(default = UpscaleConfig.DEFAULT_AUTO_TRIGGER_SCALE)
         private val KEY_PRECISION = Extras.Key(default = UpscalePrecision.Auto.name)
         private val KEY_PRIORITY = Extras.Key(default = ImageEnhancer.PRIORITY_VISIBLE)
+        private val KEY_COVER = Extras.Key(default = false)
 
         private inline fun <reified T : Enum<T>> enumExtra(name: String?, fallback: T): T =
             if (name == null) fallback else enumValues<T>().firstOrNull { it.name == name } ?: fallback
 
-        /** Marks [builder] as an upscaling page request and records the config for the decoder. */
+        /**
+         * Marks [builder] as an upscaling page request and records the config for the decoder.
+         *
+         * [cover] tells the decision that the page is painted with `ContentScale.Crop` (one half of
+         * a split spread), where the cell is half the page's aspect and the page is enlarged until
+         * it covers the cell: the painted scale is then the larger of the two ratios, not the
+         * smaller one.
+         */
         fun applyTo(
             builder: ImageRequest.Builder,
             config: UpscaleConfig,
             pageUrl: String,
             priority: Int,
+            cover: Boolean = false,
         ) {
             builder.extras.set(KEY_ENABLED, true)
             builder.extras.set(KEY_PAGE_URL, pageUrl)
@@ -308,6 +330,7 @@ class EnhancementDecoder private constructor(
             builder.extras.set(KEY_AUTO_SCALE, config.autoTriggerScale)
             builder.extras.set(KEY_PRECISION, config.precision.name)
             builder.extras.set(KEY_PRIORITY, priority)
+            builder.extras.set(KEY_COVER, cover)
         }
     }
 }

@@ -66,6 +66,20 @@ constexpr float kMaxNetworkOutput = 4.f;
 // (mihon's prepadding=18 is Real-CUGAN specific and does not apply here.)
 constexpr int kPrepadding = 7;
 
+// One fused pass holds the source page and its 2x result in VRAM at once, so this is the edge the
+// page-sized texture pair was sized for. A taller page is banded (see process()) rather than
+// refused, and a page wider than this still is: a spread that wide is never enlarged on a screen.
+constexpr int kMaxPassOutputEdge = 4096;
+// The output bitmap is what the caller had to allocate, so a banded page is bounded by that: the
+// budget mirrors Waifu2xBridge.MAX_OUTPUT_WIDTH/HEIGHT/PIXELS and must stay in step with it, or
+// the decision layer queues a page the engine refuses (which then counts as a failed run).
+constexpr int kMaxPageOutputWidth = 4096;
+constexpr int kMaxPageOutputHeight = 16384;
+constexpr long long kMaxPageOutputPixels = 20000000LL;
+// Source rows per band: 2x of it stays inside one fused pass (<= 2048 output rows) with room for
+// the receptive-field overlap on both sides.
+constexpr int kBandSourceRows = 1024;
+
 constexpr const char* kInputBlob = "Input1";
 constexpr const char* kOutputBlob = "Eltwise4";
 
@@ -612,7 +626,7 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 ok = false;
             }
             timing.convert_us += us(clock::now() - c0);
-            nlog("fused: page %dx%d uploaded (stride %d)", w, h, in_stride);
+            nlog("fused: source %dx%d uploaded (stride %d)", w, h, in_stride);
         }
 
         for (int yi = 0; ok && yi < h; yi += kTileSize) {
@@ -853,6 +867,34 @@ bool load_and_verify(Waifu2xContext* ctx, bool fp16) {
     return false;
 }
 
+/**
+ * CPU fallback over one page or band: each padded tile is built on the CPU and its 2x result is
+ * written straight into the output bitmap, so this path needs no page-sized allocation and covers
+ * any size process() admits.
+ */
+bool run_staged_band(Waifu2xContext* ctx, const unsigned char* in, int in_stride, int w, int h,
+                     unsigned char* out, int out_stride, TileTiming& timing, int& tiles,
+                     unsigned long long run_generation) {
+    for (int yi = 0; yi < h; yi += kTileSize) {
+        const int yi1 = std::min(h, yi + kTileSize);
+        for (int xi = 0; xi < w; xi += kTileSize) {
+            const int xi1 = std::min(w, xi + kTileSize);
+            if (!process_tile(ctx, in, in_stride, w, h, out, out_stride, xi, yi, xi1, yi1, timing)) {
+                return false;
+            }
+            tiles++;
+            if (!wait_for_host(run_generation)) {
+                set_error("upscaling cancelled by the reader");
+                return false;
+            }
+            if (yi1 < h || xi1 < w) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(kTileYieldMs));
+            }
+        }
+    }
+    return true;
+}
+
 bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
              int w, int h, unsigned char* rgba_out, int out_stride) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -862,11 +904,17 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
         g_last_stats.clear();
     }
 
-    // A 2x page bitmap is 4x the source pixels; beyond this the output allocation (and the
-    // GPU uploads) reliably OOMs on mid-range devices, so refuse instead of crashing.
-    constexpr int kMaxOutputEdge = 4096;
-    if (w <= 0 || h <= 0 || w * kScale > kMaxOutputEdge || h * kScale > kMaxOutputEdge) {
-        set_error("page too large to upscale: %dx%d -> %dx%d (limit %d)", w, h, w * kScale, h * kScale, kMaxOutputEdge);
+    // A 2x page bitmap is 4x the source pixels, so the page has an output budget rather than one
+    // edge limit: the width still has to fit a single fused pass, but a webtoon strip is far taller
+    // than that and is processed in bands below — its bound is the output bitmap the caller
+    // allocated. The numbers mirror Waifu2xBridge.MAX_OUTPUT_*; UpscaleDecision applies the same
+    // budget so an impossible page is never queued in the first place.
+    const int out_w = w * kScale;
+    const int out_h = h * kScale;
+    if (w <= 0 || h <= 0 || out_w > kMaxPageOutputWidth || out_h > kMaxPageOutputHeight ||
+        static_cast<long long>(out_w) * out_h > kMaxPageOutputPixels) {
+        set_error("page too large to upscale: %dx%d -> %dx%d (budget %dx%d, %lld px)", w, h, out_w,
+                  out_h, kMaxPageOutputWidth, kMaxPageOutputHeight, kMaxPageOutputPixels);
         return false;
     }
 
@@ -878,50 +926,59 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 
     TileTiming timing;
     int tiles = 0;
-    bool used_fused = false;
+    int fused_bands = 0;
+    int staged_bands = 0;
 
-    if (ctx->fused) {
-        if (run_fused(ctx, rgba_in, in_stride, w, h, rgba_out, out_stride, timing, tiles,
-                      run_generation)) {
-            used_fused = true;
-        } else {
-            // A superseded page must not fall through into the staged path: that is the path that
-            // used to keep the GPU busy for another 10+ seconds after the reader closed.
-            if (g_generation.load(std::memory_order_relaxed) != run_generation) {
+    // A page taller than one fused pass is split into vertical bands, each with its own source
+    // upload and 2x destination page in VRAM. A band also lifts kPrepadding source rows above and
+    // below itself and writes the whole lifted region, so the rows at a seam are computed twice:
+    // first clamped at the band edge, then again by the neighbour that actually has the context the
+    // network needs. The later write wins, so no seam is left behind — only the page's own top and
+    // bottom rows are ever clamped for real.
+    const bool banded = out_h > kMaxPassOutputEdge;
+    const int band_rows = banded ? kBandSourceRows : h;
+
+    for (int y0 = 0; y0 < h; y0 += band_rows) {
+        const int y1 = std::min(h, y0 + band_rows);
+        const int by0 = std::max(0, y0 - kPrepadding);
+        const int by1 = std::min(h, y1 + kPrepadding);
+        const int band_h = by1 - by0;
+        const unsigned char* band_in = rgba_in + static_cast<size_t>(by0) * in_stride;
+        unsigned char* band_out = rgba_out + static_cast<size_t>(by0) * kScale * out_stride;
+
+        bool band_ok = false;
+        if (ctx->fused) {
+            if (run_fused(ctx, band_in, in_stride, w, band_h, band_out, out_stride, timing, tiles,
+                          run_generation)) {
+                band_ok = true;
+                fused_bands++;
+            } else {
+                // A superseded page must not fall through into the staged path: that is the path
+                // that used to keep the GPU busy for another 10+ seconds after the reader closed.
+                if (g_generation.load(std::memory_order_relaxed) != run_generation) {
+                    return false;
+                }
+                // Sticky off: a driver that rejects the fused shaders will not start accepting
+                // them mid-page, and retrying would burn a page of work every time. A failed band
+                // may have written part of the output bitmap, but the staged path recomputes the
+                // whole band over it.
+                const std::string reason =
+                    g_last_error.empty() ? std::string("unknown") : g_last_error;
+                ctx->fused = false;
+                LOGW("fused path failed (%s); switching to the staged CPU path", reason.c_str());
+            }
+        }
+        if (!band_ok) {
+            if (!run_staged_band(ctx, band_in, in_stride, w, band_h, band_out, out_stride, timing,
+                                 tiles, run_generation)) {
                 return false;
             }
-            // Sticky off: a driver that rejects the fused shaders will not start accepting them
-            // mid-page, and retrying would burn a page of work every time. The fused path only
-            // writes into a VRAM page, so the output bitmap is untouched and the staged path can
-            // take over immediately.
-            const std::string reason = g_last_error.empty() ? std::string("unknown") : g_last_error;
-            ctx->fused = false;
-            tiles = 0;
-            timing = TileTiming();
-            LOGW("fused path failed (%s); switching to the staged CPU path", reason.c_str());
+            staged_bands++;
         }
     }
 
-    if (!used_fused) {
-        for (int yi = 0; yi < h; yi += kTileSize) {
-            const int yi1 = std::min(h, yi + kTileSize);
-            for (int xi = 0; xi < w; xi += kTileSize) {
-                const int xi1 = std::min(w, xi + kTileSize);
-                if (!process_tile(ctx, rgba_in, in_stride, w, h, rgba_out, out_stride,
-                                  xi, yi, xi1, yi1, timing)) {
-                    return false;
-                }
-                tiles++;
-                if (!wait_for_host(run_generation)) {
-                    set_error("upscaling cancelled by the reader");
-                    return false;
-                }
-                if (yi1 < h || xi1 < w) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(kTileYieldMs));
-                }
-            }
-        }
-    }
+    const char* path = fused_bands > 0 && staged_bands > 0 ? "mixed"
+                     : (staged_bands > 0 ? "staged" : "fused");
 
     const auto t1 = std::chrono::steady_clock::now();
     const long long total_ms =
@@ -930,15 +987,15 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
     const long long infer_ms = timing.infer_us / 1000;
     const long long write_ms = timing.write_us / 1000;
     const long long accounted = convert_ms + infer_ms + write_ms;
-    LOGI("process %dx%d -> %dx%d: %d tiles, %lld ms (vulkan=%d fp16=%d path=%s) convert=%lld infer=%lld write=%lld",
-         w, h, w * kScale, h * kScale, tiles, total_ms, ctx->use_vulkan ? 1 : 0,
-         ctx->use_fp16 ? 1 : 0, used_fused ? "fused" : "staged", convert_ms, infer_ms, write_ms);
+    LOGI("process %dx%d -> %dx%d: %d tiles in %d band(s), %lld ms (vulkan=%d fp16=%d path=%s) convert=%lld infer=%lld write=%lld",
+         w, h, out_w, out_h, tiles, fused_bands + staged_bands, total_ms, ctx->use_vulkan ? 1 : 0,
+         ctx->use_fp16 ? 1 : 0, path, convert_ms, infer_ms, write_ms);
 
     char stats[256];
     snprintf(stats, sizeof(stats),
-             "tiles=%d total=%lldms convert=%lldms infer=%lldms write=%lldms other=%lldms precision=%s path=%s",
-             tiles, total_ms, convert_ms, infer_ms, write_ms,
-             total_ms - accounted, ctx->use_fp16 ? "fp16" : "fp32", used_fused ? "fused" : "staged");
+             "tiles=%d bands=%d total=%lldms convert=%lldms infer=%lldms write=%lldms other=%lldms precision=%s path=%s",
+             tiles, fused_bands + staged_bands, total_ms, convert_ms, infer_ms, write_ms,
+             total_ms - accounted, ctx->use_fp16 ? "fp16" : "fp32", path);
     {
         std::lock_guard<std::mutex> lock(g_error_mutex);
         g_last_stats = stats;

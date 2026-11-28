@@ -1973,7 +1973,7 @@ private fun PageImage(
     } else {
         null
     }
-    val request = remember(context, url, crop, upscaleConfig, enhancementReady) {
+    val request = remember(context, url, crop, upscaleConfig, enhancementReady, half) {
         url?.let {
             ImageRequest.Builder(context).data(it).apply {
                 if (crop != BorderCropMode.Disabled) {
@@ -1991,6 +1991,9 @@ private fun PageImage(
                         // for it again, so the demotion only ever applies while the page is a
                         // preload.
                         priority = enhancementPriority,
+                        // A split half is a crop: the page is enlarged until it covers the cell, so
+                        // the trigger has to compare against the painted scale (see UpscaleDecision).
+                        cover = half != null,
                     )
                     // Coil's default compose equality compares memoryCacheKeyExtras but NOT typed
                     // extras. The ready flag and the upscale config must therefore live here, or a

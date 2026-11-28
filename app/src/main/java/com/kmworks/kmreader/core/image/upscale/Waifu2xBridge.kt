@@ -22,6 +22,21 @@ object Waifu2xBridge {
 
     const val SCALE = 2
 
+    /**
+     * Output budget of the native engine, mirrored by `waifu2x_jni.cpp`
+     * (`kMaxPageOutput*`) and applied by [UpscaleDecision] before a page is queued.
+     *
+     * The width cap is one fused pass: that path holds the source page and its 2x result in VRAM
+     * at once. The height cap is larger because a tall page (webtoon strip) is processed as stacked
+     * bands, so what bounds it is the output bitmap instead — hence the pixel budget, which keeps
+     * the allocation around 80 MB of ARGB. Applying the same numbers in the decision matters: a
+     * page the engine would refuse must not reach the queue, where its null result counts as a
+     * failed run and feeds the enhancer's circuit breaker.
+     */
+    const val MAX_OUTPUT_WIDTH = 4096
+    const val MAX_OUTPUT_HEIGHT = 16384
+    const val MAX_OUTPUT_PIXELS = 20_000_000L
+
     private const val TAG = "Waifu2xBridge"
     private const val MODEL_ASSET_DIR = "upscale-models/waifu2x-upconv7"
 
@@ -122,6 +137,20 @@ object Waifu2xBridge {
         } else {
             input.copy(Bitmap.Config.ARGB_8888, false)
         } ?: return@withLock null
+        // Checked before the output bitmap exists: a refused page used to allocate its 2x bitmap
+        // first (65 MB for a webtoon strip) and only then be turned down by the engine.
+        val outWidth = argb.width * SCALE
+        val outHeight = argb.height * SCALE
+        if (outWidth > MAX_OUTPUT_WIDTH || outHeight > MAX_OUTPUT_HEIGHT ||
+            outWidth.toLong() * outHeight > MAX_OUTPUT_PIXELS
+        ) {
+            Log.w(TAG, "refusing ${argb.width}x${argb.height}: 2x is ${outWidth}x$outHeight, outside the engine budget")
+            AppLog.w(
+                EnhancementDecoder.APP_TAG,
+                "upscale refused, 2x of ${argb.width}x${argb.height} = ${outWidth}x$outHeight is outside the engine budget",
+            )
+            return@withLock null
+        }
         val output = try {
             Bitmap.createBitmap(argb.width * SCALE, argb.height * SCALE, Bitmap.Config.ARGB_8888)
         } catch (e: OutOfMemoryError) {

@@ -8,8 +8,9 @@ import org.junit.Test
 
 /**
  * Trigger-decision contract: Off never upscales; Auto upscales only pages the screen would enlarge
- * by more than the trigger scale (iOS ReaderUpscaleDecision semantics) and never past the texture
- * limit.
+ * by more than the trigger scale (iOS ReaderUpscaleDecision semantics), never past the engine's
+ * output budget or the texture limit, and measures a cropped spread half by the scale it is
+ * actually painted at.
  */
 class UpscaleDecisionTest {
 
@@ -48,20 +49,45 @@ class UpscaleDecisionTest {
 
     @Test
     fun `texture limit rejects a 2x output that could not be drawn`() {
-        // The guard is independent of the ratio check: 2x of 5000 would exceed an 8192-px texture,
-        // 2x of 4000 would still fit. The display size is synthetic — no real screen is this wide.
+        // Independent of the ratio check and of the engine budget: 1600x1200 is 3200x2400 when
+        // upscaled, which fits an 8192-px texture but not a 2048-px one. The display size is
+        // synthetic — no real screen is this large.
         assertFalse(
             UpscaleDecision.shouldUpscale(
-                5000, 3000, 8000, 6000, auto,
-                maxTextureWidth = 8192, maxTextureHeight = 8192,
+                1600, 1200, 3200, 2400, auto,
+                maxTextureWidth = 2048, maxTextureHeight = 2048,
             ),
         )
         assertTrue(
             UpscaleDecision.shouldUpscale(
-                4000, 3000, 8000, 6000, auto,
+                1600, 1200, 3200, 2400, auto,
                 maxTextureWidth = 8192, maxTextureHeight = 8192,
             ),
         )
+    }
+
+    @Test
+    fun `engine output budget rejects a page no run could produce`() {
+        // A webtoon strip is inside the budget: 720x5632 -> 1440x11264, about 16 MP.
+        assertTrue(UpscaleDecision.shouldUpscale(720, 5632, 1600, 12507, auto))
+        // 2x of a tall page is banded, but the output bitmap still has to fit: 1500x8000 would be
+        // 3000x16000, past the pixel budget, so the page is never queued (a queued one would fail
+        // natively and feed the circuit breaker).
+        assertFalse(UpscaleDecision.shouldUpscale(1500, 8000, 3000, 16000, auto))
+        // Wider than one fused pass, which is the width cap: 2500x1120 -> 5000x2240.
+        assertFalse(UpscaleDecision.shouldUpscale(2500, 1120, 3000, 1344, auto))
+    }
+
+    @Test
+    fun `cropped half of a spread is measured by the painted scale`() {
+        // A 1760x1300 spread split into two cells: the cell is 1600x2364 and the page is painted
+        // with ContentScale.Crop, so it is drawn at 2364/1300 = 1.8x even though the cell width
+        // alone reads 1600/1760 = 0.9x. Fitted (unsplit) the page lands in a 1600x1182 cell at 0.9x.
+        assertFalse(UpscaleDecision.shouldUpscale(1760, 1300, 1600, 1182, auto))
+        assertTrue(UpscaleDecision.shouldUpscale(1760, 1300, 1600, 2364, auto, cover = true))
+        // The cropped scale is the larger ratio in both directions, not tied to the long axis.
+        assertFalse(UpscaleDecision.shouldUpscale(2000, 1479, 1600, 2366, auto))
+        assertTrue(UpscaleDecision.shouldUpscale(2000, 1479, 1600, 2366, auto, cover = true))
     }
 
     @Test
