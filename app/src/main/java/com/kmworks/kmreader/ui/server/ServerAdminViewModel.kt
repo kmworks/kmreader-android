@@ -16,6 +16,7 @@ import com.kmworks.kmreader.core.server.SessionScope
 import com.kmworks.kmreader.core.server.StatsLibrariesDto
 import com.kmworks.kmreader.core.server.TaskTypeStatsDto
 import com.kmworks.kmreader.core.server.UpdateCheckDto
+import com.kmworks.kmreader.core.sse.TaskQueueStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -131,10 +132,17 @@ data class ServerAdminUiState(
 @HiltViewModel
 class ServerAdminViewModel @Inject constructor(
     private val repository: ServerAdminRepository,
+    private val taskQueueStore: TaskQueueStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ServerAdminUiState())
     val state: StateFlow<ServerAdminUiState> = _state.asStateFlow()
+
+    /**
+     * The queue as the SSE stream announces it. The stats endpoint has the same number, but only at the moment it was
+     * fetched; this one moves on its own, so a scan started from the web UI shows up here without a refresh.
+     */
+    val taskQueue: StateFlow<TaskQueueStore.Snapshot> = taskQueueStore.snapshot
 
     init {
         viewModelScope.launch {
@@ -291,6 +299,9 @@ class ServerAdminViewModel @Inject constructor(
         _state.update { it.copy(tasks = it.tasks.copy(busy = true)) }
         viewModelScope.launch {
             val ok = repository.emptyTaskQueue()
+            // The stream will announce an empty queue within its 10 s tick; clearing it here keeps the badge from
+            // claiming work that the user just cancelled. Nothing else is lost: the next frame replaces the snapshot.
+            if (ok) taskQueueStore.update(0, emptyMap())
             _state.update {
                 it.copy(
                     tasks = it.tasks.copy(busy = false, queueSize = if (ok) 0L else it.tasks.queueSize),

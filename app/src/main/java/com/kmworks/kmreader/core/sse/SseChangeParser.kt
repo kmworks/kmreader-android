@@ -44,7 +44,7 @@ class SseChangeParser @Inject constructor() {
     fun parse(event: SseEvent): ParsedSseChange? {
         val name = event.name
         // Nothing to act on: the long connection's keep-alive, the task queue counter and the session expiry
-        // (RootViewModel logs out on that one).
+        // (RootViewModel logs out on that one). The queue counter is not dropped, it is read by [parseTaskQueue].
         if (name.startsWith("Task") || name == "SessionExpired") return null
         if (CONTENT_EVENT_PREFIXES.none { name.startsWith(it) }) return null
 
@@ -197,6 +197,19 @@ class SseChangeParser @Inject constructor() {
         }
     }
 
+    /**
+     * The `TaskQueueStatus` frame: the server's whole queue (`count` plus per-type counts), re-sent every 10 s while
+     * tasks run. It is not a content delta — no row changed — so it does not travel through [parse], and its
+     * consumer is [TaskQueueStore] rather than the change bus.
+     */
+    fun parseTaskQueue(data: String): TaskQueueStore.Snapshot? =
+        runCatching { json.decodeFromString<TaskQueuePayload>(data) }.getOrNull()?.let { payload ->
+            TaskQueueStore.Snapshot(
+                count = payload.count.coerceAtLeast(0),
+                countByType = payload.countByType.filterValues { it > 0 },
+            )
+        }
+
     /** Decode [data], or fall back to "reload everything" when the payload is not what we expect. */
     private inline fun <reified T> decodable(data: String, consume: (T) -> ParsedSseChange?): ParsedSseChange =
         runCatching { json.decodeFromString<T>(data) }.getOrNull()?.let(consume)
@@ -243,4 +256,14 @@ private data class ReadListPayload(
 @Serializable
 private data class SmartListPayload(
     val smartListId: String? = null,
+)
+
+/**
+ * `TaskQueueStatus` payload (Komga `TaskQueueStatus`): the queued total and its split by task class. Both fields
+ * default so a future server that adds keys keeps working; unknown keys are ignored by the parser's `Json`.
+ */
+@Serializable
+private data class TaskQueuePayload(
+    val count: Int = 0,
+    val countByType: Map<String, Int> = emptyMap(),
 )

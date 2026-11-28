@@ -97,6 +97,7 @@ import com.kmworks.kmreader.core.api.model.HistoricalEventDto
 import com.kmworks.kmreader.core.server.SessionEntry
 import com.kmworks.kmreader.core.server.SessionScope
 import com.kmworks.kmreader.core.server.TaskTypeStatsDto
+import com.kmworks.kmreader.core.sse.TaskQueueStore
 import com.kmworks.kmreader.ui.components.relativeTimeLabel
 import com.kmworks.kmreader.ui.settings.settingsBackIcon
 import com.kmworks.kmreader.ui.settings.SettingsDangerRow
@@ -125,6 +126,8 @@ fun ServerAdminScreen(
     viewModel: ServerAdminViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // The queue as the live stream announces it, next to the snapshot the page fetched once.
+    val taskQueue by viewModel.taskQueue.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var confirmShutdown by remember { mutableStateOf(false) }
     var confirmCancelAll by remember { mutableStateOf(false) }
@@ -205,7 +208,10 @@ fun ServerAdminScreen(
             when {
                 !state.isAdmin -> CenteredMessage(R.string.server_admin_admin_required)
                 state.page == ServerAdminPage.Info -> InfoPage(
-                    taskQueueCount = state.tasks.queueSize,
+                    // Live count first — it is the stream's own snapshot, and it moves without a refresh. Until
+                    // the stream has announced one (SSE off, an older server, a non-admin session) the value this
+                    // page fetched from `/stats/server` stands in.
+                    taskQueueCount = if (taskQueue.updatedAt != null) taskQueue.count.toLong() else state.tasks.queueSize,
                     onOpen = viewModel::open,
                     onDownloadLog = { viewModel.open(ServerAdminPage.Log) },
                     onShutdown = { confirmShutdown = true },
@@ -214,6 +220,7 @@ fun ServerAdminScreen(
                 state.page == ServerAdminPage.Libraries -> LibrariesPage(state)
                 state.page == ServerAdminPage.Tasks -> TasksPage(
                     state = state,
+                    live = taskQueue,
                     onCancelAll = { confirmCancelAll = true },
                 )
                 state.page == ServerAdminPage.Sessions -> SessionsPage(
@@ -682,15 +689,26 @@ private fun LibrariesPage(state: ServerAdminUiState) {
 // region tasks page
 
 @Composable
-private fun TasksPage(state: ServerAdminUiState, onCancelAll: () -> Unit) {
+private fun TasksPage(state: ServerAdminUiState, live: TaskQueueStore.Snapshot, onCancelAll: () -> Unit) {
     val tasks = state.tasks
     if (tasks.loading && tasks.types.isEmpty() && tasks.queueSize == null) {
         Loading()
         return
     }
-    val queuedTypes = tasks.types
-        .filter { (it.queued ?: 0L) > 0L }
-        .sortedWith(compareByDescending<TaskTypeStatsDto> { it.queued ?: 0L }.thenBy { it.type })
+    // Once the stream has announced a queue, it is the authority: same queue, but it moves on its own, and on stock
+    // Komga it is the only per-type source the app has (the stats endpoint there carries no `queued`).
+    val announced = live.updatedAt != null
+    val queueTotal: Long? = if (announced) live.count.toLong() else tasks.queueSize
+    val queuedTypes: List<Pair<String, Long>> = if (announced) {
+        live.countByType.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .map { it.key to it.value.toLong() }
+    } else {
+        tasks.types
+            .filter { (it.queued ?: 0L) > 0L }
+            .sortedWith(compareByDescending<TaskTypeStatsDto> { it.queued ?: 0L }.thenBy { it.type })
+            .map { it.type to (it.queued ?: 0L) }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
@@ -718,17 +736,17 @@ private fun TasksPage(state: ServerAdminUiState, onCancelAll: () -> Unit) {
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = (tasks.queueSize ?: 0L).toString(),
+                        text = (queueTotal ?: 0L).toString(),
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if ((tasks.queueSize ?: 0L) > 0L) {
+                        color = if ((queueTotal ?: 0L) > 0L) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     )
                 }
-                queuedTypes.forEach { type ->
+                queuedTypes.forEach { (type, queuedCount) ->
                     SettingsRowDivider()
                     Row(
                         modifier = Modifier
@@ -744,14 +762,14 @@ private fun TasksPage(state: ServerAdminUiState, onCancelAll: () -> Unit) {
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            text = humanizeTaskType(type.type),
+                            text = humanizeTaskType(type),
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = (type.queued ?: 0L).toString(),
+                            text = queuedCount.toString(),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -761,7 +779,7 @@ private fun TasksPage(state: ServerAdminUiState, onCancelAll: () -> Unit) {
                 SettingsDangerRow(
                     text = stringResource(R.string.server_admin_tasks_cancel_all),
                     icon = Icons.Outlined.Cancel,
-                    enabled = tasks.queueSize != 0L && !tasks.busy,
+                    enabled = queueTotal != 0L && !tasks.busy,
                     onClick = onCancelAll,
                 )
             }

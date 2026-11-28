@@ -18,6 +18,7 @@ import com.kmworks.kmreader.core.sse.SseConnectionState
 import com.kmworks.kmreader.core.sse.SseContentSync
 import com.kmworks.kmreader.core.sse.SseEventKind
 import com.kmworks.kmreader.core.sse.SseService
+import com.kmworks.kmreader.core.sse.TaskQueueStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,7 @@ class RootViewModel @Inject constructor(
     private val appSettings: AppSettingsStore,
     private val sseService: SseService,
     private val sseContentSync: SseContentSync,
+    private val taskQueueStore: TaskQueueStore,
     private val sessionManager: SessionManager,
     private val detailRepository: DetailRepository,
     private val downloadRepository: DownloadRepository,
@@ -64,6 +66,12 @@ class RootViewModel @Inject constructor(
 
     /** Server reachability (fed by the shared OkHttp client): drives the global offline indicator. */
     val serverOffline: StateFlow<Boolean> = serverReachability.offline
+
+    /**
+     * The server's task queue as the live stream last announced it (empty once disconnected). Read by the settings
+     * entry and the server screens, so "the server is scanning" is visible without opening a page that polls for it.
+     */
+    val taskQueue: StateFlow<TaskQueueStore.Snapshot> = taskQueueStore.snapshot
 
     /** True while a tap on the offline indicator has a probe request in flight. */
     val probingServer: StateFlow<Boolean> get() = _probingServer

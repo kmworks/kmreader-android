@@ -44,6 +44,7 @@ class SseContentSync @Inject constructor(
     private val parser: SseChangeParser,
     private val contentChangeBus: ContentChangeBus,
     private val thumbnailCache: ThumbnailCache,
+    private val taskQueueStore: TaskQueueStore,
     private val scope: CoroutineScope,
 ) {
 
@@ -111,6 +112,16 @@ class SseContentSync @Inject constructor(
 
     private suspend fun collectEvents() {
         sseService.events.collect { event ->
+            // The queue snapshot is not a content change: no row it names can be patched, and the ids it carries are
+            // task classes, not entities. It is the only live "the server is working" signal, so it goes to the
+            // store the server screens read. Being the first frame of every connection, it also refills the badge
+            // after a reconnect without an extra request.
+            if (event.name == SseService.TASK_QUEUE_STATUS) {
+                parser.parseTaskQueue(event.data)?.let { queue ->
+                    taskQueueStore.update(queue.count, queue.countByType)
+                }
+                return@collect
+            }
             val parsed = runCatching { parser.parse(event) }.getOrNull() ?: return@collect
             if (parsed.coverDtoIds.isNotEmpty()) refreshCovers(event, parsed)
             val change = parsed.change ?: return@collect

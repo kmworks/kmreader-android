@@ -171,6 +171,23 @@ private fun SettingsRowContent(row: SettingsRow) {
         val value = row.value
         when {
             toggle != null -> Switch(checked = row.checked, onCheckedChange = toggle)
+            // A navigating row can also carry a value (the server row badges the live task-queue count): keep its
+            // chevron, as iOS does with a badge beside the disclosure indicator, instead of dropping the affordance.
+            value != null && row.onClick != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 180.dp),
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             value != null -> Text(
                 text = value,
                 style = MaterialTheme.typography.bodySmall,

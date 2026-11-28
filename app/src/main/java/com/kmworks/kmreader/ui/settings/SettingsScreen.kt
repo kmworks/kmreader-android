@@ -126,6 +126,9 @@ fun SettingsScreen(
     val trueBlack by prefsViewModel.trueBlackDark.collectAsStateWithLifecycle()
     val themeMode by prefsViewModel.themeMode.collectAsStateWithLifecycle()
     val serverConfig by rootViewModel.config.collectAsStateWithLifecycle()
+    // Live queue count (iOS badges its server row with `taskQueueStatus.count`); zero or "not announced yet" shows
+    // nothing rather than a "0" the user would read as a broken counter.
+    val taskQueue by rootViewModel.taskQueue.collectAsStateWithLifecycle()
     // kmrs capability gate: entry subtitles hint when the ReadingStats/Trackers features are missing
     val statsSupported by viewModel.readingStatsSupported.collectAsState()
     val trackersSupported by viewModel.trackersSupported.collectAsState()
@@ -154,6 +157,7 @@ fun SettingsScreen(
         statsSupported = statsSupported,
         currentInstance = serverConfig?.normalizedBaseUrl,
         isAdmin = serverConfig?.isAdmin == true,
+        taskQueueCount = taskQueue.count.takeIf { taskQueue.updatedAt != null && it > 0 },
         account = when {
             serverConfig == null -> null
             serverConfig?.useApiKey == true -> "API Key"
@@ -269,6 +273,8 @@ private fun settingsGroups(
     currentInstance: String?,
     isAdmin: Boolean,
     account: String?,
+    /** Live queued-task count from the SSE snapshot; null hides the trailing value (iOS shows it only when > 0). */
+    taskQueueCount: Int?,
 ): List<SettingsGroup> = listOf(
     SettingsGroup(
         title = stringResource(R.string.appearance_title),
@@ -457,6 +463,9 @@ private fun settingsGroups(
                         subtitle = stringResource(R.string.settings_server_subtitle),
                         icon = Icons.Outlined.AdminPanelSettings,
                         accent = SettingsAccent.Gray,
+                        // The task queue badge iOS puts on its server row: it is the only thing that says the server
+                        // is busy without opening the page, and it updates itself from the stream.
+                        value = taskQueueCount?.toString(),
                         selected = selectedPage == SettingsPage.Server,
                         onClick = { navigate(SettingsPage.Server) },
                     ),
