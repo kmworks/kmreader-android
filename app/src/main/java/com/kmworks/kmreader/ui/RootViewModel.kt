@@ -84,10 +84,32 @@ class RootViewModel @Inject constructor(
                 _probingServer.value = false
             }
             if (!serverReachability.offline.value && sseEnabled.value) {
-                sseService.stop()
-                sseService.start(clients)
+                sseService.restart(clients)
             }
         }
+    }
+
+    /**
+     * The app came back to the foreground (wired to the activity lifecycle in AppRoot, the Android counterpart of the
+     * iOS `scenePhase == .active` reconnect).
+     *
+     * A socket that died while the app was not visible rarely reports anything: Wi-Fi power save, a NAT table drop or
+     * a server restart leaves it half-open, and from the outside that is indistinguishable from a healthy idle stream.
+     * Opening a fresh connection on foreground is the only reliable proof, and the kept cursor means the server replays
+     * whatever happened while the app was away, so the screens catch up instead of silently staying stale.
+     */
+    fun onForeground() {
+        val clients = sessionManager.clients.value ?: return
+        if (!sseEnabled.value) return
+        sseService.restart(clients)
+    }
+
+    /**
+     * The app left the foreground: drop the socket instead of letting it rot while nothing is on screen (mirrors the
+     * iOS disconnect in `scenePhase == .background`). The cursor is kept, so the return trip resumes the stream.
+     */
+    fun onBackground() {
+        sseService.stop()
     }
 
     val sseConnectionState: StateFlow<SseConnectionState> = sseService.connectionState
@@ -148,9 +170,14 @@ class RootViewModel @Inject constructor(
             }
         }
         viewModelScope.launch { configStore.clearActiveSession() }
+        // The session ends here: drop the resume cursor too, so the next sign-in starts from a live stream instead of
+        // replaying events addressed to the account that just left (iOS resets it on explicit logout the same way).
+        sseService.stop(preserveCursor = false)
     }
 
-    override fun onCleared() {
-        sseService.stop()
-    }
+    // The long connection outlives this ViewModel on purpose. SseService is application-scoped, while this
+    // ViewModel dies with the activity — a system reclaim while the app is backgrounded, or a recreated activity,
+    // used to cancel the socket with nothing left to restart it, so the next foreground trip found a dead stream
+    // until the whole activity was rebuilt. "Nothing is on screen" is already handled by onBackground() (ON_STOP),
+    // which keeps the cursor; nothing here has to undo the connection.
 }

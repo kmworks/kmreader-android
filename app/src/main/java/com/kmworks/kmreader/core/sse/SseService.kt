@@ -2,6 +2,7 @@ package com.kmworks.kmreader.core.sse
 
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.network.ApiClients
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
@@ -35,49 +36,160 @@ class SseService @Inject constructor(
     private val _lastEventAt = MutableStateFlow<Long?>(null)
     val lastEventAt = _lastEventAt.asStateFlow()
 
+    /**
+     * When a *content* frame last arrived. [lastEventAt] moves on the server's 10 s counter too, so it cannot tell
+     * "the stream carries content" from "the socket is merely open": the watchdog in SseContentSync needs the
+     * narrower fact and falls back to a re-read when the stream has been silent for longer than it should be.
+     */
+    private val _lastContentAt = MutableStateFlow<Long?>(null)
+    val lastContentAt = _lastContentAt.asStateFlow()
+
+    private val _streamGaps = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+
+    /**
+     * Emitted every time the app (re)opens the stream, i.e. "whatever happened while this socket did not exist was
+     * never delivered". Screens answer it by re-reading their own query once (see SseContentSync).
+     *
+     * The resume cursor cannot be trusted to cover that gap: the server's first frame of every connection is the
+     * task-queue snapshot, which carries no id, and keep-alives are protocol comments, so a plain reconnect has
+     * nothing to replay with. iOS does not rely on the cursor either — `scenePhase == .active` reconnects *and*
+     * refreshes the dashboard sections — and the missing half of that pair here is why a change made on another
+     * device (or in another app while this one was in the background) never showed up.
+     */
+    val streamGaps = _streamGaps.asSharedFlow()
+
+    private var lastGapSignalAt = 0L
+
+    /**
+     * A stop()/restart() is always a hole: the socket did not exist for that stretch, so the next open announces a
+     * gap regardless of [GAP_SIGNAL_MIN_INTERVAL_MS]. The rate limit exists only for the reconnect loop's own
+     * retries, which can flap every few seconds on a bad network without anything having changed for the user.
+     */
+    private var gapPending = false
+
     private var connectJob: Job? = null
     private var eventSource: EventSource? = null
     private var lastEventId: String? = null
+
+    /**
+     * Instance the cursor belongs to (mirrors the iOS `cursorInstanceId`): switching server or account clears the
+     * resume point, because an event id from one stream means nothing to another.
+     */
+    private var cursorInstance: String? = null
     private var activeClients: ApiClients? = null
 
-    /** Open (or rebuild after switching instance) the long connection; repeated calls for the same instance are idempotent. */
+    /**
+     * Open (or rebuild after switching instance) the long connection; repeated calls for the same instance are idempotent.
+     *
+     * A rebuild keeps the cursor on purpose: the server replays what the previous socket missed, so the seconds spent
+     * reconnecting do not become events the screens never hear about.
+     */
     fun start(clients: ApiClients) {
-        // Switching server instance/logged-in user → different clients object, so disconnect and reconnect (mirrors the iOS rebuild on instance change)
-        if (connectJob != null && activeClients === clients) return
-        if (connectJob != null) stop()
+        // Another server instance / account never resumes the previous stream's cursor
+        if (cursorInstance != clients.cacheNamespace) {
+            lastEventId = null
+            cursorInstance = clients.cacheNamespace
+        }
+        // A rebuilt client object with the same server and credentials is the same stream: ApiClients is
+        // recreated by settings/instance writes, and dropping the socket for each of them meant the app spent
+        // its life re-dialing instead of listening.
+        if (connectJob != null && activeClients?.let { sameConnection(it, clients) } == true) return
+        cancelLoop()
         activeClients = clients
-        connectJob = scope.launch { runLoop(clients) }
+        val job = scope.launch { runLoop(clients) }
+        connectJob = job
+        // The loop can also end on its own (rejected credentials); forget the job so a later start() is not a no-op
+        job.invokeOnCompletion { if (connectJob === job) connectJob = null }
     }
 
-    /** Disconnect and stop reconnecting (called on logout, when the toggle is turned off, or on configuration change). */
-    fun stop() {
+    /**
+     * Whether two clients dial the same stream: base URL and credentials only. `isAdmin` is deliberately ignored —
+     * it is filled in by the login/capability probe and flipping it must not cost the connection — and so is the
+     * timeout setting, which the SSE client overrides anyway.
+     */
+    private fun sameConnection(a: ApiClients, b: ApiClients): Boolean {
+        val x = a.config
+        val y = b.config
+        return x.normalizedBaseUrl == y.normalizedBaseUrl &&
+            x.username == y.username &&
+            x.password == y.password &&
+            x.apiKey == y.apiKey
+    }
+
+    /**
+     * Disconnect and stop reconnecting (logout, toggle off, or the app leaving the foreground).
+     *
+     * [preserveCursor] keeps the `Last-Event-ID` resume point. Only an explicit logout or an instance change drops it
+     * (mirrors iOS `disconnect(resettingCursor:)`); a plain disconnect, including the background trip iOS performs in
+     * `scenePhase == .background`, must keep it or the server has nothing to replay on the way back.
+     */
+    fun stop(preserveCursor: Boolean = true) {
+        cancelLoop()
+        activeClients = null
+        gapPending = true
+        if (!preserveCursor) {
+            lastEventId = null
+            cursorInstance = null
+        }
+        _connectionState.value = SseConnectionState.Disconnected
+    }
+
+    /**
+     * Drop the current socket and open a fresh one against the same instance (foreground return, tap-to-retry).
+     *
+     * Needed because a silently dead socket produces no failure at all: the read timeout notices it eventually, but
+     * after a background trip or a network switch the app can be back on screen long before that. Re-entering
+     * `connect()` on foreground is what the iOS app does, and reusing the cursor makes the gap free.
+     */
+    fun restart(clients: ApiClients) {
+        stop()
+        start(clients)
+    }
+
+    private fun cancelLoop() {
+        val hadLoop = connectJob != null
         connectJob?.cancel()
         connectJob = null
         eventSource?.cancel()
         eventSource = null
-        activeClients = null
-        // Mirrors iOS: disconnecting resets the cursor, so the next reconnect receives events from scratch
-        lastEventId = null
-        _connectionState.value = SseConnectionState.Disconnected
+        // Named so the log answers "what tore the stream down" instead of leaving it to guesswork: the lifecycle
+        // trip, the logout, or a start() that really did switch instance.
+        if (hadLoop) AppLog.d(TAG, "SSE loop stopped from ${callerTag()}")
     }
 
     private suspend fun runLoop(clients: ApiClients) {
         var backoffMs = INITIAL_BACKOFF_MS
         while (currentCoroutineContext().isActive) {
+            AppLog.d(TAG, "SSE connecting to ${clients.baseUrl}/sse/v1/events")
             _connectionState.value = SseConnectionState.Connecting
-            val opened = connectOnce(clients)
+            val attempt = connectOnce(clients)
             if (!currentCoroutineContext().isActive) break
-            if (opened) backoffMs = INITIAL_BACKOFF_MS
+            if (attempt.rejected) {
+                // Credentials the server refuses cannot be fixed by retrying. Leave the switch alone and wait for a
+                // re-login / foreground restart instead of hammering the endpoint with a request that always fails.
+                AppLog.w(TAG, "SSE stopped: the server rejected the credentials")
+                _connectionState.value = SseConnectionState.Disconnected
+                activeClients = null
+                return
+            }
+            if (attempt.opened) backoffMs = INITIAL_BACKOFF_MS
             val retrySeconds = (backoffMs / 1000L).toInt()
             _connectionState.value = SseConnectionState.Retrying(retrySeconds)
+            AppLog.d(TAG, "SSE retrying in ${retrySeconds}s")
             delay(backoffMs)
-            if (!opened) backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+            if (!attempt.opened) backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
         }
     }
 
-    /** A single connection; suspends until the connection drops and returns whether onOpen fired this time. */
-    private suspend fun connectOnce(clients: ApiClients): Boolean {
+    /** One attempt: whether it opened the stream, and whether the server refused the credentials. */
+    private class Attempt(val opened: Boolean, val rejected: Boolean = false)
+
+    /** A single connection; suspends until the connection drops and reports what that attempt produced. */
+    private suspend fun connectOnce(clients: ApiClients): Attempt {
         var didOpen = false
+        var rejected = false
+        var frameCount = 0
+        var contentCount = 0
         val closed = CompletableDeferred<Unit>()
         val request = Request.Builder()
             .url(clients.baseUrl + "/sse/v1/events")
@@ -88,6 +200,8 @@ class SseService @Inject constructor(
             override fun onOpen(eventSource: EventSource, response: Response) {
                 didOpen = true
                 _connectionState.value = SseConnectionState.Connected
+                AppLog.i(TAG, "SSE connected (${clients.baseUrl})")
+                signalGap()
             }
 
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
@@ -95,15 +209,38 @@ class SseService @Inject constructor(
                 val now = System.currentTimeMillis()
                 _lastEventAt.value = now
                 _events.tryEmit(SseEvent(name = type ?: "message", data = data, atMillis = now))
+                val name = type ?: "message"
+                frameCount++
+                // Keep-alives stay out of the log (the server ticks its task counter every 10 s, which would be pure
+                // noise); the per-connection summary below still reports how many frames the stream carried, so
+                // "silent socket" and "healthy stream" remain distinguishable. Content events are rare enough to log.
+                if (name != TASK_QUEUE_STATUS) {
+                    contentCount++
+                    _lastContentAt.value = now
+                    AppLog.d(TAG, "SSE event $name id=${id ?: "-"}")
+                }
             }
 
             override fun onClosed(eventSource: EventSource) {
+                AppLog.d(TAG, "SSE stream closed by the server")
                 closed.complete(Unit)
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
+                val code = response?.code
                 response?.close()
-                AppLog.w(TAG, "SSE connection failed: ${t?.message ?: "HTTP ${response?.code}"}")
+                when {
+                    code == 401 || code == 403 -> {
+                        rejected = true
+                        AppLog.w(TAG, "SSE rejected: HTTP $code (credentials refused or session expired)")
+                    }
+                    // "Canceled" here is our own stop()/restart tearing the in-flight call down, not a connection
+                    // problem; logging it as a failure is what used to bury the real errors in the log.
+                    t is IOException && t.message.equals("Canceled", ignoreCase = true) ->
+                        AppLog.d(TAG, "SSE attempt cancelled")
+
+                    else -> AppLog.w(TAG, "SSE connection failed: ${t?.message ?: "HTTP $code"}")
+                }
                 closed.complete(Unit)
             }
         }
@@ -113,16 +250,45 @@ class SseService @Inject constructor(
             // Critical: hold the connection until it drops; returning at onOpen would leak a new connection
             // every 2s, and once OkHttp's 5-per-host limit is reached every request (incl. covers) starves
             closed.await()
-            didOpen
+            Attempt(didOpen, rejected)
         } finally {
+            // One line per connection answers the only question the log could not: did the stream sit idle
+            // (product of a dead socket) or was it just never handed a content frame.
+            if (didOpen) AppLog.d(TAG, "SSE connection ended: $frameCount frames, $contentCount content")
             source.cancel()
             eventSource = null
         }
     }
 
+    /**
+     * Announce that this stream starts with a hole. Rate limited: a flapping network makes the loop reconnect
+     * every few seconds, and a re-read for each of them would cost more than the freshness it buys.
+     */
+    private fun signalGap() {
+        val now = System.currentTimeMillis()
+        val forced = gapPending
+        if (!forced && now - lastGapSignalAt < GAP_SIGNAL_MIN_INTERVAL_MS) return
+        gapPending = false
+        lastGapSignalAt = now
+        AppLog.d(TAG, "SSE gap announced: screens will re-read")
+        _streamGaps.tryEmit(Unit)
+    }
+
+    /** `Class.method` of the nearest caller outside this class, so a stop in the log names its trigger. */
+    private fun callerTag(): String =
+        Throwable().stackTrace.firstOrNull {
+            it.className.startsWith("com.kmworks") && !it.className.endsWith("SseService")
+        }?.let { "${it.className.substringAfterLast('.')}.${it.methodName}" } ?: "unknown"
+
     private companion object {
         const val TAG = "SseService"
         const val INITIAL_BACKOFF_MS = 2_000L
         const val MAX_BACKOFF_MS = 60_000L
+
+        /** The server's 10 s admin-only task counter: proves the stream is alive but is not content. */
+        const val TASK_QUEUE_STATUS = "TaskQueueStatus"
+
+        /** Quiet period between two gap announcements, so a flapping stream cannot turn into a re-read storm. */
+        const val GAP_SIGNAL_MIN_INTERVAL_MS = 20_000L
     }
 }
