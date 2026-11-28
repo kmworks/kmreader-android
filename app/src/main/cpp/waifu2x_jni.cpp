@@ -1,12 +1,12 @@
-﻿// waifu2x (upconv7) upscaling via ncnn + Vulkan.
+// waifu2x (upconv7) upscaling via ncnn + Vulkan.
 // Ported/trimmed from nihui/waifu2x-ncnn-vulkan (MIT) as referenced by
 // HaoweiLi97/mihon_img_upscale (Apache-2.0).
 //
 // Two paths:
-//  * fused   鈥?the page stays in VRAM: a preproc compute shader samples the padded tile out of
+//  * fused   —the page stays in VRAM: a preproc compute shader samples the padded tile out of
 //              the source page and a postproc compute shader writes the 2x result straight back
 //              into the output page, so there is one upload and one download per page.
-//  * staged  鈥?the fallback: CPU builds the tile / converts the output. Slower, but it only
+//  * staged  —the fallback: CPU builds the tile / converts the output. Slower, but it only
 //              needs the network on the GPU, so it covers drivers where the shaders fail.
 // The shaders are compiled to SPIR-V at runtime with ncnn::compile_spirv_module plus glslang,
 // which is already linked into libncnn.a (no glslc build step). Alpha is forced to opaque, same
@@ -88,7 +88,7 @@ constexpr const char* kAppTag = "Upscale";
 
 /**
  * Last failure, readable from Kotlin via nativeLastError(). Native logs only reach logcat, so
- * without this an "upscaling did nothing" report is undiagnosable on a device with no adb 鈥?
+ * without this an "upscaling did nothing" report is undiagnosable on a device with no adb —
  * the Kotlin side copies this text into the in-app log. Calls are serialized by the bridge's
  * mutex, but the read happens on the JNI caller thread, hence a plain guarded string.
  */
@@ -282,13 +282,13 @@ bool write_tile(const ncnn::Mat& out_tile, unsigned char* rgba, int stride,
                 int dx, int dy, int w, int h, int write_from, int write_to) {
     // No output crop: the network's valid convolutions already consume the padding. Feeding a
     // (tile + 2*7) input yields exactly a (2*tile) output whose pixels correspond 1:1 to the
-    // tile 鈥?see expected geometry in process_tile().
+    // tile —see expected geometry in process_tile().
     //
     // [write_from, write_to) clips which destination rows this tile may commit, in the same
     // coordinate space as dy. Bands compute a lifted region but only the rows they own may reach
     // the bitmap: the lifted rows outside that window were computed against a clamp at the band
     // edge, and committing them would overwrite a neighbour's correctly computed seam rows with
-    // duplicated edge content. Rows outside the window are still range-checked 鈥?a non-finite
+    // duplicated edge content. Rows outside the window are still range-checked —a non-finite
     // value anywhere means the run is broken, and half a page must not be cached as valid.
     const int sx = 0;
     const int sy = 0;
@@ -645,7 +645,7 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
             // Clone, not upload: record_upload() casts the source to fp16 on integrated GPUs
             // (cast_type_to = 2), which reinterprets our packed ARGB uint32 words as float pixels
             // and hands the preproc shader garbage. Even a clone honours use_fp16_storage, hence
-            // raw_opt 鈥?see the note where it is defined.
+            // raw_opt —see the note where it is defined.
             cmd.record_clone(src_cpu, src_vk, raw_opt);
             if (cmd.submit_and_wait() != 0) {
                 set_error("fused: page upload failed");
@@ -726,7 +726,7 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 pre_constants[8].i = yi;
                 // The dispatcher has to be a real Mat. A default-constructed VkMat with only w/h/c
                 // hand-filled keeps dims=0 and d=0, ncnn derives the group counts (z in particular)
-                // from those, and vkCmdDispatch(..., 0) legally does nothing 鈥?which is exactly how
+                // from those, and vkCmdDispatch(..., 0) legally does nothing —which is exactly how
                 // both dispatches silently became no-ops and the alpha self-test failed.
                 const ncnn::Mat pre_dispatcher(tw, th, 1);
                 cmd.record_pipeline(ctx->preproc.get(), {src_vk, tile_vk}, no_images,
@@ -759,13 +759,19 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 
                 const auto w0 = clock::now();
                 ncnn::VkMat out_tile;
-                // cast_type_to 0 keeps the network's storage type, so an fp16 engine left the result
-                // as halves and the postproc had to decode them through unpackHalf2x16 鈥?a path no
-                // device has ever run. Pin fp32 instead: the widening is exact, it costs one cheap
-                // GPU pass per tile, and the postproc stays the shader that has produced correct
-                // pages. The fp16 variant is only kept as a fallback in case a driver ignores the
-                // request.
-                vkdev->convert_packing(out_packed, out_tile, 1, /*cast_type_to=*/1, cmd, opt);
+                if (out_packed.elempack == 1) {
+                    // Hand the network's tensor straight to the postproc. convert_packing with
+                    // cast_type_to=1 was meant to widen an fp16 result to fp32, but on an fp16
+                    // engine it came back reporting fp32 element size while the buffer still held
+                    // halves: the postproc read pairs of halves as floats (values around 1e36),
+                    // missed its 4.0 plausibility bound and wrote the alpha-0 sentinel across the
+                    // page — the "non-finite output at (0,0)" that kept the fused path switched off
+                    // on every fp16 device. No cast is needed: there is an fp16 postproc shader,
+                    // and the download at the end of the page widens to fp32 on the way back.
+                    out_tile = out_packed;
+                } else {
+                    vkdev->convert_packing(out_packed, out_tile, 1, /*cast_type_to=*/0, cmd, opt);
+                }
                 if (out_tile.empty()) {
                     set_error("fused: output unpacking failed");
                     ok = false;
@@ -792,8 +798,8 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 post_constants[4].i = xi * kScale;
                 post_constants[5].i = yi * kScale;
                 const ncnn::Mat post_dispatcher(out_tile.w, out_tile.h, 1);
-                // element_size stays 4 whenever the widening above was honoured; the fp16 shader
-                // only runs if it was not.
+                // The postproc variant follows the tensor the network actually produced: halves on
+                // an fp16 engine, floats on fp32.
                 const ncnn::Pipeline* post =
                     element_size == 2 ? ctx->postproc_fp16.get() : ctx->postproc_fp32.get();
                 cmd.record_pipeline(post, {out_tile, dst_vk}, no_images, post_constants,
@@ -851,8 +857,47 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                              probe.w, probe.h, probe.c, probe_elem, lo, hi, nonfinite);
                     }
 
+                    // The raw tensor before our unpack, plus the unpacked tile's real storage type
+                    // (the download above always comes back as fp32, so it cannot show it). Sane
+                    // values here with garbage in netout would put the bug in the cast, not in the
+                    // network; a packed fp16 tile with elempack > 1 means the postproc shaders, which
+                    // assume elempack 1, are indexing the wrong elements.
+                    nlog("fused: out_tile elemsize=%zu pack=%d (net output pack=%d elemsize=%zu)",
+                         out_tile.elemsize, out_tile.elempack, out_packed.elempack,
+                         out_packed.elemsize);
+                    ncnn::Mat raw_probe;
+                    ncnn::VkCompute rcmd(vkdev);
+                    rcmd.record_download(out_packed, raw_probe, raw_opt);
+                    if (rcmd.submit_and_wait() == 0 && !raw_probe.empty()) {
+                        const size_t raw_elem = raw_probe.elemsize / raw_probe.elempack;
+                        float rlo = INFINITY;
+                        float rhi = -INFINITY;
+                        int rnonfinite = 0;
+                        for (int c = 0; c < raw_probe.c; c++) {
+                            for (int y = 0; y < raw_probe.h; y++) {
+                                const void* row = raw_probe.channel(c).row(y);
+                                const int n = raw_probe.w * raw_probe.elempack;
+                                for (int x = 0; x < n; x++) {
+                                    float v = raw_elem == 2
+                                        ? ncnn::float16_to_float32(
+                                              static_cast<const unsigned short*>(row)[x])
+                                        : static_cast<const float*>(row)[x];
+                                    if (!std::isfinite(v)) {
+                                        rnonfinite++;
+                                        continue;
+                                    }
+                                    rlo = std::min(rlo, v);
+                                    rhi = std::max(rhi, v);
+                                }
+                            }
+                        }
+                        nlog("fused: probe netraw %dx%dx%d elemsize=%zu pack=%d min=%.3f max=%.3f nonfinite=%d",
+                             raw_probe.w, raw_probe.h, raw_probe.c, raw_elem, raw_probe.elempack,
+                             rlo, rhi, rnonfinite);
+                    }
+
                     // Preproc probe: the tile must hold the 0..1 normalized pixels on every
-                    // channel. min/max over the plane is unambiguous 鈥?a dead dispatch leaves the
+                    // channel. min/max over the plane is unambiguous —a dead dispatch leaves the
                     // buffer at zero, and sampling one pixel could hit a legitimately black one.
                     ncnn::Mat tile_probe;
                     ncnn::VkCompute tcmd(vkdev);
@@ -1020,7 +1065,7 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 
     // A 2x page bitmap is 4x the source pixels, so the page has an output budget rather than one
     // edge limit: the width still has to fit a single fused pass, but a webtoon strip is far taller
-    // than that and is processed in bands below 鈥?its bound is the output bitmap the caller
+    // than that and is processed in bands below —its bound is the output bitmap the caller
     // allocated. The numbers mirror Waifu2xBridge.MAX_OUTPUT_*; UpscaleDecision applies the same
     // budget so an impossible page is never queued in the first place.
     const int out_w = w * kScale;
@@ -1045,7 +1090,7 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 
     // A page taller than one fused pass is split into vertical bands, each with its own source
     // upload and 2x destination page in VRAM. A band also lifts kPrepadding source rows above and
-    // below itself, because the network needs those rows as receptive-field context at a seam 鈥?
+    // below itself, because the network needs those rows as receptive-field context at a seam —
     // but only the rows the band owns are ever written back. Committing the lifted rows too would
     // hand the seam to whichever band ran last, and that band computed the overlap against a clamp
     // at its own edge: 7 source rows of duplicated edge content per seam, i.e. a smear line. With
@@ -1154,9 +1199,9 @@ Java_com_kmworks_kmreader_core_image_upscale_Waifu2xBridge_nativeInit(
     }
 
     // precision_mode mirrors the Kotlin UpscalePrecision enum:
-    //   0 = Auto  鈥?try FP16 storage, prove it on this driver, fall back to FP32
-    //   1 = Fp16  鈥?force FP16 storage (still self-tested)
-    //   2 = Fp32  鈥?force FP32 storage
+    //   0 = Auto  —try FP16 storage, prove it on this driver, fall back to FP32
+    //   1 = Fp16  —force FP16 storage (still self-tested)
+    //   2 = Fp32  —force FP32 storage
     // Every real page is additionally range-checked below, because a synthetic self-test cannot
     // reproduce every input that makes a driver overflow FP16.
     bool ok = false;
