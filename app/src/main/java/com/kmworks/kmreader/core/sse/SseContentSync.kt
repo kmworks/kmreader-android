@@ -10,14 +10,18 @@ import com.kmworks.kmreader.core.data.collectionsChanged
 import com.kmworks.kmreader.core.data.readListsChanged
 import com.kmworks.kmreader.core.data.seriesChanged
 import com.kmworks.kmreader.core.data.smartListsChanged
+import com.kmworks.kmreader.core.logging.AppLog
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -57,6 +61,8 @@ class SseContentSync @Inject constructor(
         job = scope.launch {
             coroutineScope {
                 launch { collectEvents() }
+                launch { collectGaps() }
+                launch { watchdog() }
                 launch { flushSignal.receiveAsFlow().debounce(WINDOW_MILLIS).collect { flush() } }
             }
         }
@@ -66,6 +72,41 @@ class SseContentSync @Inject constructor(
         job?.cancel()
         job = null
         flushSignal.trySend(Unit)
+    }
+
+    /**
+     * A (re)opened stream starts with a hole (see [SseService.streamGaps]): whatever changed while the socket did
+     * not exist was never delivered and cannot be replayed, because the server's first frame carries no id.
+     *
+     * The answer is the same one iOS gives when the scene becomes active — re-read the current state instead of
+     * waiting for an announcement. It goes out as an unclassifiable change on both channels, so every screen that
+     * observes changes re-reads its own query once (debounced) and the dashboard takes it as a full refresh.
+     */
+    private suspend fun collectGaps() {
+        sseService.streamGaps.collect {
+            contentChangeBus.notify(ContentChange.Unknown)
+        }
+    }
+
+    /**
+     * A stream can be open and still never hand the app a single content frame (the server keeps the socket busy with
+     * its own keep-alives, or something between the two drops the payload frames while leaving the connection alive).
+     * No failure ever surfaces in that state, so nothing would re-read: the app would show "connected" and stale data
+     * indefinitely.
+     *
+     * This watchdog is the answer to that: while connected, if not one content frame has arrived for
+     * [SILENCE_RESYNC_MILLIS], treat the stream as useless and re-read once, repeating until it proves it can deliver.
+     * The moment one content frame arrives the watchdog stops firing, so a healthy stream costs nothing.
+     */
+    private suspend fun watchdog() {
+        while (currentCoroutineContext().isActive) {
+            delay(SILENCE_RESYNC_MILLIS)
+            if (sseService.connectionState.value !is SseConnectionState.Connected) continue
+            // One content frame is proof the path carries content: after it, only a real event triggers a re-read.
+            if (sseService.lastContentAt.value != null) continue
+            AppLog.d(TAG, "SSE silent since connecting; screens asked to re-read")
+            contentChangeBus.notify(ContentChange.Unknown)
+        }
     }
 
     private suspend fun collectEvents() {
@@ -201,5 +242,14 @@ class SseContentSync @Inject constructor(
 
         /** Above this, patch-per-row stops being cheaper than the reload it replaces. */
         const val MAX_IDS_PER_CHANGE = 100
+
+        /**
+         * How long a connected stream may stay silent before the watchdog re-reads on its behalf. Longer than the
+         * server's 15 s keep-alive and its 10 s task counter so a merely quiet moment is never mistaken for a stuck
+         * stream.
+         */
+        const val SILENCE_RESYNC_MILLIS = 45_000L
+
+        const val TAG = "SseContentSync"
     }
 }

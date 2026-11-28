@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,10 +45,18 @@ class SessionManager @Inject constructor(
     scope: CoroutineScope,
 ) {
 
-    /** Clients are rebuilt in step when the timeout setting (AppSettingsStore.networkTimeoutSeconds) changes. */
+    /**
+     * Clients are rebuilt in step when the timeout setting (AppSettingsStore.networkTimeoutSeconds) changes.
+     *
+     * Both inputs are deduplicated by value: the underlying DataStore flows re-emit on *every* write to their
+     * file (a theme toggle, an instance's `lastUsedAt`, an unrelated preference), and each re-emission used to
+     * produce a new [ApiClients]. Nothing downstream can tell that apart from a real instance switch — the image
+     * loaders were rebuilt and, worse, the SSE connection was torn down and re-dialed on every settings write,
+     * which is why the stream never stayed up long enough to deliver anything.
+     */
     val clients: StateFlow<ApiClients?> = combine(
-        configStore.config,
-        appSettings.networkTimeoutSeconds,
+        configStore.config.distinctUntilChanged(),
+        appSettings.networkTimeoutSeconds.distinctUntilChanged(),
     ) { config, timeoutSeconds ->
         config?.takeIf { it.isConfigured }?.let { ApiClients(it, timeoutSeconds, reachability) }
     }.stateIn(scope, SharingStarted.Eagerly, null)

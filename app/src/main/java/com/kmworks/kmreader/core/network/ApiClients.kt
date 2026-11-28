@@ -50,6 +50,9 @@ class ApiClients(
     /** Normalized base URL (used to compose direct URLs such as thumbnails). */
     val baseUrl: String = config.normalizedBaseUrl
 
+    /** The configuration this client was built for (SseService tells a rebuild apart from an instance switch). */
+    val config: ServerConfig = config
+
     /** Identity of the instance this client was built for (namespaces the on-disk image caches). */
     val cacheNamespace: String = config.cacheNamespace
 
@@ -65,6 +68,10 @@ class ApiClients(
         .writeTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val request = chain.request().newBuilder().apply {
+                // Every outbound request carries the app's own UA (mirrors iOS APIClient.applyUserAgent): the
+                // default `okhttp/x.y.z` is what reverse proxies and WAFs (openresty/Cloudflare rule sets)
+                // refuse outright, which shows up as an SSE endpoint that "cannot connect" on such servers.
+                header("User-Agent", USER_AGENT)
                 if (config.useApiKey) {
                     header("X-API-Key", config.apiKey)
                 } else {
@@ -96,9 +103,20 @@ class ApiClients(
         )
         .build()
 
-    /** Derived client for the SSE long connection: read timeout zeroed, auth interceptor inherited. */
+    /**
+     * Derived client for the SSE long connection.
+     *
+     * The read timeout is a liveness watchdog here, not a data timeout. Both servers answer with an SSE
+     * `:heartbeat` comment every 15 s, and that comment is a protocol comment: the SSE reader consumes it
+     * and the app never sees it, so an app-level idle timer cannot tell "idle stream" from "dead socket".
+     * With `readTimeout(0)` nothing ever fires: a socket killed silently by Wi-Fi power save, a NAT timeout
+     * or a server restart stays half-open, the connection state stays `Connected` and the app receives
+     * nothing — indefinitely, with no reconnect. A finite timeout turns that silence into a failure the
+     * reconnect loop can act on; 45 s is three heartbeats of margin and stays inside the 60 s idle timeout
+     * iOS gets from its URLSession request timeout.
+     */
     private val sseHttpClient: OkHttpClient = okHttpClient.newBuilder()
-        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .readTimeout(SSE_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
     /** Build an authenticated SSE EventSource (endpoint supplied by the caller). */
@@ -138,5 +156,11 @@ class ApiClients(
     companion object {
         /** Default network timeout (seconds), adjustable on the settings page (AppSettingsStore.networkTimeoutSeconds). */
         const val DEFAULT_TIMEOUT_SECONDS = 30
+
+        /** Identifying UA for every Komga request; shares the update client's name (see UpdateRepository). */
+        const val USER_AGENT = "KMReader-Android"
+
+        /** Read timeout of the SSE connection: see [sseHttpClient]. */
+        const val SSE_READ_TIMEOUT_SECONDS = 45L
     }
 }

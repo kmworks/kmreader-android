@@ -63,8 +63,9 @@ class ClientSettingsSync @Inject constructor(
             AppLog.w("SettingsSync", "downlink failed: ${e.message}")
             return@withContext
         }
-        remote[ClientSettingKeys.SSE_ENABLED]?.value
-            ?.let { appSettings.writeSseEnabled(it == "true") }
+        // `SSE_ENABLED` is uploaded but never applied back: the iOS app keeps that switch local, and downloading it
+        // meant one stale "false" on the server silently turned the live connection off again at every launch,
+        // whatever the user had just chosen on this device.
         remote[ClientSettingKeys.THEME_MODE]?.value
             ?.let { if (it in THEME_VALUES) appSettings.writeThemeMode(it) }
         remote[ClientSettingKeys.TRUE_BLACK]?.value

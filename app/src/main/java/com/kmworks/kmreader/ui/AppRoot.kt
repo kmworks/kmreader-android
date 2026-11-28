@@ -61,10 +61,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kmworks.kmreader.R
@@ -284,6 +287,24 @@ fun AppRoot(
     val serverOffline by rootViewModel.serverOffline.collectAsStateWithLifecycle()
     // True while the indicator's tap-to-retry probe is in flight (spinner in the pill).
     val probingServer by rootViewModel.probingServer.collectAsStateWithLifecycle()
+
+    // SSE lifecycle, the Android counterpart of the iOS scenePhase handling in ContentView: drop the long connection
+    // when nothing is on screen and open a fresh one on return. Without this the socket that dies in the background
+    // comes back as a half-open connection that reports nothing — the app then shows "connected" while receiving no
+    // events until the process is killed. Registered before the session gate returns below, so it is unconditional.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> rootViewModel.onForeground()
+                Lifecycle.Event.ON_STOP -> rootViewModel.onBackground()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     when (sessionGate) {
         SessionGate.Loading -> {
             Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
