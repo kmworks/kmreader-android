@@ -1,6 +1,8 @@
 package com.kmworks.kmreader.core.epub
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -147,5 +149,33 @@ class EpubPageInsetsTest {
             baseGutterVPx = 16,
         )
         assertEquals(16, thinBand.topVPx)
+    }
+
+    // A scrolled page reserves its bands as padding, which exists only once (at the top/bottom of
+    // the document), so the page has to paint over the band at every scroll position — otherwise
+    // the text and the margin notes print on top of each other, which is what a reader sees as
+    // "the text runs into the header". The strip height is the page's own inline padding and is
+    // therefore resolved in the page (EpubJs inlinePad); only WHICH edges need one is decided here.
+
+    @Test
+    fun `a scrolled page masks the edges that print a note`() {
+        val mask = epubBandMask(headerHasContent = true, footerHasContent = true, paged = false)
+        assertTrue(mask.maskTop)
+        assertTrue(mask.maskBottom)
+    }
+
+    @Test
+    fun `an edge with no note asks for no strip`() {
+        // A footer-only overlay: the band is still reserved at the top, but painting the gutter
+        // over there would hide a strip of text for nobody.
+        val mask = epubBandMask(headerHasContent = false, footerHasContent = true, paged = false)
+        assertFalse(mask.maskTop)
+        assertTrue(mask.maskBottom)
+    }
+
+    @Test
+    fun `a paged layout holds the band with its padding and needs no strip`() {
+        val mask = epubBandMask(headerHasContent = true, footerHasContent = true, paged = true)
+        assertEquals(EpubBandMask(), mask)
     }
 }

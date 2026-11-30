@@ -124,11 +124,15 @@ data class EpubThemeConfig(
     /** Extra left/right insets (CSS px) added to the margin gutter, for a landscape cutout. */
     val insetLeftVPx: Int = 0,
     val insetRightVPx: Int = 0,
-    /** Cutout band (CSS px) still to be clipped at the scroll viewport in scrolled mode; 0 when
-     *  content may draw under the cutout. Page padding can only reserve it once, at the top of the
-     *  scrolling document, so without this a scrolled page slides its text under the notch. */
-    val cutoutTopVPx: Int = 0,
-    val cutoutBottomVPx: Int = 0,
+    /** Mask the header (top) band at the scroll viewport: a scrolled page reserves its note band
+     *  as padding, and padding exists only once, at the top of the document, so without the strip
+     *  every later scroll position slides text under the notes where the two print on top of each
+     *  other. The page paints the strip at its own inline padding height (EpubJs `inlinePad`), so
+     *  the strip and the padding cannot drift apart; the horizontal flow reserves 24 + inset, the
+     *  vertical one marginH + inset. Resolved by [epubBandMask]. */
+    val maskTopBand: Boolean = false,
+    /** Same for the footer (bottom) band. */
+    val maskBottomBand: Boolean = false,
     /** True when the resolved background/foreground pair is a dark theme: enables the dark-mode
      *  text/link rewrites and the monochrome/inline image inversion in the page JS
      *  (iOS makeDarkTextColorOverrideCSS / readest imageClassifier parity). */
@@ -143,7 +147,7 @@ data class EpubThemeConfig(
             "marginH:$marginHPx,publisherStyles:$publisherStyles,rtl:$rtl,vertical:$vertical," +
             "paged:$paged,colCount:$colCount,fontWeight:$fontWeight,animate:$animatePageTurns," +
             "insetV:$insetVPx,insetB:${insetBottomVPx ?: insetVPx}," +
-            "insetL:$insetLeftVPx,insetR:$insetRightVPx,cutoutT:$cutoutTopVPx,cutoutB:$cutoutBottomVPx," +
+            "insetL:$insetLeftVPx,insetR:$insetRightVPx,maskTop:$maskTopBand,maskBottom:$maskBottomBand," +
             "darkTheme:$darkTheme}"
     }
 }
@@ -506,6 +510,19 @@ object EpubJs {
           }
 
           // ---------- layout ----------
+          // The page's own inline (top/bottom) reservation: the gutter the flow adds plus the
+          // resolved inset (note band / cutout). The horizontal flow reserves a fixed 24, the
+          // vertical flow its margin gutter — the scrolled-mode strips below paint exactly this
+          // height, so a strip can never drift from the padding it is meant to hold (the notes
+          // sit at the screen edge, the text starts below the band).
+          function inlinePad(vertical) {
+            var c = S.c;
+            if (!c) return {t: 0, b: 0, insetT: 0, insetB: 0};
+            var g = vertical ? c.marginH : 24;
+            var iT = c.insetV || 0;
+            var iB = (c.insetB == null) ? iT : (c.insetB || 0);
+            return {t: g + iT, b: g + iB, insetT: iT, insetB: iB};
+          }
           function layoutCss() {
             var c = S.c;
             // Vertical books always need the column layout: without it the block axis runs
@@ -541,8 +558,9 @@ object EpubJs {
               // (left/right) gutter is container padding, because it has to shrink every
               // column's tile; on the fragmented <body> it would pad only the first and last
               // fragment.
-              var inlineTop = m + insetV;
-              var inlineBottom = m + insetB;
+              var pad = inlinePad(true);
+              var inlineTop = pad.t;
+              var inlineBottom = pad.b;
               var ch = Math.max(80, vh - inlineTop - inlineBottom);
               // overflow-anchor:none — a paged strip that Chromium may "anchor" scrolls itself
               // off the page grid whenever late layout lands above the reader (see settlePage).
@@ -587,10 +605,11 @@ object EpubJs {
             // reader, Chromium "anchors" the horizontal strip and moves it off the page grid by
             // a fraction of a page — the reported mobile symptom (the previous column's glyph
             // tails visible at the left edge, the current column clipped on the right).
+            var padH = inlinePad(false);
             return 'html,body{margin:0 !important;overflow-anchor:none !important;}'
               + 'html{width:100% !important;height:' + vh + 'px !important;'
               + 'overflow-y:hidden !important;box-sizing:border-box !important;'
-              + 'padding:' + (24 + insetV) + 'px 0 ' + (24 + insetB) + 'px 0 !important;'
+              + 'padding:' + padH.t + 'px 0 ' + padH.b + 'px 0 !important;'
               + 'column-count:' + S.cols + ' !important;column-gap:0 !important;'
               + 'column-fill:auto !important;}'
               // `html body` (0,0,2) rather than `body` (0,0,1): the theme sheet also declares
@@ -924,6 +943,20 @@ object EpubJs {
             if (!style) { style = document.createElement('style'); style.id = 'km-theme'; document.head.appendChild(style); }
             var ff = c.fontFamily ? 'font-family:' + c.fontFamily + ' !important;' : '';
             var fw = 'font-weight:' + c.fontWeight + ' !important;';
+            // Resolved before the sheet is built (contentIsVertical only reads computed styles):
+            // the strips below need the same inline padding the layout will apply, and in a
+            // vertical book that gutter is the margin setting rather than a fixed 24.
+            var vertical = !!c.vertical || contentIsVertical();
+            var pad = inlinePad(vertical);
+            // Scrolled flow has no layout rules to hang the reservation on: the page padding
+            // scrolls off with the first line, and everything after it runs under the header /
+            // footer notes and the notch. Two fixed, click-through strips painted in the page
+            // colour hold the band at every scroll position. Their height IS the page's inline
+            // padding on an annotated edge, and only the cutout inset on an edge with no note —
+            // reserving the full gutter there would hide a strip of text for nobody. Paged pages
+            // hold the band as padding on every page, so both flags come in false.
+            var bandT = c.maskTop ? pad.t : pad.insetT;
+            var bandB = c.maskBottom ? pad.b : pad.insetB;
             var css = 'html,body{background:' + c.bg + ' !important;color:' + c.fg + ' !important;'
               // Blink's font autosizing silently inflates "small" text runs, which desyncs the
               // column pitch from the measured page width (readest #5641) — pin it off.
@@ -939,18 +972,17 @@ object EpubJs {
               // publisher styles cannot talk it back into horizontal.
               + (c.vertical ? 'html{writing-mode:vertical-rl !important;-webkit-writing-mode:vertical-rl !important;}' : '')
               // Scrolled mode has no layout rules to hang the reservation on: the body padding
-              // above scrolls off with the first line, and later text would run under the notch.
-              // Two fixed, click-through strips painted in the page colour keep the band empty at
-              // every scroll position (empty in paged mode, where the padding already reserves it).
-              + ((c.cutoutT || 0) > 0
-                ? 'html::before{content:"";position:fixed;left:0;right:0;top:0;height:' + c.cutoutT + 'px;background:' + c.bg + ';pointer-events:none;z-index:1;}'
+              // above scrolls off with the first line, and everything after it runs under the
+              // header/footer notes and the notch. See bandT/bandB above.
+              + (bandT > 0
+                ? 'html::before{content:"";position:fixed;left:0;right:0;top:0;height:' + bandT + 'px;background:' + c.bg + ';pointer-events:none;z-index:1;}'
                 : '')
-              + ((c.cutoutB || 0) > 0
-                ? 'html::after{content:"";position:fixed;left:0;right:0;bottom:0;height:' + c.cutoutB + 'px;background:' + c.bg + ';pointer-events:none;z-index:1;}'
+              + (bandB > 0
+                ? 'html::after{content:"";position:fixed;left:0;right:0;bottom:0;height:' + bandB + 'px;background:' + c.bg + ';pointer-events:none;z-index:1;}'
                 : '')
               + (c.darkTheme ? darkModeCss(c) : '');
             style.textContent = css;
-            S.vertical = !!c.vertical || contentIsVertical();
+            S.vertical = vertical;
             var fontStyle = document.getElementById('km-fonts');
             if (!fontStyle) { fontStyle = document.createElement('style'); fontStyle.id = 'km-fonts'; document.head.appendChild(fontStyle); }
             fontStyle.textContent = window.__kmFontCss || '';
