@@ -198,7 +198,10 @@ object EpubJs {
                     // Vertical writing mode (writing-mode: vertical-rl): paged columns stack
                     // DOWNWARD, so pagination runs along scrollTop — always positive, no dir
                     // flip (foliate: "vertical books page along scrollTop, which never flips")
-                    vertical: false };
+                    vertical: false,
+                    // Wall-clock stamp of the last fired image long-press: the click its release
+                    // synthesizes must not reach the tap zones (see the touchstart block).
+                    imgPressAt: 0 };
 
           function doc() { return document.documentElement; }
           function sx() { return window.scrollX || window.pageXOffset || 0; }
@@ -1356,9 +1359,89 @@ object EpubJs {
             var t = e.target;
             if (t && t.tagName === 'IMG') { if (S.c && S.c.darkTheme) classifyImage(t); scheduleRepaginate(); }
           }, true);
+          // ---------- image long-press ----------
+          // Android's WebView starts its native text selection the instant a long-press fires, and
+          // an <img> has nothing to select — a held finger on a plate used to do nothing at all.
+          // A 480ms still press now opens the reader's image menu (view / save). The timer dies on
+          // movement past 10px or on touchcancel; paged mode hands the WebView an ACTION_CANCEL as
+          // soon as a drag starts, so a page drag can never open the menu by accident.
+          var imgPress = { timer: null, x: 0, y: 0, fired: false };
+          function cancelImagePress() {
+            if (imgPress.timer) { clearTimeout(imgPress.timer); imgPress.timer = null; }
+          }
+          // currentSrc, not src: in a <picture>/srcset book the browser's choice is the file the
+          // user is actually looking at. The reader resolves it back to an archive href natively.
+          function imagePressPayload(img) {
+            var src = img.currentSrc || img.src || '';
+            if (!src) return null;
+            return JSON.stringify({ src: src, alt: img.getAttribute('alt') || '' });
+          }
+          // Chromium may still be starting its own text selection around the press point (an
+          // inline <img> sits inside a text run). Dropping it keeps the highlight from hanging
+          // under the dialog, and keeps the click handler above (which ignores taps while a
+          // selection is live) from eating the next page turn.
+          function clearPageSelection() {
+            var sel = window.getSelection();
+            if (sel && !sel.isCollapsed) sel.removeAllRanges();
+          }
+          document.addEventListener('touchstart', function(e) {
+            cancelImagePress();
+            imgPress.fired = false;
+            if (!e.touches || e.touches.length !== 1) return;
+            var t = e.target;
+            var img = t && t.closest ? t.closest('img') : null;
+            if (!img) return;
+            var touch = e.touches[0];
+            imgPress.x = touch.clientX;
+            imgPress.y = touch.clientY;
+            imgPress.timer = setTimeout(function() {
+              imgPress.timer = null;
+              var payload = imagePressPayload(img);
+              if (!payload) return;
+              imgPress.fired = true;
+              clearPageSelection();
+              // Stamped so that the click the release still synthesizes on some engines is
+              // swallowed by the tap-zone handler below instead of turning the page.
+              S.imgPressAt = Date.now();
+              $BRIDGE.onImagePress(payload);
+            }, 480);
+          }, { passive: true });
+          document.addEventListener('touchmove', function(e) {
+            if (!imgPress.timer) return;
+            var touch = e.touches && e.touches[0];
+            if (!touch) { cancelImagePress(); return; }
+            if (Math.abs(touch.clientX - imgPress.x) > 10 ||
+                Math.abs(touch.clientY - imgPress.y) > 10) cancelImagePress();
+          }, { passive: true });
+          document.addEventListener('touchcancel', function(e) {
+            // Paged mode cancels the WebView's gesture the moment a drag starts, and that move
+            // never reaches this page: without dropping the timer here a page drag would open the
+            // image menu half a second in.
+            cancelImagePress();
+            imgPress.fired = false;
+          }, { passive: true });
+          document.addEventListener('touchend', function(e) {
+            var fired = imgPress.fired;
+            imgPress.fired = false;
+            cancelImagePress();
+            // The release that ended a fired long-press is not a tap: defaulting its synthesized
+            // click away keeps the page from turning under the menu.
+            if (fired) {
+              clearPageSelection();
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }, { passive: false });
+
           document.addEventListener('click', function(e) {
             var sel = window.getSelection();
             if (sel && !sel.isCollapsed) return;
+            // A release right after an image long-press must not double as a tap (see above).
+            if (S.imgPressAt && Date.now() - S.imgPressAt < 700) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
             var t = e.target;
             // ALL in-book links route through Kotlin (mirrors foliate's link event): a
             // same-document hash hop never reaches shouldOverrideUrlLoading — the WebView
@@ -1387,8 +1470,11 @@ object EpubJs {
               try { u = new URL(link.getAttribute('href') || '', location.href); } catch (err) { u = null; }
               if (u && u.origin === location.origin) {
                 // An anchor pointing straight at a media file is the classic full-page
-                // illustration link: this reader has no image viewer, and swallowing the tap
-                // makes the whole page a dead zone — treat it as a page-turn tap instead.
+                // illustration link. A TAP must still not follow it: loading the raw file would
+                // navigate the WebView onto the image itself, bypassing the chapter index and the
+                // position pipeline, and swallowing the tap would make the whole page a dead
+                // zone — so the tap turns the page. Viewing that image is the long-press menu's
+                // job (see the touchstart block above).
                 if (!/\.(jpe?g|png|gif|webp|avif|svg|bmp|heic|m4a|mp[34]|webm|ogg)$/.test(u.pathname.toLowerCase())) {
                   // In-book link: the reader navigates itself so the chapter index and the
                   // anchor stay in sync (the return chip comes from that path).
@@ -1430,6 +1516,9 @@ class EpubJsBridge(
     /** A note reference was tapped and its body could be extracted from the page; the argument is
      *  the JSON record consumed by [EpubFootnote.parse]. */
     private val footnoteCallback: (json: String) -> Unit = {},
+    /** A finger was held on a page image; the argument is the JSON record consumed by
+     *  [EpubImagePress.parse]. */
+    private val imagePressCallback: (json: String) -> Unit = {},
 ) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1437,6 +1526,11 @@ class EpubJsBridge(
     @JavascriptInterface
     fun onLink(url: String) {
         mainHandler.post { linkCallback(url) }
+    }
+
+    @JavascriptInterface
+    fun onImagePress(json: String) {
+        mainHandler.post { imagePressCallback(json) }
     }
 
     @JavascriptInterface

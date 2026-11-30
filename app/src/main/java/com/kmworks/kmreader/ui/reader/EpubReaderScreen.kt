@@ -1,8 +1,14 @@
 package com.kmworks.kmreader.ui.reader
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
+import android.view.HapticFeedbackConstants
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
@@ -93,6 +99,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
@@ -100,6 +107,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -119,6 +127,9 @@ import com.kmworks.kmreader.core.epub.EpubChapter
 import com.kmworks.kmreader.core.epub.EpubFootnote
 import com.kmworks.kmreader.core.epub.EpubFootnoteNote
 import com.kmworks.kmreader.core.epub.EpubHref
+import com.kmworks.kmreader.core.epub.EpubImagePress
+import com.kmworks.kmreader.core.epub.EpubImageSaver
+import com.kmworks.kmreader.core.epub.EpubImageTarget
 import com.kmworks.kmreader.core.epub.EpubJs
 import com.kmworks.kmreader.core.epub.EpubJsBridge
 import com.kmworks.kmreader.core.epub.EpubLinkDto
@@ -786,6 +797,22 @@ class EpubReaderViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Saves an in-archive image into the device gallery (`Pictures/KMReader`).
+     *
+     * The bytes come from [fetchResource] — the exact resolver the WebView paints from — so a
+     * downloaded book saves offline and no second URL scheme is needed. The blocking read is on IO.
+     */
+    suspend fun saveImage(href: String): Boolean = withContext(Dispatchers.IO) {
+        val resource = fetchResource(href) ?: return@withContext false
+        EpubImageSaver.save(
+            context = context,
+            bytes = resource.data,
+            mimeType = resource.mimeType,
+            fileName = href.substringAfterLast('/'),
+        )
+    }
+
     /** Canonical href of the chapter matching [href] (null when it points outside the spine). */
     private fun state0ChapterHrefFor(href: String): String? =
         _uiState.value.chapters.firstOrNull { EpubHref.matches(it.href, href) }?.href
@@ -1093,10 +1120,19 @@ private fun RealEpubReader(
     var showDetailSheet by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
     var showCustomFonts by remember { mutableStateOf(false) }
+    // Long-press image actions. Presentation-only, like the note bubble below: the target is a
+    // resource of the chapter on screen, so it dies with the next chapter load.
+    var imageMenuTarget by remember { mutableStateOf<EpubImageTarget?>(null) }
+    var viewingImage by remember { mutableStateOf<EpubImageTarget?>(null) }
+    // Save waiting on the legacy storage grant (API 28 only; 29+ writes need no permission)
+    var pendingImageSave by remember { mutableStateOf<EpubImageTarget?>(null) }
     // A modal sheet (or the full-page fonts screen) covers the reader, so the floating chrome must
     // hide too: left visible it would bleed through the dialog dim. chromeVisible itself is kept —
     // dismissing the sheet restores the chrome as it was, and the reading overlay stays consistent.
-    val sheetOpen = showSettings || showDetailSheet || showToc || showCustomFonts
+    // The image dialogs count as sheets for the same reason, plus they hold the volume-key paging
+    // gate shut: turning a page behind a full-screen image would be invisible.
+    val sheetOpen = showSettings || showDetailSheet || showToc || showCustomFonts ||
+        imageMenuTarget != null || viewingImage != null
     val chromeShown = chromeVisible && !sheetOpen
     var scrub by remember { mutableStateOf<Float?>(null) }
     var pendingScroll by remember { mutableStateOf<Float?>(null) }
@@ -1248,6 +1284,42 @@ private fun RealEpubReader(
     // Callback holders: the bridge and the WebView outlive recompositions, so they invoke through
     // rememberUpdatedState to always act on the current state.
     val scope = rememberCoroutineScope()
+    // Image actions sit on the WebView's touch path, but the feedback they give the user (haptic,
+    // Toast) belongs to the screen: take both from the composition, not from the WebView, which
+    // may not have been created yet when the bridge is built.
+    val hostView = LocalView.current
+    val hostContext = LocalContext.current
+
+    /** Saves [target] and reports the outcome; the write itself is the view model's (it owns the
+     *  resource resolver), so only the user-facing result lives here. */
+    fun saveImageToGallery(target: EpubImageTarget) {
+        scope.launch {
+            val saved = viewModel.saveImage(target.href)
+            Toast.makeText(
+                hostContext,
+                if (saved) R.string.epub_image_saved else R.string.epub_image_save_failed,
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
+    // API 28 has no scoped MediaStore write, so the legacy grant is asked for at the moment of
+    // saving — and only when it is actually missing (29+ never asks).
+    val storagePermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val target = pendingImageSave
+        pendingImageSave = null
+        when {
+            target == null -> Unit
+            granted -> saveImageToGallery(target)
+            else -> Toast.makeText(
+                hostContext,
+                R.string.epub_image_save_permission,
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
     val tapHandler = rememberUpdatedState<(Float) -> Unit> { x ->
         if (themeConfig.paged) {
             // Tap zones (mirrors the iOS TapZoneHelper): the outer quarters turn a page, the
@@ -1362,6 +1434,18 @@ private fun RealEpubReader(
         }
     }
 
+    // Long-press on a page image: the page JS reports the resolved src of the <img> under the
+    // finger. Parsing drops anything that is not an in-archive resource (a data: URL could be
+    // neither re-fetched nor saved), so the menu only ever offers actions that can work.
+    val imagePressHandler = rememberUpdatedState<(String) -> Unit> { json ->
+        val target = EpubImagePress.parse(json) ?: return@rememberUpdatedState
+        // The menu stands in for the WebView's own long-press affordance, haptic included.
+        hostView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        chromeVisible = false
+        quickActionsExpanded = false
+        imageMenuTarget = target
+    }
+
     // Metrics carry the page's load token (like the pagination callback): a throttled report
     // still in flight from the previous chapter in the loadUrl window must not be attributed
     // to the new chapter index, or the whole-book progression (and the persisted progression
@@ -1389,6 +1473,7 @@ private fun RealEpubReader(
                 }
             },
             footnoteCallback = { json -> footnoteHandler.value(json) },
+            imagePressCallback = { json -> imagePressHandler.value(json) },
         )
     }
 
@@ -1433,6 +1518,10 @@ private fun RealEpubReader(
         // three-slot deck keeps the old page alive, we cannot), so the user sees the old page
         // until the new one is ready, then an instant swap.
         footnoteNote = null
+        // The image dialogs point at resources of the chapter being left: a viewer left open would
+        // show the previous chapter's plate over the new one, so both close with the load.
+        imageMenuTarget = null
+        viewingImage = null
         if (webViewEverRevealed) chapterSnapshot = webView?.takeSnapshot()
         restorePositioned = false
         loadToken += 1
@@ -1915,6 +2004,39 @@ private fun RealEpubReader(
                     footnoteNote = null
                     navigateHandler.value(EpubWeb.hrefFromUrl(href) ?: href, fragment)
                 },
+            )
+        }
+
+        // Long-press image menu. It replaces the "tapping a full-page illustration does nothing"
+        // dead end: view opens the full-screen zoomable viewer, save writes the same bytes the
+        // page painted into Pictures/KMReader. The dialog closes itself before running either
+        // action (see EpubImageMenuDialog), so a failure never leaves the menu stacked behind.
+        imageMenuTarget?.let { target ->
+            EpubImageMenuDialog(
+                target = target,
+                onView = { viewingImage = target },
+                onSave = {
+                    val needsGrant = EpubImageSaver.requiresLegacyPermission() &&
+                        ContextCompat.checkSelfPermission(
+                            hostContext,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        ) != PackageManager.PERMISSION_GRANTED
+                    if (needsGrant) {
+                        pendingImageSave = target
+                        storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else {
+                        saveImageToGallery(target)
+                    }
+                },
+                onDismiss = { imageMenuTarget = null },
+            )
+        }
+
+        viewingImage?.let { target ->
+            EpubImageViewerDialog(
+                target = target,
+                fetchResource = viewModel::fetchResource,
+                onDismiss = { viewingImage = null },
             )
         }
 

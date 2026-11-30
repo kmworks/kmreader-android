@@ -266,4 +266,14 @@
     <string name="fonts_imported_installed">已安装的自定义字体</string>
     <string name="fonts_installed_total">已安装 %1$d 款自定义字体</string>
     <string name="fonts_installed_count">已安装 %1$d 款</string>
+
+    <!-- EPUB 阅读器：长按图片菜单与全屏查看 -->
+    <string name="epub_image_menu_title">图片</string>
+    <string name="epub_image_view">查看图片</string>
+    <string name="epub_image_save">保存图片</string>
+    <string name="epub_image_saved">已保存到 Pictures/KMReader</string>
+    <string name="epub_image_save_failed">图片保存失败</string>
+    <string name="epub_image_save_permission">保存图片需要存储权限</string>
+    <string name="epub_image_load_failed">无法打开这张图片</string>
+    <string name="epub_image_viewer_close">关闭</string>
 </resources>

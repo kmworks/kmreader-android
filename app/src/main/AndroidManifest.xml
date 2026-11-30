@@ -2,6 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Saving a page image into the gallery: Android 10+ writes through scoped MediaStore, which
+         needs no permission at all; API 28 still needs the legacy grant to write Pictures/. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <!-- Package visibility (Android 11+): LocalUriHandler.openUri resolves https VIEW intents,
          so the browser must stay visible to this app. -->
