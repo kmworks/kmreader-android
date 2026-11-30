@@ -17,6 +17,47 @@ internal data class EpubPageInsets(
 )
 
 /**
+ * Which scroll-viewport edges a scrolled page has to paint over, so that the header/footer notes
+ * never end up on top of the text.
+ *
+ * The height of a strip is the page's own inline padding at that edge, and only the page CSS
+ * knows it: the horizontal flow reserves `24 + inset`, the vertical one `marginH + inset` (its
+ * gutter is the margin setting, not the fixed 24). The heights therefore live in the page
+ * (EpubJs `inlinePad`), which is also what the page padding is built from — one owner, so a
+ * strip can never drift from the padding it is meant to hold. This type only decides WHICH
+ * edges need one.
+ */
+internal data class EpubBandMask(
+    val maskTop: Boolean = false,
+    val maskBottom: Boolean = false,
+)
+
+/**
+ * Decides the strips a scrolled page paints over at the scroll-viewport edges.
+ *
+ * A page reserves its header/footer band as padding, and padding exists only once: at the top
+ * (bottom) of the scrolling document. Scrolling past that slides text under the margin notes, so
+ * the labels and the text print on top of each other — the reported "text runs into the header"
+ * of the scrolled flow. Paged pages reserve the band on every page, so they ask for no strip.
+ *
+ * An edge with no note asks for no strip either: the page keeps masking its cutout band (the
+ * inset alone, the pre-existing rule), because a missing note must not hide a strip of text for
+ * nobody's sake.
+ *
+ * @param headerHasContent whether the top note row can print anything.
+ * @param footerHasContent whether the bottom note row can print anything.
+ * @param paged paged flow, where the padding already holds the band on every page.
+ */
+internal fun epubBandMask(
+    headerHasContent: Boolean,
+    footerHasContent: Boolean,
+    paged: Boolean,
+): EpubBandMask = EpubBandMask(
+    maskTop = headerHasContent && !paged,
+    maskBottom = footerHasContent && !paged,
+)
+
+/**
  * Resolves the extra top/bottom/left/right page insets.
  *
  * Policy:

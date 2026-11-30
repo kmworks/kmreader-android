@@ -135,6 +135,7 @@ import com.kmworks.kmreader.core.epub.EpubWebViewClient
 import com.kmworks.kmreader.core.epub.buildEpubPositionIndex
 import com.kmworks.kmreader.core.epub.computeEpubPageInsets
 import com.kmworks.kmreader.core.epub.createEpubWebView
+import com.kmworks.kmreader.core.epub.epubBandMask
 import com.kmworks.kmreader.core.epub.epubPageCountKey
 import com.kmworks.kmreader.core.epub.epubPositionIndexKey
 import com.kmworks.kmreader.core.epub.resolveEpubBookPages
@@ -1027,14 +1028,18 @@ private fun RealEpubReader(
     // applied only when at least one slot can show content). The chrome-visible slots count too:
     // with every reading slot set to "none" the page would otherwise reserve nothing at all, and
     // the progress note that appears above the chrome landed straight on the first line.
-    val overlayHasContent = epubOverlay.readerHeaderLeading != EpubOverlayItem.NONE ||
+    // Each edge is tracked on its own: the page reserves the band as soon as ANY slot prints, but
+    // a scrolled page only paints over the edges that actually carry a note (a footer-only
+    // overlay must not hide a strip of text at the top for nobody).
+    val headerHasContent = epubOverlay.readerHeaderLeading != EpubOverlayItem.NONE ||
         epubOverlay.readerHeaderCenter != EpubOverlayItem.NONE ||
         epubOverlay.readerHeaderTrailing != EpubOverlayItem.NONE ||
-        epubOverlay.readerFooterLeading != EpubOverlayItem.NONE ||
+        epubOverlay.controlsHeaderCenter != EpubOverlayItem.NONE
+    val footerHasContent = epubOverlay.readerFooterLeading != EpubOverlayItem.NONE ||
         epubOverlay.readerFooterCenter != EpubOverlayItem.NONE ||
         epubOverlay.readerFooterTrailing != EpubOverlayItem.NONE ||
-        epubOverlay.controlsHeaderCenter != EpubOverlayItem.NONE ||
         epubOverlay.controlsFooterCenter != EpubOverlayItem.NONE
+    val overlayHasContent = headerHasContent || footerHasContent
     // Page insets: the header/footer overlay band plus, when content must not draw under it, the
     // display-cutout band. The two reservations are resolved together in computeEpubPageInsets
     // (CSS px, NOT physical px — the injected page CSS consumes these as padding in CSS px, and
@@ -1056,15 +1061,22 @@ private fun RealEpubReader(
     )
     val themeConfig = remember(
         epubSettings, dark, fontCss, rtl, viewportWidthDp, state.readingProgression, pageInsets,
-        readerSettings.drawUnderCutout, windowInsetsCss.cutoutTop, windowInsetsCss.cutoutBottom,
+        headerHasContent, footerHasContent,
     ) {
-        mapEpubThemeConfig(
+        val mapped = mapEpubThemeConfig(
             epubSettings, dark, fontCss, rtl, viewportWidthDp, state.readingProgression, pageInsets,
-            // Only the cutout part is clipped in scrolled mode: the overlay band scrolls with the
-            // text today and must not gain a permanent strip (see EpubThemeConfig.cutoutTopVPx).
-            cutoutTopVPx = if (readerSettings.drawUnderCutout) 0 else windowInsetsCss.cutoutTop,
-            cutoutBottomVPx = if (readerSettings.drawUnderCutout) 0 else windowInsetsCss.cutoutBottom,
         )
+        // Scrolled flow keeps the bands empty by painting over them, not by padding: the page
+        // padding holds the band only at the top/bottom of the document, so past the first swipe
+        // the text slid under the header/footer notes and the two printed on top of each other.
+        // The page derives the strip height from its own padding (horizontal: 24 + inset,
+        // vertical: marginH + inset), so the strip and the layout cannot drift apart.
+        val bandMask = epubBandMask(
+            headerHasContent = headerHasContent,
+            footerHasContent = footerHasContent,
+            paged = mapped.paged,
+        )
+        mapped.copy(maskTopBand = bandMask.maskTop, maskBottomBand = bandMask.maskBottom)
     }
     var latestConfig by remember { mutableStateOf(themeConfig) }
     SideEffect { latestConfig = themeConfig }
@@ -2451,9 +2463,6 @@ private fun mapEpubThemeConfig(
     viewportWidthDp: Int = 0,
     readingProgression: String? = null,
     pageInsets: EpubPageInsets = EpubPageInsets(),
-    /** Cutout band to clip at the scroll viewport in scrolled mode; 0 when content may draw under it. */
-    cutoutTopVPx: Int = 0,
-    cutoutBottomVPx: Int = 0,
 ): EpubThemeConfig {
     // Every family resolves to a light/dark pair, like the iOS ReaderTheme light*/dark* cases —
     // the old mapping had grey placeholders for sepia/green and a mixed-up quiet pair.
@@ -2497,8 +2506,6 @@ private fun mapEpubThemeConfig(
         insetBottomVPx = pageInsets.bottomVPx,
         insetLeftVPx = pageInsets.leftVPx,
         insetRightVPx = pageInsets.rightVPx,
-        cutoutTopVPx = cutoutTopVPx,
-        cutoutBottomVPx = cutoutBottomVPx,
         // Every family resolves to a light/dark pair, so "dark theme" is exactly the dark slot
         // being active — drives the JS dark-mode overrides (links, hard-coded colors, images).
         darkTheme = dark,
