@@ -274,4 +274,14 @@
     <string name="fonts_imported_installed">Installed custom fonts</string>
     <string name="fonts_installed_total">%1$d custom fonts installed</string>
     <string name="fonts_installed_count">%1$d installed</string>
+
+    <!-- EPUB reader: long-press image menu and full-screen viewer -->
+    <string name="epub_image_menu_title">Image</string>
+    <string name="epub_image_view">View image</string>
+    <string name="epub_image_save">Save image</string>
+    <string name="epub_image_saved">Saved to Pictures/KMReader</string>
+    <string name="epub_image_save_failed">Couldn\'t save the image</string>
+    <string name="epub_image_save_permission">Storage permission is needed to save images</string>
+    <string name="epub_image_load_failed">Couldn\'t open this image</string>
+    <string name="epub_image_viewer_close">Close</string>
 </resources>
