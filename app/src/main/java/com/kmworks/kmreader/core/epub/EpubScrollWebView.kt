@@ -2,6 +2,7 @@ package com.kmworks.kmreader.core.epub
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
@@ -46,6 +47,59 @@ class EpubScrollWebView(context: Context) : WebView(context) {
      * strip is page-aligned, so each tick turns a page instead (mirrors desktop readers).
      */
     var onWheelTurn: ((forward: Boolean) -> Unit)? = null
+
+    /**
+     * Runs after real native draws, not merely JS animation frames. A restored paged scroll offset
+     * can reach the JS bridge while Chromium still presents the chapter-start raster; keeping the
+     * leaving-page snapshot through two onDraw calls prevents that stale raster from flashing.
+     */
+    private var drawWaitRemaining = 0
+    private var drawWaitCallback: (() -> Unit)? = null
+    private var drawWaitGeneration = 0L
+
+    fun runAfterDraws(count: Int, callback: () -> Unit) {
+        val generation = ++drawWaitGeneration
+        drawWaitRemaining = count.coerceAtLeast(1)
+        drawWaitCallback = callback
+        // A restored chapter may be visually static, so Chromium does not always produce a new
+        // frame on its own. Explicitly drive both draws instead of leaving restorePositioned
+        // false forever (which also closes the reader's turn-page input gate).
+        postOnAnimation {
+            if (generation == drawWaitGeneration && drawWaitCallback != null) invalidate()
+        }
+        // This is only a liveness fallback, not the normal reveal clock. If the view cannot draw
+        // at all, recover input and reveal the already-positioned DOM after half a second.
+        postDelayed({ finishDrawWait(generation) }, 500L)
+    }
+
+    fun cancelDrawWait() {
+        drawWaitGeneration += 1
+        drawWaitRemaining = 0
+        drawWaitCallback = null
+    }
+
+    private fun finishDrawWait(generation: Long) {
+        if (generation != drawWaitGeneration) return
+        val callback = drawWaitCallback ?: return
+        drawWaitCallback = null
+        drawWaitRemaining = 0
+        // Do not write Compose state from inside the view's draw pass; posting also makes the
+        // reveal happen after the completed frame rather than within it.
+        post { callback() }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (drawWaitCallback == null) return
+        if (drawWaitRemaining > 1) {
+            drawWaitRemaining -= 1
+            // The snapshot covers the WebView, so explicitly request the second frame instead of
+            // assuming Chromium will produce another invalidation on its own.
+            postOnAnimation { if (drawWaitCallback != null) invalidate() }
+            return
+        }
+        finishDrawWait(drawWaitGeneration)
+    }
 
     private var lastWheelTurnAt = 0L
 

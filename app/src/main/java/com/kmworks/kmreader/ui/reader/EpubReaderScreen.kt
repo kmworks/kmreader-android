@@ -4,7 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.view.HapticFeedbackConstants
+import android.view.PixelCopy
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -107,6 +111,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -174,8 +179,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -1162,6 +1171,9 @@ private fun RealEpubReader(
     // loaded from its top, so without this the first paint shows the chapter start and the injected
     // scroll only lands one or more frames later (same first-frame jump as the pager's cell 0)
     var restorePositioned by remember { mutableStateOf(false) }
+    // The measure callback is followed by a native-draw wait for the same load; repeated late
+    // measurements must not restart that wait indefinitely.
+    var revealDrawToken by remember { mutableIntStateOf(-1) }
     // Bitmap of the page being left, shown over the WebView while the next chapter loads (see
     // the chapter-change effect); fades out once the new page has been positioned.
     var chapterSnapshot by remember { mutableStateOf<ImageBitmap?>(null) }
@@ -1170,6 +1182,18 @@ private fun RealEpubReader(
     // effect clears that flag first on a backward seam (fraction 1.0 > 0), so the snapshot
     // silently never happened and the load window showed a blank panel instead of the old page.
     var webViewEverRevealed by remember { mutableStateOf(false) }
+    // The scroll-restore and chapter-load effects can both request the leaving-page snapshot.
+    // Serialize them and attempt it only once per outgoing token: the second caller waits for the
+    // first PixelCopy instead of starting another copy or hiding the WebView while it is pending.
+    val chapterSnapshotMutex = remember { Mutex() }
+    var snapshotAttemptedForToken by remember { mutableIntStateOf(-1) }
+    suspend fun captureChapterSnapshot() {
+        chapterSnapshotMutex.withLock {
+            if (!webViewEverRevealed || snapshotAttemptedForToken == loadToken) return@withLock
+            snapshotAttemptedForToken = loadToken
+            chapterSnapshot = webView?.takeSnapshot()
+        }
+    }
     var showingEndPage by remember { mutableStateOf(false) }
     // Mirror image of the end page: swiping past the START of chapter 0 shows the previous
     // book's card (mirrors the DIVINA PreviousEnd pager cell)
@@ -1202,8 +1226,9 @@ private fun RealEpubReader(
     // Owned by the view model; the floating chip pops it. Page turns never push, so "return"
     // always means "back to where I jumped from" (mirrors the iOS positionBackStack).
     val positionStack by viewModel.positionStack.collectAsStateWithLifecycle()
-    // Cooldown so one overscroll drag cannot skip several chapters (the seam callback repeats
-    // while the finger holds past the edge)
+    // Scrolled-mode cooldown so one overscroll drag cannot skip several chapters. Paged taps and
+    // swipes are discrete gestures; applying the cooldown there swallowed the first tap on a
+    // quickly loaded one-page image chapter. The restorePositioned gate handles load-time input.
     var lastSeamAt by remember { mutableLongStateOf(0L) }
 
     // Chapter seams (mirrors the iOS goToNextPage/goToPreviousPage): past the last page of the
@@ -1242,7 +1267,7 @@ private fun RealEpubReader(
 
     fun seamNext() {
         val now = System.currentTimeMillis()
-        if (now - lastSeamAt < 900L) {
+        if (!themeConfig.paged && now - lastSeamAt < 900L) {
             return
         }
         lastSeamAt = now
@@ -1259,7 +1284,7 @@ private fun RealEpubReader(
 
     fun seamPrevious() {
         val now = System.currentTimeMillis()
-        if (now - lastSeamAt < 900L) {
+        if (!themeConfig.paged && now - lastSeamAt < 900L) {
             return
         }
         lastSeamAt = now
@@ -1274,6 +1299,9 @@ private fun RealEpubReader(
     // One page step in either flow style: paged jumps a page, scrolled scrolls a screenful, and
     // crossing the chapter edge falls through to the seam.
     fun turnPage(forward: Boolean) {
+        // While a chapter is loading, its predecessor's page count is not a valid navigation grid.
+        // Ignoring the input also stops rapid taps from walking across several unloaded chapters.
+        if (!restorePositioned) return
         if (themeConfig.paged) {
             val target = currentPage + (if (forward) 1 else -1)
             when {
@@ -1362,10 +1390,25 @@ private fun RealEpubReader(
         // Feeds the whole-book page number: the chapter's measured count (cached for the next open)
         // and the page on screen. Scrolled mode reports 1/0 and is ignored by the view model.
         viewModel.onChapterPagination(state.currentChapterIndex, total, page, themeConfig.paged)
-        // The first measure pass of a chapter means the restored position has been applied:
-        // reveal the WebView (covers both flow styles; later passes are idempotent)
-        restorePositioned = true
-        webViewEverRevealed = true
+        // The measure pass means the restored position has been applied in the DOM, not that the
+        // hardware view has stopped presenting the chapter-start raster. Hold the old snapshot
+        // through two real WebView draws; this is the native half of the JS double-rAF gate.
+        if (restorePositioned) webViewEverRevealed = true
+        if (!restorePositioned && revealDrawToken != token) {
+            revealDrawToken = token
+            val target = webView
+            if (target == null) {
+                restorePositioned = true
+                webViewEverRevealed = true
+            } else {
+                target.runAfterDraws(2) {
+                    if (token == loadToken) {
+                        restorePositioned = true
+                        webViewEverRevealed = true
+                    }
+                }
+            }
+        }
         // Only the measure pass of the chapter the anchor belongs to consumes it: a toc entry or
         // in-book link can target a file that fails to load, and the anchor would otherwise be
         // applied to the following chapter (mirrors the pendingAnchor guard in readest).
@@ -1492,10 +1535,16 @@ private fun RealEpubReader(
     LaunchedEffect(state.scrollToFraction) {
         state.scrollToFraction?.let {
             pendingScroll = it
+            // The edge tests must not use the outgoing chapter's fraction while this one loads.
+            lastFraction = it
             // A mid-book jump (saved progression, previous-chapter seam landing on the last page)
-            // is applied after the measure pass: hide the WebView until the pagination callback
-            // confirms the position, exactly like the initial restore
-            if (it > 0f) restorePositioned = false
+            // is applied after the measure pass. PixelCopy must run BEFORE the alpha gate hides
+            // the old page: unlike draw(), it copies the real window, so an already-hidden WebView
+            // would be captured at 0.01 alpha. The chapter effect reuses this snapshot.
+            if (it > 0f) {
+                captureChapterSnapshot()
+                restorePositioned = false
+            }
             viewModel.consumeScroll()
         }
     }
@@ -1529,13 +1578,24 @@ private fun RealEpubReader(
         // of itself first (Koharia's PixelCopy approach adapted to a single WebView — the iOS
         // three-slot deck keeps the old page alive, we cannot), so the user sees the old page
         // until the new one is ready, then an instant swap.
+        // A positioned jump may already have captured it in the scroll effect above; never copy
+        // the WebView again after that effect has lowered its alpha.
         footnoteNote = null
         // The image dialogs point at resources of the chapter being left: a viewer left open would
         // show the previous chapter's plate over the new one, so both close with the load.
         imageMenuTarget = null
         viewingImage = null
-        if (webViewEverRevealed) chapterSnapshot = webView?.takeSnapshot()
+        captureChapterSnapshot()
+        webView?.cancelDrawWait()
+        revealDrawToken = -1
         restorePositioned = false
+        // Page indices belong to the outgoing chapter. Keeping a multi-page text chapter's count
+        // on a one-page image chapter sends the first tap to __kmGoToPage, which clamps it back to
+        // the same image; only the second tap crosses the seam. Start from a neutral one-page grid
+        // and keep turnPage gated until the incoming chapter reports its real measurement.
+        pageCount = 1
+        currentPage = 0
+        lastFraction = pendingScroll ?: 0f
         loadToken += 1
         webView?.loadUrl(EpubWeb.pageUrl(dtoId, chapter.href))
     }
@@ -1675,15 +1735,16 @@ private fun RealEpubReader(
         // Frozen copy of the previous page: covers the blank WebView window between loadUrl and
         // the positioned reveal, then swaps out INSTANTLY (no crossfade — iOS/readest reveal the
         // new page with a hard cut; a fade makes a backward turn flash the old chapter's first
-        // page over the revealed last page). draw() ignores the Compose alpha gate, so the
-        // capture still works while the WebView is hidden.
+        // page over the revealed last page). PixelCopy includes the Compose chrome sharing the
+        // window, so the snapshot sits ABOVE the live chrome until removal instead of printing
+        // a second, slightly offset copy of it.
         if (!restorePositioned) {
             chapterSnapshot?.let { snapshot ->
                 Image(
                     bitmap = snapshot,
                     contentDescription = null,
                     contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().zIndex(1f),
                 )
             }
         } else if (chapterSnapshot != null) {
@@ -2197,17 +2258,40 @@ private fun RealEpubReader(
 }
 
 /**
- * Freeze the currently displayed page into a bitmap (chapter-change crossfade). draw() renders
- * the WebView's own content and ignores the Compose alpha gate, so this also works while the
- * WebView is hidden mid-restore.
+ * Freeze the actual on-screen page for the chapter-load window.
+ *
+ * WebView.draw() into a software bitmap is NOT equivalent: it asks Chromium to render again and
+ * can produce a different multicol margin collapse than the hardware frame (the old page visibly
+ * gains a heading's top margin when the snapshot appears). PixelCopy reads the window's existing
+ * pixels instead. The copy is cropped to this view and must be requested before the alpha gate
+ * hides it; callers in the scroll/chapter effects preserve that ordering.
  */
-private fun EpubScrollWebView.takeSnapshot(): ImageBitmap? {
+private suspend fun EpubScrollWebView.takeSnapshot(): ImageBitmap? {
     if (width <= 0 || height <= 0) return null
-    return runCatching {
-        val bitmap = createBitmap(width, height)
-        draw(android.graphics.Canvas(bitmap))
-        bitmap.asImageBitmap()
-    }.getOrNull()
+    val activity = context as? Activity ?: return null
+    val location = IntArray(2)
+    getLocationInWindow(location)
+    val source = Rect(location[0], location[1], location[0] + width, location[1] + height)
+    val bitmap = createBitmap(width, height)
+    return try {
+        suspendCancellableCoroutine { continuation ->
+            PixelCopy.request(
+                activity.window,
+                source,
+                bitmap,
+                { result ->
+                    if (continuation.isActive) {
+                        continuation.resume(
+                            if (result == PixelCopy.SUCCESS) bitmap.asImageBitmap() else null,
+                        )
+                    }
+                },
+                Handler(Looper.getMainLooper()),
+            )
+        }
+    } catch (_: Exception) {
+        null
+    }
 }
 
 /**

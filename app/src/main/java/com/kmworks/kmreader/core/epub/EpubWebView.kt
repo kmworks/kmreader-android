@@ -205,7 +205,10 @@ object EpubJs {
                     vertical: false,
                     // Wall-clock stamp of the last fired image long-press: the click its release
                     // synthesizes must not reach the tap zones (see the touchstart block).
-                    imgPressAt: 0 };
+                    imgPressAt: 0,
+                    // Stamp of a tap already reported from touchend; its synthesized click must
+                    // not turn the same page a second time.
+                    touchTapAt: 0 };
 
           function doc() { return document.documentElement; }
           function sx() { return window.scrollX || window.pageXOffset || 0; }
@@ -1398,6 +1401,10 @@ object EpubJs {
           // movement past 10px or on touchcancel; paged mode hands the WebView an ACTION_CANCEL as
           // soon as a drag starts, so a page drag can never open the menu by accident.
           var imgPress = { timer: null, x: 0, y: 0, fired: false };
+          // Plain taps report on touchend instead of waiting for WebView to synthesize a click.
+          // Android can drop that first click after a chapter load; the link/control path below
+          // still uses click, and touchTapAt suppresses the duplicate for an already-reported tap.
+          var tapTouch = null;
           function cancelImagePress() {
             if (imgPress.timer) { clearTimeout(imgPress.timer); imgPress.timer = null; }
           }
@@ -1419,11 +1426,13 @@ object EpubJs {
           document.addEventListener('touchstart', function(e) {
             cancelImagePress();
             imgPress.fired = false;
+            tapTouch = null;
             if (!e.touches || e.touches.length !== 1) return;
             var t = e.target;
+            var touch = e.touches[0];
+            tapTouch = { x: touch.clientX, y: touch.clientY, moved: false, target: t };
             var img = t && t.closest ? t.closest('img') : null;
             if (!img) return;
-            var touch = e.touches[0];
             imgPress.x = touch.clientX;
             imgPress.y = touch.clientY;
             imgPress.timer = setTimeout(function() {
@@ -1439,8 +1448,11 @@ object EpubJs {
             }, 480);
           }, { passive: true });
           document.addEventListener('touchmove', function(e) {
-            if (!imgPress.timer) return;
             var touch = e.touches && e.touches[0];
+            if (tapTouch && touch &&
+                (Math.abs(touch.clientX - tapTouch.x) > 10 ||
+                 Math.abs(touch.clientY - tapTouch.y) > 10)) tapTouch.moved = true;
+            if (!imgPress.timer) return;
             if (!touch) { cancelImagePress(); return; }
             if (Math.abs(touch.clientX - imgPress.x) > 10 ||
                 Math.abs(touch.clientY - imgPress.y) > 10) cancelImagePress();
@@ -1451,9 +1463,12 @@ object EpubJs {
             // image menu half a second in.
             cancelImagePress();
             imgPress.fired = false;
+            tapTouch = null;
           }, { passive: true });
           document.addEventListener('touchend', function(e) {
             var fired = imgPress.fired;
+            var tap = tapTouch;
+            tapTouch = null;
             imgPress.fired = false;
             cancelImagePress();
             // The release that ended a fired long-press is not a tap: defaulting its synthesized
@@ -1462,7 +1477,17 @@ object EpubJs {
               clearPageSelection();
               e.preventDefault();
               e.stopPropagation();
+              return;
             }
+            if (!tap || tap.moved) return;
+            // Text selection and interactive content retain their native behavior. Links and
+            // notes in particular still go through the click handler, never the tap zones.
+            var sel = window.getSelection();
+            if (sel && !sel.isCollapsed) return;
+            var t = tap.target;
+            if (t && t.closest && t.closest('a,button,input,select,textarea,audio,video')) return;
+            S.touchTapAt = Date.now();
+            $BRIDGE.onTap(tap.x / (window.innerWidth || 1));
           }, { passive: false });
 
           document.addEventListener('click', function(e) {
@@ -1470,6 +1495,13 @@ object EpubJs {
             if (sel && !sel.isCollapsed) return;
             // A release right after an image long-press must not double as a tap (see above).
             if (S.imgPressAt && Date.now() - S.imgPressAt < 700) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+            // The touchend listener already reported this plain-content tap. Swallow only its
+            // synthetic click; mouse/keyboard clicks and links take their normal paths below.
+            if (S.touchTapAt && Date.now() - S.touchTapAt < 700) {
               e.preventDefault();
               e.stopPropagation();
               return;
