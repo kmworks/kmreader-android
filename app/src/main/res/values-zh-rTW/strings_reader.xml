@@ -276,4 +276,17 @@
     <string name="epub_image_save_permission">儲存圖片需要儲存權限</string>
     <string name="epub_image_load_failed">無法開啟這張圖片</string>
     <string name="epub_image_viewer_close">關閉</string>
+
+    <!-- EPUB 閱讀器：全書搜尋只讀取已快取的完整 EPUB -->
+    <string name="epub_search_title">書內搜尋</string>
+    <string name="epub_search_hint">搜尋本書</string>
+    <string name="epub_search_cache_required">書內搜尋需要先快取完整書籍。是否現在快取？完成後會自動開啟搜尋面板。</string>
+    <string name="epub_search_cache_action">快取書籍</string>
+    <string name="epub_search_cache_in_progress">正在快取書籍，完成後會自動開啟搜尋面板。</string>
+    <string name="epub_search_cache_paused">書籍快取已暫停，繼續快取後可使用搜尋。</string>
+    <string name="epub_search_cache_failed">書籍快取失敗，重試後可使用搜尋。</string>
+    <string name="epub_search_partial_failure">部分章節無法搜尋。</string>
+    <string name="epub_search_result_count">%1$d 筆結果</string>
+    <string name="epub_search_no_results">找不到「%1$s」。</string>
+    <string name="epub_search_location_failed">無法在章節中定位這條搜尋結果。</string>
 </resources>
