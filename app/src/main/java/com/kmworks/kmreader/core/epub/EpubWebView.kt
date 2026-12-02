@@ -244,8 +244,9 @@ object EpubJs {
           };
 
           // ---------- paging ----------
-          function goToPage(i, animate) {
+          function goToPage(i, animate, keepSearch) {
             if (!S.paged) return;
+            if (!keepSearch && S.searchLocation) clearSearchLocation();
             S.page = Math.max(0, Math.min(S.pages - 1, Math.round(i)));
             cancelSnap();
             var animating = !!(animate && S.animate);
@@ -476,6 +477,9 @@ object EpubJs {
           function repaginate(keepPage) {
             var keepFrac = S.pendingFrac != null ? S.pendingFrac : (keepPage ? null : fraction());
             var keepIdx = S.page;
+            // A search result is a text target, not a page number. Re-resolve it after typography
+            // or viewport changes; ordinary page turns clear S.searchLocation through goToPage.
+            var keepSearch = S.searchLocation;
             // A reader sitting on the LAST page almost always got there through the
             // previous-chapter seam (restoreFraction(1)). If late content (an image finishing
             // after the measure cap) then grows the strip, keeping the bare page INDEX strands
@@ -502,7 +506,12 @@ object EpubJs {
             // Defer the notification (and with it the Kotlin-side reveal) until the compositor
             // has had two frames to rasterize the restored scroll position — see goToPage.
             requestAnimationFrame(function() {
-              requestAnimationFrame(function() { settlePage(false); notifyPages(); report(); });
+              requestAnimationFrame(function() {
+                settlePage(false);
+                if (keepSearch) window.__kmGoToTextAnchor(keepSearch);
+                notifyPages();
+                report();
+              });
             });
             // Late content can still be in flight when the capped measure wait expired (a large
             // illustration). Re-run once it actually settles so the page count and the resting
@@ -1058,6 +1067,105 @@ object EpubJs {
             }
           };
 
+          // ---------- full-book search text anchors ----------
+          // Search runs against extracted chapter text, but landing must use the live DOM: only the
+          // renderer knows the current columns and geometry after font/viewport/flow changes.
+          var searchFolds = ${EpubSearchCaseFolding.MAPPING_JSON};
+          function clearSearchLocation() {
+            S.searchLocation = null;
+            var selection = window.getSelection();
+            if (selection && !selection.isCollapsed) selection.removeAllRanges();
+          }
+          window.__kmClearSearchLocation = clearSearchLocation;
+          window.__kmGoToTextAnchor = function(location) {
+            if (!document.body || !location || !location.quote) return false;
+            var quote = location.quote, prefix = location.prefix || '', suffix = location.suffix || '';
+            var expectedOffset = location.offset || 0;
+            var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+              acceptNode: function(node) {
+                return node.parentElement && node.parentElement.closest('script,style,template,rt,rp,[hidden]')
+                  ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+              }
+            });
+            var raw = '', rawStarts = [], rawEnds = [], node;
+            while ((node = walker.nextNode())) {
+              raw += node.data;
+              for (var i = 0; i < node.data.length; i++) {
+                rawStarts.push({node: node, offset: i});
+                rawEnds.push({node: node, offset: i + 1});
+              }
+            }
+            // Intl.Segmenter matches Swift Character for combining marks split across nodes. The
+            // code-point fallback keeps older Android WebView releases functional for ordinary text.
+            var parts = [];
+            if (window.Intl && Intl.Segmenter) {
+              var segmenter = new Intl.Segmenter('und', {granularity: 'grapheme'});
+              for (var part of segmenter.segment(raw)) parts.push({segment: part.segment, index: part.index});
+            } else {
+              for (var offset = 0; offset < raw.length;) {
+                var character = String.fromCodePoint(raw.codePointAt(offset));
+                parts.push({segment: character, index: offset});
+                offset += character.length;
+              }
+            }
+            var text = '', starts = [], ends = [];
+            for (var part of parts) {
+              var character = part.segment;
+              var start = part.index, end = start + character.length;
+              if (/^\p{White_Space}+$/u.test(character)) continue;
+              var normalized = Array.from(character.normalize('NFD'), function(scalar) {
+                return searchFolds[scalar] === undefined ? scalar.toLowerCase() : searchFolds[scalar];
+              }).join('').normalize('NFD').replace(/\u00ad/g, '');
+              for (var i = 0; i < normalized.length; i++) {
+                text += normalized[i];
+                starts.push(rawStarts[start]);
+                ends.push(rawEnds[end - 1]);
+              }
+            }
+            var best = -1, bestScore = -1, bestDistance = Infinity;
+            for (var at = text.indexOf(quote); at !== -1; at = text.indexOf(quote, at + 1)) {
+              var score = 0;
+              for (var i = 0; i < Math.min(prefix.length, at); i++) {
+                if (text[at - i - 1] !== prefix[prefix.length - i - 1]) break;
+                score++;
+              }
+              for (var i = 0; i < Math.min(suffix.length, text.length - at - quote.length); i++) {
+                if (text[at + quote.length + i] !== suffix[i]) break;
+                score++;
+              }
+              var distance = Math.abs(at - expectedOffset);
+              if (score > bestScore || score === bestScore && distance < bestDistance) {
+                best = at;
+                bestScore = score;
+                bestDistance = distance;
+              }
+            }
+            if (best < 0 || !starts[best] || !ends[best + quote.length - 1]) return false;
+            var range = document.createRange();
+            range.setStart(starts[best].node, starts[best].offset);
+            range.setEnd(ends[best + quote.length - 1].node, ends[best + quote.length - 1].offset);
+            var fragments = range.getClientRects();
+            if (!fragments.length) return false;
+            var selection = window.getSelection();
+            if (selection) {
+              selection.removeAllRanges();
+              selection.addRange(range);
+            }
+            var rect = fragments[0];
+            if (S.paged) {
+              if (S.vertical) {
+                goToPage(Math.floor((rect.top + sy()) / S.vh), false, true);
+              } else {
+                goToPage(Math.floor(Math.abs(rect.left + sx()) / S.vw), false, true);
+              }
+            } else {
+              window.scrollTo(0, Math.max(rect.top + sy(), 0));
+            }
+            S.searchLocation = location;
+            report();
+            return true;
+          };
+
           // ---------- footnotes ----------
           // A tapped note reference pops its body over the page instead of jumping to it. The page
           // already holds the styled DOM, so the body is extracted here rather than in Kotlin: the
@@ -1424,6 +1532,9 @@ object EpubJs {
             if (sel && !sel.isCollapsed) sel.removeAllRanges();
           }
           document.addEventListener('touchstart', function(e) {
+            // Touching the page leaves the searched passage; a later relayout must not pull the
+            // reader back to it. This also clears the native selection handles on Android.
+            if (S.searchLocation) clearSearchLocation();
             cancelImagePress();
             imgPress.fired = false;
             tapTouch = null;
@@ -1492,7 +1603,12 @@ object EpubJs {
 
           document.addEventListener('click', function(e) {
             var sel = window.getSelection();
-            if (sel && !sel.isCollapsed) return;
+            if (sel && !sel.isCollapsed) {
+              if (!S.searchLocation) return;
+              // A reader-owned search highlight must not turn the page into a dead tap target.
+              // Clear it and process this tap normally; native user selections still suppress taps.
+              clearSearchLocation();
+            }
             // A release right after an image long-press must not double as a tap (see above).
             if (S.imgPressAt && Date.now() - S.imgPressAt < 700) {
               e.preventDefault();

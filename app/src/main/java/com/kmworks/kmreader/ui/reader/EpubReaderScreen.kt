@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.BookmarkBorder
@@ -126,6 +127,8 @@ import com.kmworks.kmreader.core.data.AdjacentBooksResolver
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
+import com.kmworks.kmreader.core.download.DownloadRepository
+import com.kmworks.kmreader.core.download.DownloadTaskUi
 import com.kmworks.kmreader.core.epub.EpubBookPageProgress
 import com.kmworks.kmreader.core.epub.EpubBookPages
 import com.kmworks.kmreader.core.epub.EpubChapter
@@ -144,10 +147,14 @@ import com.kmworks.kmreader.core.epub.EpubPositionIndex
 import com.kmworks.kmreader.core.epub.EpubPositionIndexStore
 import com.kmworks.kmreader.core.epub.EpubRepository
 import com.kmworks.kmreader.core.epub.EpubResource
+import com.kmworks.kmreader.core.epub.EpubSearchResult
+import com.kmworks.kmreader.core.epub.EpubSearchService
 import com.kmworks.kmreader.core.epub.EpubScrollWebView
+import com.kmworks.kmreader.core.epub.EpubTextLocation
 import com.kmworks.kmreader.core.epub.EpubThemeConfig
 import com.kmworks.kmreader.core.epub.EpubWeb
 import com.kmworks.kmreader.core.epub.EpubWebViewClient
+import com.kmworks.kmreader.core.epub.EpubZip
 import com.kmworks.kmreader.core.epub.buildEpubPositionIndex
 import com.kmworks.kmreader.core.epub.computeEpubPageInsets
 import com.kmworks.kmreader.core.epub.createEpubWebView
@@ -161,6 +168,7 @@ import com.kmworks.kmreader.core.reader.EpubBookmarkStore
 import com.kmworks.kmreader.core.reader.EpubOverlayItem
 import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.fonts.FontRepository
+import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.ReadListReadingService
 import com.kmworks.kmreader.data.Book
@@ -168,6 +176,7 @@ import com.kmworks.kmreader.data.CustomFont
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.net.URLDecoder
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -176,17 +185,37 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** Query, progressive results and partial-failure state of the EPUB full-book search sheet. */
+data class EpubSearchUiState(
+    val query: String = "",
+    val results: List<EpubSearchResult> = emptyList(),
+    val isSearching: Boolean = false,
+    val hasUnavailableChapters: Boolean = false,
+)
+
+/** Cache gate for search. Dismissing it stops the automatic open, never the download itself. */
+data class EpubSearchCacheUiState(
+    val visible: Boolean = false,
+    val awaitingCompletion: Boolean = false,
+    val downloadRequested: Boolean = false,
+    val task: DownloadTaskUi? = null,
+)
 
 /** EPUB reader UI state. */
 data class EpubUiState(
@@ -228,6 +257,7 @@ class EpubReaderViewModel @Inject constructor(
     private val positionIndexStore: EpubPositionIndexStore,
     private val pageCountStore: EpubPageCountStore,
     private val offlineLibrary: OfflineLibrary,
+    private val downloadRepository: DownloadRepository,
     private val fontRepository: FontRepository,
     private val bookmarkStore: EpubBookmarkStore,
     private val appSettings: AppSettingsStore,
@@ -254,6 +284,20 @@ class EpubReaderViewModel @Inject constructor(
     private val _bookmarks = MutableStateFlow<List<EpubBookmark>>(emptyList())
     val bookmarks: StateFlow<List<EpubBookmark>> = _bookmarks.asStateFlow()
     private var bookmarkJob: Job? = null
+
+    private val _searchState = MutableStateFlow(EpubSearchUiState())
+    val searchState: StateFlow<EpubSearchUiState> = _searchState.asStateFlow()
+
+    private val _searchCacheState = MutableStateFlow(EpubSearchCacheUiState())
+    val searchCacheState: StateFlow<EpubSearchCacheUiState> = _searchCacheState.asStateFlow()
+
+    private val _showSearch = MutableStateFlow(false)
+    val showSearch: StateFlow<Boolean> = _showSearch.asStateFlow()
+    private var searchJob: Job? = null
+    private val searchGeneration = AtomicLong(0)
+    private val searchMutex = Mutex()
+    private var searchService: EpubSearchService? = null
+    private var searchServiceBookId: String? = null
 
     /**
      * Return stack of explicit jumps (progress slider, table of contents, bookmark, in-book link);
@@ -320,6 +364,27 @@ class EpubReaderViewModel @Inject constructor(
         viewModelScope.launch {
             appSettings.progressRecordingThreshold.collect { progressThreshold = it }
         }
+        viewModelScope.launch {
+            downloadRepository.downloads.collect { tasks ->
+                val dtoId = bookDtoId
+                val task = tasks.firstOrNull { it.bookDtoId == dtoId }
+                val requestSettled = task?.status == DownloadTaskUi.Status.Paused ||
+                    task?.status == DownloadTaskUi.Status.Failed
+                _searchCacheState.value = _searchCacheState.value.copy(
+                    task = task,
+                    downloadRequested = if (requestSettled) false else _searchCacheState.value.downloadRequested,
+                )
+                val awaiting = _searchCacheState.value.awaitingCompletion
+                if (dtoId != null && awaiting) {
+                    // A successful WorkInfo leaves the queue, so completion is confirmed from the
+                    // actual archive + metadata rather than from the disappearance of its row.
+                    val cached = withContext(Dispatchers.IO) { offlineLibrary.epubFile(dtoId) != null }
+                    if (cached && bookDtoId == dtoId && _searchCacheState.value.awaitingCompletion) {
+                        openSearchPanel()
+                    }
+                }
+            }
+        }
     }
 
     /** Incognito reading: skips progress reporting. */
@@ -327,6 +392,159 @@ class EpubReaderViewModel @Inject constructor(
 
     private val deviceId: String = "kmreader-android"
     private val deviceName: String = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
+
+    /** Opens search only when the whole EPUB is cached; otherwise offers the existing download flow. */
+    fun requestSearch() {
+        viewModelScope.launch {
+            val dtoId = bookDtoId ?: return@launch
+            val cached = withContext(Dispatchers.IO) { offlineLibrary.epubFile(dtoId) != null }
+            if (cached) {
+                openSearchPanel()
+                return@launch
+            }
+            searchService = null
+            searchServiceBookId = null
+            val task = downloadRepository.downloads.first().firstOrNull { it.bookDtoId == dtoId }
+            _searchCacheState.value = EpubSearchCacheUiState(
+                visible = true,
+                awaitingCompletion = true,
+                task = task,
+            )
+            // An already-running task still satisfies the request: it will open the panel when done.
+        }
+    }
+
+    private fun openSearchPanel() {
+        _searchCacheState.value = _searchCacheState.value.copy(
+            visible = false,
+            awaitingCompletion = false,
+            downloadRequested = false,
+        )
+        _showSearch.value = true
+        restartSearch()
+    }
+
+    fun dismissSearch() {
+        searchJob?.cancel()
+        searchJob = null
+        searchGeneration.incrementAndGet()
+        _searchState.value = _searchState.value.copy(isSearching = false)
+        _showSearch.value = false
+    }
+
+    /** Hides the prompt and opts out of auto-open; an enqueued download deliberately continues. */
+    fun dismissSearchCachePrompt() {
+        _searchCacheState.value = _searchCacheState.value.copy(
+            visible = false,
+            awaitingCompletion = false,
+            downloadRequested = false,
+        )
+    }
+
+    /** Enqueue once, or continue/retry the existing task without replacing an active download. */
+    fun cacheBookForSearch(book: Book) {
+        val dtoId = bookDtoId ?: return
+        val task = _searchCacheState.value.task
+        _searchCacheState.value = _searchCacheState.value.copy(
+            visible = true,
+            awaitingCompletion = true,
+            downloadRequested = true,
+        )
+        when (task?.status) {
+            DownloadTaskUi.Status.Downloading, DownloadTaskUi.Status.Queued -> Unit
+            DownloadTaskUi.Status.Paused -> viewModelScope.launch { downloadRepository.resumeBook(dtoId) }
+            DownloadTaskUi.Status.Failed -> downloadRepository.retryBook(dtoId)
+            null -> downloadRepository.enqueueBook(
+                bookDtoId = dtoId,
+                title = book.title,
+                pageCount = book.pageCount,
+                mediaType = book.mediaType,
+                epubDivinaCompatible = book.epubDivinaCompatible,
+                seriesDtoId = book.seriesDtoId,
+            )
+        }
+    }
+
+    fun onSearchQueryChange(value: String) {
+        searchJob?.cancel()
+        searchJob = null
+        val generation = searchGeneration.incrementAndGet()
+        _searchState.value = EpubSearchUiState(
+            query = value,
+            isSearching = value.isNotBlank(),
+        )
+        if (value.isBlank()) return
+        searchJob = viewModelScope.launch {
+            delay(250)
+            performSearch(value, generation)
+        }
+    }
+
+    private fun restartSearch() {
+        val query = _searchState.value.query
+        if (query.isNotBlank()) onSearchQueryChange(query)
+    }
+
+    private suspend fun performSearch(query: String, generation: Long) {
+        val dtoId = bookDtoId ?: return
+        val chapters = _uiState.value.chapters
+        val epub = withContext(Dispatchers.IO) { offlineLibrary.epubFile(dtoId) }
+        if (epub == null) {
+            // The download can be removed while the panel is open; restore the same cache gate and
+            // drop text from the old archive before a replacement download arrives.
+            searchService = null
+            searchServiceBookId = null
+            _showSearch.value = false
+            _searchState.value = _searchState.value.copy(isSearching = false)
+            _searchCacheState.value = _searchCacheState.value.copy(
+                visible = true,
+                awaitingCompletion = false,
+                downloadRequested = false,
+            )
+            return
+        }
+        val service = searchService?.takeIf { searchServiceBookId == dtoId }
+            ?: EpubSearchService { href -> EpubZip.resource(epub, href)?.data }.also {
+                searchService = it
+                searchServiceBookId = dtoId
+            }
+        val pending = mutableListOf<EpubSearchResult>()
+        var lastUpdate = System.currentTimeMillis()
+        try {
+            for (chapter in chapters) {
+                coroutineContext.ensureActive()
+                try {
+                    pending += withContext(Dispatchers.IO) {
+                        // A cancelled ZIP parse can finish after the next query has started. Serialize
+                        // access to the memoized chapter texts without blocking the main thread.
+                        searchMutex.withLock {
+                            service.search(chapter, query) { generation != searchGeneration.get() }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (generation != searchGeneration.get()) return
+                    _searchState.value = _searchState.value.copy(hasUnavailableChapters = true)
+                    AppLog.e("EpubSearch", "chapter ${chapter.index} failed: ${chapter.href}", error)
+                }
+                if (generation != searchGeneration.get()) return
+                if (pending.isNotEmpty() && System.currentTimeMillis() - lastUpdate >= 100) {
+                    _searchState.value = _searchState.value.copy(results = _searchState.value.results + pending)
+                    pending.clear()
+                    lastUpdate = System.currentTimeMillis()
+                }
+            }
+            if (generation == searchGeneration.get() && pending.isNotEmpty()) {
+                _searchState.value = _searchState.value.copy(results = _searchState.value.results + pending)
+            }
+        } finally {
+            if (generation == searchGeneration.get()) {
+                _searchState.value = _searchState.value.copy(isSearching = false)
+                searchJob = null
+            }
+        }
+    }
 
     /**
      * Loads the manifest, positions and the saved progression.
@@ -352,6 +570,15 @@ class EpubReaderViewModel @Inject constructor(
             }
             bookDtoId = dtoId
             refreshFonts()
+            // Search text, query jobs and pending auto-open all belong to the previously open book.
+            searchJob?.cancel()
+            searchJob = null
+            searchGeneration.incrementAndGet()
+            searchService = null
+            searchServiceBookId = null
+            _searchState.value = EpubSearchUiState()
+            _searchCacheState.value = EpubSearchCacheUiState()
+            _showSearch.value = false
             // Page counts and the return stack belong to one book: a sibling opened in the same
             // reader session must inherit neither.
             measuredPageCounts = emptyMap()
@@ -1051,6 +1278,7 @@ private fun RealEpubReader(
     // tap zones and page order (left tap turned pages "forward", right tap went backwards).
     val rtl = state.readingProgression?.trim()?.lowercase() == "rtl"
     val downloadedFamilies by viewModel.downloadedFamilies.collectAsStateWithLifecycle()
+    val hostContext = LocalContext.current
     val fontCss = remember(epubSettings.typeface, downloadedFamilies) {
         if (epubSettings.typeface in downloadedFamilies) {
             viewModel.fontCssFor(epubSettings.typeface)
@@ -1141,6 +1369,9 @@ private fun RealEpubReader(
     var showDetailSheet by remember { mutableStateOf(false) }
     var showToc by remember { mutableStateOf(false) }
     var showCustomFonts by remember { mutableStateOf(false) }
+    val showSearch by viewModel.showSearch.collectAsStateWithLifecycle()
+    val searchState by viewModel.searchState.collectAsStateWithLifecycle()
+    val searchCacheState by viewModel.searchCacheState.collectAsStateWithLifecycle()
     // Long-press image actions. Presentation-only, like the note bubble below: the target is a
     // resource of the chapter on screen, so it dies with the next chapter load.
     var imageMenuTarget by remember { mutableStateOf<EpubImageTarget?>(null) }
@@ -1153,7 +1384,7 @@ private fun RealEpubReader(
     // The image dialogs count as sheets for the same reason, plus they hold the volume-key paging
     // gate shut: turning a page behind a full-screen image would be invisible.
     val sheetOpen = showSettings || showDetailSheet || showToc || showCustomFonts ||
-        imageMenuTarget != null || viewingImage != null
+        showSearch || searchCacheState.visible || imageMenuTarget != null || viewingImage != null
     val chromeShown = chromeVisible && !sheetOpen
     var scrub by remember { mutableStateOf<Float?>(null) }
     var pendingScroll by remember { mutableStateOf<Float?>(null) }
@@ -1218,6 +1449,9 @@ private fun RealEpubReader(
     // chapter the reader lands on next.
     var pendingAnchor by remember { mutableStateOf<String?>(null) }
     var pendingAnchorChapter by remember { mutableStateOf<Int?>(null) }
+    // Search anchors carry text + context rather than a page number, so they survive repagination.
+    var pendingTextAnchor by remember { mutableStateOf<EpubTextLocation?>(null) }
+    var pendingTextAnchorChapter by remember { mutableStateOf<Int?>(null) }
     // Note bubble shown after tapping a footnote reference. Kept out of the ViewModel on purpose:
     // it is pure presentation of the page's own DOM, and it must die with the chapter load (a
     // bubble floating over the next chapter would be showing text that is no longer on screen).
@@ -1241,6 +1475,50 @@ private fun RealEpubReader(
         if (!chromeVisible) quickActionsExpanded = false
     }
 
+    /** Resolves a search locator in the current document; stale callbacks are tied to the page load. */
+    fun locateSearchText(location: EpubTextLocation, onComplete: () -> Unit) {
+        val view = webView
+        val token = loadToken
+        val payload = JSONObject().apply {
+            put("quote", location.quote)
+            put("prefix", location.prefix)
+            put("suffix", location.suffix)
+            put("offset", location.offset)
+        }.toString()
+        if (view == null) {
+            Toast.makeText(hostContext, R.string.epub_search_location_failed, Toast.LENGTH_SHORT).show()
+            onComplete()
+            return
+        }
+        view.evaluateJavascript("window.__kmGoToTextAnchor && window.__kmGoToTextAnchor($payload)") { value ->
+            if (token != loadToken) return@evaluateJavascript
+            if (value != "true") {
+                Toast.makeText(hostContext, R.string.epub_search_location_failed, Toast.LENGTH_SHORT).show()
+            }
+            onComplete()
+        }
+    }
+
+    fun jumpToSearchResult(result: EpubSearchResult) {
+        if (result.chapterIndex !in state.chapters.indices) return
+        viewModel.dismissSearch()
+        chromeVisible = false
+        quickActionsExpanded = false
+        pendingAnchor = null
+        pendingAnchorChapter = null
+        if (result.chapterIndex == state.currentChapterIndex) {
+            // selectChapter is intentionally a no-op inside the live chapter, so record the origin
+            // here just as bookmark and in-document anchor jumps do.
+            viewModel.recordPositionForReturn()
+            locateSearchText(result.location) {}
+        } else {
+            pendingTextAnchor = result.location
+            pendingTextAnchorChapter = result.chapterIndex
+            restorePositioned = false
+            viewModel.goToChapter(result.chapterIndex)
+        }
+    }
+
     /**
      * Jump to a bookmark: a different chapter loads and is positioned through [pendingScroll],
      * the same slot the toc and the return chip use; the current chapter just scrolls,
@@ -1249,6 +1527,8 @@ private fun RealEpubReader(
      */
     fun jumpToBookmark(bookmark: EpubBookmark) {
         if (bookmark.chapterIndex !in state.chapters.indices) return
+        pendingTextAnchor = null
+        pendingTextAnchorChapter = null
         showToc = false
         chromeVisible = false
         quickActionsExpanded = false
@@ -1328,7 +1608,6 @@ private fun RealEpubReader(
     // Toast) belongs to the screen: take both from the composition, not from the WebView, which
     // may not have been created yet when the bridge is built.
     val hostView = LocalView.current
-    val hostContext = LocalContext.current
 
     /** Saves [target] and reports the outcome; the write itself is the view model's (it owns the
      *  resource resolver), so only the user-facing result lives here. */
@@ -1390,11 +1669,38 @@ private fun RealEpubReader(
         // Feeds the whole-book page number: the chapter's measured count (cached for the next open)
         // and the page on screen. Scrolled mode reports 1/0 and is ignored by the view model.
         viewModel.onChapterPagination(state.currentChapterIndex, total, page, themeConfig.paged)
-        // The measure pass means the restored position has been applied in the DOM, not that the
-        // hardware view has stopped presenting the chapter-start raster. Hold the old snapshot
-        // through two real WebView draws; this is the native half of the JS double-rAF gate.
+        // Resolve a search target before the first reveal, then keep the old snapshot through two
+        // real WebView draws. The native draw gate is shared with ordinary chapter restores so a
+        // search jump cannot reintroduce the chapter-start raster fixed in #107.
         if (restorePositioned) webViewEverRevealed = true
-        if (!restorePositioned && revealDrawToken != token) {
+        val searchTarget = if (pendingTextAnchorChapter == state.currentChapterIndex) {
+            pendingTextAnchor
+        } else {
+            null
+        }
+        if (pendingTextAnchorChapter == state.currentChapterIndex) {
+            pendingTextAnchor = null
+            pendingTextAnchorChapter = null
+        }
+        if (searchTarget != null) {
+            // Claim this load's reveal before the asynchronous JS lookup. A late second measure
+            // must not fall through to the ordinary branch and reveal the unresolved chapter.
+            revealDrawToken = token
+            locateSearchText(searchTarget) {
+                val target = webView
+                if (target == null) {
+                    restorePositioned = true
+                    webViewEverRevealed = true
+                } else {
+                    target.runAfterDraws(2) {
+                        if (token == loadToken) {
+                            restorePositioned = true
+                            webViewEverRevealed = true
+                        }
+                    }
+                }
+            }
+        } else if (!restorePositioned && revealDrawToken != token) {
             revealDrawToken = token
             val target = webView
             if (target == null) {
@@ -1446,6 +1752,8 @@ private fun RealEpubReader(
             fun navigateFallback() {
                 val index = state.chapters.indexOfFirst { EpubHref.matches(it.href, href) }
                 if (index >= 0) {
+                    pendingTextAnchor = null
+                    pendingTextAnchorChapter = null
                     if (index != state.currentChapterIndex) {
                         // Remember where the jump started so the return chip can bring the
                         // reader back (goToChapter pushes only when the chapter changes, so this
@@ -1572,6 +1880,12 @@ private fun RealEpubReader(
     LaunchedEffect(state.bookDtoId, state.currentChapterIndex, webView) {
         val dtoId = state.bookDtoId ?: return@LaunchedEffect
         val chapter = state.chapters.getOrNull(state.currentChapterIndex) ?: return@LaunchedEffect
+        // Leaving a failed/pending target through an ordinary chapter seam must not let its text
+        // anchor fire when that chapter is visited again later in the same session.
+        if (pendingTextAnchorChapter != null && pendingTextAnchorChapter != state.currentChapterIndex) {
+            pendingTextAnchor = null
+            pendingTextAnchorChapter = null
+        }
         // Hide the old chapter while the new one loads and measures: the container's themed
         // background shows through instead of a white flash, and the pagination callback (or
         // the safety timer) reveals the positioned page. A live page leaves a bitmap snapshot
@@ -1934,6 +2248,16 @@ private fun RealEpubReader(
                                 .padding(horizontal = 12.dp),
                         )
                         QuickActionCapsule(
+                            text = stringResource(R.string.epub_search_title),
+                            icon = Icons.Filled.Search,
+                            surface = chromeSurface,
+                            contentColor = pageContent,
+                            onClick = {
+                                quickActionsExpanded = false
+                                viewModel.requestSearch()
+                            },
+                        )
+                        QuickActionCapsule(
                             // The contents capsule doubles as the progress readout (mirrors the
                             // iOS "Contents · 42.3%")
                             text = stringResource(R.string.epub_toc) +
@@ -2213,6 +2537,21 @@ private fun RealEpubReader(
             showSettings = true
         })
     }
+    if (searchCacheState.visible) {
+        EpubSearchCacheDialog(
+            state = searchCacheState,
+            onCache = { viewModel.cacheBookForSearch(book) },
+            onDismiss = viewModel::dismissSearchCachePrompt,
+        )
+    }
+    if (showSearch) {
+        EpubSearchSheet(
+            state = searchState,
+            onQueryChange = viewModel::onSearchQueryChange,
+            onSelect = { result -> jumpToSearchResult(result) },
+            onDismiss = viewModel::dismissSearch,
+        )
+    }
     if (showToc) {
         EpubChapterSheet(
             chapters = state.chapters,
@@ -2223,6 +2562,8 @@ private fun RealEpubReader(
             onBookmarkDelete = { bookmark -> viewModel.deleteBookmark(bookmark.id) },
             onJump = { index, anchor ->
                 showToc = false
+                pendingTextAnchor = null
+                pendingTextAnchorChapter = null
                 if (index == state.currentChapterIndex && anchor != null) {
                     // The toc entry lives in the file already on screen: "jumping" to that
                     // chapter would be a silent no-op (selectChapter with an unchanged index

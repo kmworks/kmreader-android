@@ -284,4 +284,17 @@
     <string name="epub_image_save_permission">Storage permission is needed to save images</string>
     <string name="epub_image_load_failed">Couldn\'t open this image</string>
     <string name="epub_image_viewer_close">Close</string>
+
+    <!-- EPUB reader: full-book search is backed by the complete cached EPUB, not remote chapters. -->
+    <string name="epub_search_title">Search in Book</string>
+    <string name="epub_search_hint">Search in Book</string>
+    <string name="epub_search_cache_required">Search requires the complete book to be cached. Cache it now? Search will open automatically when caching finishes.</string>
+    <string name="epub_search_cache_action">Cache Book</string>
+    <string name="epub_search_cache_in_progress">Caching the book. Search will open automatically when it finishes.</string>
+    <string name="epub_search_cache_paused">Book caching is paused. Resume it to continue to search.</string>
+    <string name="epub_search_cache_failed">Book caching failed. Retry to use search.</string>
+    <string name="epub_search_partial_failure">Some chapters could not be searched.</string>
+    <string name="epub_search_result_count">%1$d results</string>
+    <string name="epub_search_no_results">No results for “%1$s”.</string>
+    <string name="epub_search_location_failed">This search result could not be located in the chapter.</string>
 </resources>
