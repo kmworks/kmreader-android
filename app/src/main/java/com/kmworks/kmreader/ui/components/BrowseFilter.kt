@@ -99,7 +99,6 @@ import com.kmworks.kmreader.data.resetOptionsFor
 import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.data.supportsSortDirection
 import dagger.hilt.android.EntryPointAccessors
-import java.util.Locale
 import kotlinx.coroutines.launch
 
 /** Layout mode (mirrors BrowseLayoutMode: list/grid/largeGrid), cycled. */
@@ -1209,14 +1208,6 @@ private data class MetaDimension(
     val logicSymbol: String?,
     val id: String,
 )
-
-/** Localized display name for a language token (mirrors iOS LanguageCodeHelper). */
-private fun languageDisplayName(code: String, displayLocale: Locale): String {
-    if (code.isBlank()) return code
-    val locale = Locale.forLanguageTag(code)
-    if (locale.language.isEmpty()) return code
-    return locale.getDisplayLanguage(displayLocale).ifBlank { code }
-}
 
 /**
  * Full multi-select metadata page (mirrors the original MetadataMultiSelectLoader/MultiSelectList):

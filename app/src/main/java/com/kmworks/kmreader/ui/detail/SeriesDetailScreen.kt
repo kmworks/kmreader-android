@@ -102,6 +102,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -133,6 +134,7 @@ import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SeriesStatus
 import com.kmworks.kmreader.ui.components.bookCountLineText
 import com.kmworks.kmreader.ui.components.completedLastReadText
+import com.kmworks.kmreader.ui.components.languageDisplayName
 import com.kmworks.kmreader.ui.components.oneshotLineText
 import com.kmworks.kmreader.ui.components.pageLabelText
 import com.kmworks.kmreader.ui.components.subtitleText
@@ -1208,6 +1210,9 @@ private fun seriesStatusLabel(token: String): String =
 
 @Composable
 private fun HeroMetaItems(series: Series) {
+    // Follow the per-app locale rather than Locale.getDefault(), matching the browse filters and
+    // recomposing this row when the user changes the app language. The server keeps the original tag.
+    val displayLocale = LocalConfiguration.current.locales[0]
     series.releaseYear?.let {
         MetaRow(
             icon = Icons.Filled.DateRange,
@@ -1224,7 +1229,9 @@ private fun HeroMetaItems(series: Series) {
             tint = if (token == SeriesStatus.Ended.apiName) Color(0xFF4CAF50) else Color(0xFFFFA726),
         )
     }
-    series.language?.let { MetaRow(icon = Icons.Filled.Public, text = it) }
+    series.language?.let {
+        MetaRow(icon = Icons.Filled.Public, text = languageDisplayName(it, displayLocale))
+    }
     // Four server tokens, not a boolean: "LEFT_TO_RIGHT" itself contains the substring "RIGHT", so a
     // contains() test used to report every series as RTL and to collapse VERTICAL/WEBTOON into LTR.
     val readingDirection = series.readingDirection.uppercase()
