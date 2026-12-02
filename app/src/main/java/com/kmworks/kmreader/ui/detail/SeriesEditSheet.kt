@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -48,8 +49,11 @@ import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SeriesStatus
 import com.kmworks.kmreader.ui.components.AppModalDialog
 import com.kmworks.kmreader.ui.components.LockableChoiceRow
+import com.kmworks.kmreader.ui.components.LockableDropdownRow
 import com.kmworks.kmreader.ui.components.LockableListSection
 import com.kmworks.kmreader.ui.components.LockableTextField
+import com.kmworks.kmreader.ui.components.languageDisplayName
+import com.kmworks.kmreader.ui.components.languagePickerOptions
 import com.kmworks.kmreader.ui.components.lockUpdate
 import com.kmworks.kmreader.ui.components.rememberLockedField
 import kotlinx.serialization.json.JsonObject
@@ -196,6 +200,8 @@ fun SeriesEditSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val displayLocale = LocalConfiguration.current.locales[0]
+    val noneLanguageLabel = stringResource(R.string.common_none)
     // The grid pages only carry the card fields, so they hand over a loader: the editable baseline
     // (server values + locks) is fetched once instead of falling back to the lossy UI model.
     var resolvedValues by remember(values) { mutableStateOf(values) }
@@ -314,7 +320,23 @@ fun SeriesEditSheet(
                             onToggleLock = { directionLocked = !directionLocked },
                             onSelect = { direction = it; directionLocked = true },
                         )
-                        LockableTextField(stringResource(R.string.browse_kind_language), language)
+                        // Mirrors the iOS LanguagePicker: None plus commonLanguageCodes, displayed in
+                        // the app locale while the original BCP 47 code remains the submitted value.
+                        LockableDropdownRow(
+                            label = stringResource(R.string.browse_kind_language),
+                            options = languagePickerOptions,
+                            selected = language.value,
+                            optionLabel = { code ->
+                                if (code.isEmpty()) {
+                                    noneLanguageLabel
+                                } else {
+                                    languageDisplayName(code, displayLocale)
+                                }
+                            },
+                            locked = language.locked,
+                            onToggleLock = { language.locked = !language.locked },
+                            onSelect = language::edit,
+                        )
                         LockableTextField(stringResource(R.string.browse_kind_publisher), publisher)
                         LockableTextField(stringResource(R.string.browse_kind_age_rating), ageRating)
                         LockableTextField(stringResource(R.string.detail_field_total_books), totalBookCount)
