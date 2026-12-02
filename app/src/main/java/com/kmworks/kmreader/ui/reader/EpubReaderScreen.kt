@@ -2248,16 +2248,6 @@ private fun RealEpubReader(
                                 .padding(horizontal = 12.dp),
                         )
                         QuickActionCapsule(
-                            text = stringResource(R.string.epub_search_title),
-                            icon = Icons.Filled.Search,
-                            surface = chromeSurface,
-                            contentColor = pageContent,
-                            onClick = {
-                                quickActionsExpanded = false
-                                viewModel.requestSearch()
-                            },
-                        )
-                        QuickActionCapsule(
                             // The contents capsule doubles as the progress readout (mirrors the
                             // iOS "Contents · 42.3%")
                             text = stringResource(R.string.epub_toc) +
@@ -2268,6 +2258,16 @@ private fun RealEpubReader(
                             onClick = {
                                 quickActionsExpanded = false
                                 showToc = true
+                            },
+                        )
+                        QuickActionCapsule(
+                            text = stringResource(R.string.epub_search_title),
+                            icon = Icons.Filled.Search,
+                            surface = chromeSurface,
+                            contentColor = pageContent,
+                            onClick = {
+                                quickActionsExpanded = false
+                                viewModel.requestSearch()
                             },
                         )
                         QuickActionCapsule(
