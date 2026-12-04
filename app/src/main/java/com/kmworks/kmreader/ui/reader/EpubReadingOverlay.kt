@@ -1,5 +1,11 @@
 package com.kmworks.kmreader.ui.reader
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,9 +24,12 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
@@ -29,13 +38,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.epub.EpubBookPageProgress
 import com.kmworks.kmreader.core.reader.EpubOverlayContent
 import com.kmworks.kmreader.core.reader.EpubOverlayEntry
+import com.kmworks.kmreader.core.reader.EpubOverlayItem
 import com.kmworks.kmreader.core.reader.EpubOverlayPreferences
 import com.kmworks.kmreader.core.reader.EpubOverlayStrings
 import com.kmworks.kmreader.core.reader.resolveEpubOverlay
+import java.util.Date
 
 /** Localized templates for the overlay resolver (built from string resources). */
 @Composable
@@ -47,7 +59,78 @@ private fun epubOverlayStrings() = EpubOverlayStrings(
     bookPosition = stringResource(R.string.epub_overlay_book_position),
     pagesLeft = stringResource(R.string.epub_overlay_pages_left),
     lastPage = stringResource(R.string.epub_overlay_last_page),
+    batteryLevel = stringResource(R.string.epub_overlay_battery_level),
 )
+
+private fun EpubOverlayPreferences.uses(item: EpubOverlayItem): Boolean =
+    readerHeaderLeading == item || readerHeaderCenter == item || readerHeaderTrailing == item ||
+        readerFooterLeading == item || readerFooterCenter == item || readerFooterTrailing == item ||
+        controlsHeaderCenter == item || controlsFooterCenter == item
+
+/**
+ * Device receivers exist only while a slot actually uses them. TIME_TICK keeps the clock on the
+ * system's minute boundary without a timer running for readers that never show the time.
+ */
+@Composable
+private fun rememberSystemTime(enabled: Boolean): String? {
+    val context = LocalContext.current.applicationContext
+    val time by produceState<String?>(initialValue = null, enabled, context) {
+        if (!enabled) {
+            value = null
+            return@produceState
+        }
+        fun updateTime() {
+            // Build the formatter on every tick so 12/24-hour, locale and timezone changes apply.
+            value = DateFormat.getTimeFormat(context).format(Date())
+        }
+        updateTime()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = updateTime()
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_LOCALE_CHANGED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        awaitDispose { context.unregisterReceiver(receiver) }
+    }
+    return time
+}
+
+@Composable
+private fun rememberBatteryLevel(enabled: Boolean): Int? {
+    val context = LocalContext.current.applicationContext
+    val level by produceState<Int?>(initialValue = null, enabled, context) {
+        if (!enabled) {
+            value = null
+            return@produceState
+        }
+        fun updateBattery(intent: Intent?) {
+            val percent = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            value = if (percent >= 0 && scale > 0) {
+                (percent * 100 / scale).coerceIn(0, 100)
+            } else {
+                null
+            }
+        }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = updateBattery(intent)
+        }
+        // The sticky result fills the initial value immediately; later broadcasts keep it current.
+        val sticky = ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        updateBattery(sticky)
+        awaitDispose { context.unregisterReceiver(receiver) }
+    }
+    return level
+}
 
 /**
  * Margin notes around the page (mirrors the iOS WebPubInfoOverlay): six configurable text slots
@@ -79,6 +162,8 @@ internal fun EpubReadingOverlay(
     drawUnderCutout: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val currentTime = rememberSystemTime(prefs.uses(EpubOverlayItem.CURRENT_TIME))
+    val batteryLevel = rememberBatteryLevel(prefs.uses(EpubOverlayItem.BATTERY_LEVEL))
     val content = resolveEpubOverlay(
         prefs = prefs,
         showingControls = showingControls,
@@ -92,6 +177,8 @@ internal fun EpubReadingOverlay(
         bookPage = bookPage,
         isRtl = isRtl,
         strings = epubOverlayStrings(),
+        currentTime = currentTime,
+        batteryLevel = batteryLevel,
     )
     // The reader is immersive while the chrome is down, so the bars contribute 0 and the notes
     // would sit on the physical edge. readerOverlayInsets applies the cutout policy shared with

@@ -21,6 +21,7 @@ class EpubOverlayTest {
         bookPosition = "Book %d / %d",
         pagesLeft = "%d pages left",
         lastPage = "Last page",
+        batteryLevel = "%d%%",
     )
 
     private fun resolve(
@@ -35,6 +36,8 @@ class EpubOverlayTest {
         chapterProgressFraction: Float? = null,
         bookPage: EpubBookPageProgress? = EpubBookPageProgress(currentPage = 421, totalPages = 1204),
         isRtl: Boolean = false,
+        currentTime: String? = null,
+        batteryLevel: Int? = null,
     ) = resolveEpubOverlay(
         prefs = prefs,
         showingControls = showingControls,
@@ -48,6 +51,8 @@ class EpubOverlayTest {
         bookPage = bookPage,
         isRtl = isRtl,
         strings = strings,
+        currentTime = currentTime,
+        batteryLevel = batteryLevel,
     )
 
     @Test
@@ -177,11 +182,28 @@ class EpubOverlayTest {
     }
 
     @Test
+    fun `device status slots render available values and hide unknown ones`() {
+        val prefs = EpubOverlayPreferences(
+            readerHeaderTrailing = EpubOverlayItem.CURRENT_TIME,
+            readerFooterTrailing = EpubOverlayItem.BATTERY_LEVEL,
+        )
+        val content = resolve(prefs = prefs, currentTime = "12:36 PM", batteryLevel = 85)
+        assertEquals("12:36 PM", content.topTrailing.text)
+        assertEquals("85%", content.bottomTrailing.text)
+
+        val unavailable = resolve(prefs = prefs, currentTime = " ", batteryLevel = -1)
+        assertFalse(unavailable.topTrailing.isVisible)
+        assertFalse(unavailable.bottomTrailing.isVisible)
+        assertNull(unavailable.topTrailing.text)
+        assertNull(unavailable.bottomTrailing.text)
+    }
+
+    @Test
     fun `json round trip preserves every field`() {
         val prefs = EpubOverlayPreferences(
-            readerHeaderLeading = EpubOverlayItem.CHAPTER_TITLE,
+            readerHeaderLeading = EpubOverlayItem.CURRENT_TIME,
             readerHeaderCenter = EpubOverlayItem.NONE,
-            readerHeaderTrailing = EpubOverlayItem.BOOK_REMAINING_PERCENT,
+            readerHeaderTrailing = EpubOverlayItem.BATTERY_LEVEL,
             readerFooterLeading = EpubOverlayItem.CHAPTER_PROGRESS_PERCENT,
             readerFooterCenter = EpubOverlayItem.CHAPTER_POSITION,
             readerFooterTrailing = EpubOverlayItem.NONE,

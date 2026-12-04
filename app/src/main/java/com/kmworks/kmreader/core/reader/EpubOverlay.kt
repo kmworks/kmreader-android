@@ -25,6 +25,10 @@ enum class EpubOverlayItem(val wire: String) {
      * [com.kmworks.kmreader.core.epub.EpubBookPages].
      */
     BOOK_POSITION("bookPosition"),
+
+    /** Device status supplied by the Android UI; the platform-neutral resolver only renders it. */
+    CURRENT_TIME("currentTime"),
+    BATTERY_LEVEL("batteryLevel"),
     ;
 
     companion object {
@@ -109,6 +113,8 @@ data class EpubOverlayStrings(
     val pagesLeft: String,
     /** "Last page". */
     val lastPage: String,
+    /** "%1$d%%" — the device's battery percentage. */
+    val batteryLevel: String,
 )
 
 data class EpubOverlayEntry(val text: String?, val isVisible: Boolean) {
@@ -157,6 +163,8 @@ private fun resolveEntry(
     totalPages: Int,
     chapterProgressFraction: Float?,
     bookPage: EpubBookPageProgress?,
+    currentTime: String?,
+    batteryLevel: Int?,
     strings: EpubOverlayStrings,
 ): EpubOverlayEntry {
     fun chapterProgress(): Float? = when {
@@ -218,6 +226,15 @@ private fun resolveEntry(
                 )
             }
         }
+        EpubOverlayItem.CURRENT_TIME -> visibleEntry(currentTime)
+        EpubOverlayItem.BATTERY_LEVEL -> {
+            // BatteryManager reports a negative value while the level is unknown; never print it.
+            if (batteryLevel == null || batteryLevel !in 0..100) {
+                EpubOverlayEntry.HIDDEN
+            } else {
+                EpubOverlayEntry(String.format(strings.batteryLevel, batteryLevel), true)
+            }
+        }
     }
 }
 
@@ -238,6 +255,10 @@ fun resolveEpubOverlay(
     bookPage: EpubBookPageProgress?,
     isRtl: Boolean,
     strings: EpubOverlayStrings,
+    /** Already localized by the Android UI, using the system's 12/24-hour preference. */
+    currentTime: String? = null,
+    /** A percentage in 0..100; null or an out-of-range value hides the battery slot. */
+    batteryLevel: Int? = null,
 ): EpubOverlayContent {
     if (showingControls) {
         return EpubOverlayContent(
@@ -245,13 +266,15 @@ fun resolveEpubOverlay(
             topLeading = EpubOverlayEntry.HIDDEN,
             topCenter = resolveEntry(
                 prefs.controlsHeaderCenter, paged, bookTitle, chapterTitle,
-                totalProgression, currentPage, totalPages, chapterProgressFraction, bookPage, strings,
+                totalProgression, currentPage, totalPages, chapterProgressFraction, bookPage,
+                currentTime, batteryLevel, strings,
             ),
             topTrailing = EpubOverlayEntry.HIDDEN,
             bottomLeading = EpubOverlayEntry.HIDDEN,
             bottomCenter = resolveEntry(
                 prefs.controlsFooterCenter, paged, bookTitle, chapterTitle,
-                totalProgression, currentPage, totalPages, chapterProgressFraction, bookPage, strings,
+                totalProgression, currentPage, totalPages, chapterProgressFraction, bookPage,
+                currentTime, batteryLevel, strings,
             ),
             bottomTrailing = EpubOverlayEntry.HIDDEN,
             bottomProgress = null,
@@ -260,7 +283,8 @@ fun resolveEpubOverlay(
     }
     fun reader(item: EpubOverlayItem) = resolveEntry(
         item, paged, bookTitle, chapterTitle,
-        totalProgression, currentPage, totalPages, chapterProgressFraction, bookPage, strings,
+        totalProgression, currentPage, totalPages, chapterProgressFraction, bookPage,
+        currentTime, batteryLevel, strings,
     )
     return EpubOverlayContent(
         showingControls = false,
