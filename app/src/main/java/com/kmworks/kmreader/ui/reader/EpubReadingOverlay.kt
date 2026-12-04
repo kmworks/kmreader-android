@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import android.text.format.DateFormat
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,21 +30,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.epub.EpubBookPageProgress
 import com.kmworks.kmreader.core.reader.EpubOverlayContent
 import com.kmworks.kmreader.core.reader.EpubOverlayEntry
+import com.kmworks.kmreader.core.reader.EpubOverlayEntryKind
 import com.kmworks.kmreader.core.reader.EpubOverlayItem
 import com.kmworks.kmreader.core.reader.EpubOverlayPreferences
 import com.kmworks.kmreader.core.reader.EpubOverlayStrings
@@ -262,17 +273,87 @@ private fun OverlaySlot(
     textAlign: TextAlign,
     modifier: Modifier = Modifier,
 ) {
-    if (entry.isVisible && entry.text != null) {
-        Text(
-            entry.text,
-            style = MaterialTheme.typography.labelSmall,
-            color = textColor.copy(alpha = 0.6f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = textAlign,
-            modifier = modifier,
-        )
+    val text = entry.text
+    if (entry.isVisible && text != null) {
+        when (entry.kind) {
+            EpubOverlayEntryKind.TEXT -> Text(
+                text,
+                style = MaterialTheme.typography.labelSmall,
+                color = textColor.copy(alpha = 0.6f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = textAlign,
+                modifier = modifier,
+            )
+            EpubOverlayEntryKind.BATTERY -> BatteryLevelIndicator(
+                percentage = text,
+                textAlign = textAlign,
+                color = textColor.copy(alpha = 0.6f),
+                modifier = modifier,
+            )
+        }
     } else {
         Spacer(modifier = modifier)
+    }
+}
+
+@Composable
+private fun BatteryLevelIndicator(
+    percentage: String,
+    textAlign: TextAlign,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val description = stringResource(R.string.epub_overlay_item_battery_level) + " " + percentage
+    val alignment = when (textAlign) {
+        TextAlign.Start -> Alignment.CenterStart
+        TextAlign.End -> Alignment.CenterEnd
+        else -> Alignment.Center
+    }
+    Box(modifier = modifier.fillMaxWidth(), contentAlignment = alignment) {
+        Box(
+            modifier = Modifier
+                .size(width = 34.dp, height = 16.dp)
+                .clearAndSetSemantics { contentDescription = description },
+        ) {
+            // Stock battery icons expose only coarse fill levels. A custom shell keeps the exact
+            // percentage readable inside the icon without leaving the overlay's monochrome style.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokeWidth = 1.dp.toPx()
+                val terminalWidth = 2.dp.toPx()
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f),
+                    size = Size(
+                        width = size.width - terminalWidth - strokeWidth,
+                        height = size.height - strokeWidth,
+                    ),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    style = Stroke(width = strokeWidth),
+                )
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(size.width - terminalWidth, size.height * 0.3f),
+                    size = Size(width = terminalWidth, height = size.height * 0.4f),
+                    cornerRadius = CornerRadius(terminalWidth / 2f, terminalWidth / 2f),
+                )
+            }
+            Text(
+                text = percentage,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 8.sp,
+                    lineHeight = 9.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = color,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .padding(end = 2.dp),
+            )
+        }
     }
 }

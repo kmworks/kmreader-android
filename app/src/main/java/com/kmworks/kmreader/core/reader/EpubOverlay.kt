@@ -117,7 +117,17 @@ data class EpubOverlayStrings(
     val batteryLevel: String,
 )
 
-data class EpubOverlayEntry(val text: String?, val isVisible: Boolean) {
+/** Battery entries use an icon treatment; all other entries are plain text. */
+enum class EpubOverlayEntryKind {
+    TEXT,
+    BATTERY,
+}
+
+data class EpubOverlayEntry(
+    val text: String?,
+    val isVisible: Boolean,
+    val kind: EpubOverlayEntryKind = EpubOverlayEntryKind.TEXT,
+) {
     companion object {
         val HIDDEN = EpubOverlayEntry(text = null, isVisible = false)
     }
@@ -232,7 +242,11 @@ private fun resolveEntry(
             if (batteryLevel == null || batteryLevel !in 0..100) {
                 EpubOverlayEntry.HIDDEN
             } else {
-                EpubOverlayEntry(String.format(strings.batteryLevel, batteryLevel), true)
+                EpubOverlayEntry(
+                    text = String.format(strings.batteryLevel, batteryLevel),
+                    isVisible = true,
+                    kind = EpubOverlayEntryKind.BATTERY,
+                )
             }
         }
     }

@@ -189,7 +189,9 @@ class EpubOverlayTest {
         )
         val content = resolve(prefs = prefs, currentTime = "12:36 PM", batteryLevel = 85)
         assertEquals("12:36 PM", content.topTrailing.text)
+        assertEquals(EpubOverlayEntryKind.TEXT, content.topTrailing.kind)
         assertEquals("85%", content.bottomTrailing.text)
+        assertEquals(EpubOverlayEntryKind.BATTERY, content.bottomTrailing.kind)
 
         val unavailable = resolve(prefs = prefs, currentTime = " ", batteryLevel = -1)
         assertFalse(unavailable.topTrailing.isVisible)
