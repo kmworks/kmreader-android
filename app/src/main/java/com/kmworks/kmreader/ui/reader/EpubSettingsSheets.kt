@@ -168,6 +168,8 @@ fun epubOverlayItemLabelRes(item: EpubOverlayItem): Int = when (item) {
     EpubOverlayItem.CHAPTER_REMAINING -> R.string.epub_overlay_item_chapter_remaining
     EpubOverlayItem.CHAPTER_POSITION -> R.string.epub_overlay_item_chapter_position
     EpubOverlayItem.BOOK_POSITION -> R.string.epub_overlay_item_book_position
+    EpubOverlayItem.CURRENT_TIME -> R.string.epub_overlay_item_current_time
+    EpubOverlayItem.BATTERY_LEVEL -> R.string.epub_overlay_item_battery_level
 }
 
 /** Theme preset row (mirrors EpubThemePresetDisplayItem). */
