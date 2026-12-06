@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.core.download
 
+import com.kmworks.kmreader.data.Book
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,6 +60,15 @@ class DownloadKindTest {
     }
 
     @Test
+    fun `downloaded media types preserve offline reader routes`() {
+        assertOfflineReaderRoute(DownloadKind.Epub, "epub", "application/epub+zip", "EPUB")
+        assertOfflineReaderRoute(DownloadKind.Pdf, "pdf", "application/pdf", "PDF")
+        assertOfflineReaderRoute(DownloadKind.Archive, "cbz", "application/vnd.comicbook+zip", "CBZ")
+        assertOfflineReaderRoute(DownloadKind.Archive, "zip", "application/zip", "CBZ")
+        assertOfflineReaderRoute(DownloadKind.Pages, DownloadSpec.FORMAT_IMAGES, "", "CBZ")
+    }
+
+    @Test
     fun `kind meta values round trip and unknown values are legacy pages`() {
         DownloadKind.entries.forEach { kind ->
             assertEquals(kind, DownloadKind.fromMeta(kind.metaValue))
@@ -112,5 +122,34 @@ class DownloadKindTest {
         File(dir, "book.pdf.${DownloadMeta.PART_SUFFIX}").writeBytes(byteArrayOf(1))
 
         assertFalse(DownloadMeta.read(dir)!!.isComplete(dir))
+    }
+
+    private fun assertOfflineReaderRoute(
+        kind: DownloadKind,
+        format: String,
+        expectedMediaType: String,
+        expectedRoute: String,
+    ) {
+        val downloaded = DownloadedBookUi(
+            bookDtoId = "book-id",
+            title = "Book",
+            pageCount = 1,
+            sizeBytes = 1,
+            kind = kind,
+            format = format,
+        )
+        assertEquals(expectedMediaType, downloaded.mediaType)
+
+        val offlineBook = Book(
+            id = 1,
+            number = "",
+            title = downloaded.title,
+            seriesTitle = "",
+            hue = 0f,
+            pageCount = downloaded.pageCount,
+            progress = null,
+            mediaType = downloaded.mediaType,
+        )
+        assertEquals(expectedRoute, offlineBook.readerFormat)
     }
 }

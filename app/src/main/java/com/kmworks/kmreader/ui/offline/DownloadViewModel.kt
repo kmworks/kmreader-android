@@ -194,6 +194,7 @@ class DownloadViewModel @Inject constructor(
             hue = 0f,
             pageCount = item.pageCount,
             progress = null,
+            mediaType = item.mediaType,
         )
     }
 
