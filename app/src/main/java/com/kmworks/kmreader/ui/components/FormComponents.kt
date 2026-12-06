@@ -67,6 +67,7 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
 import top.yukonga.miuix.kmp.basic.TabRow as MiuixTabRow
+import top.yukonga.miuix.kmp.basic.TabRowDefaults as MiuixTabRowDefaults
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.SliderDefaults as MiuixSliderDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -233,6 +234,17 @@ fun AppTabBar(
             selectedTabIndex = selectedIndex,
             onTabSelected = onSelect,
             modifier = modifier,
+            colors = MiuixTabRowDefaults.tabRowColors(
+                backgroundColor = Color.Transparent,
+                contentColor = MiuixTheme.colorScheme.onSurface,
+                selectedBackgroundColor = MiuixTheme.colorScheme.secondaryContainer,
+                selectedContentColor = MiuixTheme.colorScheme.primary,
+            ),
+            minWidth = 60.dp,
+            maxWidth = 84.dp,
+            height = 36.dp,
+            cornerRadius = 10.dp,
+            itemSpacing = 4.dp,
         )
         return
     }
