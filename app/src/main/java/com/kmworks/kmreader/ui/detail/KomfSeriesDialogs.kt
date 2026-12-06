@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.Series
+import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 
 /**
  * komf dialogs shared by the dashboard/library series context menus: the identify sheet (same UI as the
@@ -39,23 +40,12 @@ fun KomfSeriesContextDialogs(
         )
     }
     resetTarget?.let { series ->
-        AlertDialog(
-            onDismissRequest = onDismissReset,
-            title = { Text(stringResource(R.string.komf_reset)) },
-            text = { Text(stringResource(R.string.komf_reset_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onDismissReset()
-                        viewModel.komfReset(series.id) { ok -> if (ok) onRefresh() }
-                    },
-                ) {
-                    Text(stringResource(R.string.common_reset), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = onDismissReset) { Text(stringResource(R.string.common_cancel)) }
-            },
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.komf_reset),
+            message = stringResource(R.string.komf_reset_message),
+            confirmText = stringResource(R.string.common_reset),
+            onConfirm = { viewModel.komfReset(series.id) { ok -> if (ok) onRefresh() } },
+            onDismiss = onDismissReset,
         )
     }
 }

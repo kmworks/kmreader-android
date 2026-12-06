@@ -38,6 +38,12 @@ import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.NotableEntity
 import com.kmworks.kmreader.data.NotableEntityKnownKinds
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Entity-kind icon (mirrors iOS NotableEntityIcon: person/person.2/mappin/tag). */
 fun notableEntityIcon(kind: String): ImageVector = when (kind) {
@@ -89,29 +95,26 @@ fun NotableEntitiesContent(
     var customKind by rememberSaveable { mutableStateOf("") }
 
     if (entities.isEmpty()) {
-        Text(
-            text = stringResource(R.string.notable_empty),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        NotableEntityText(stringResource(R.string.notable_empty), secondary = true)
     }
     entities.forEachIndexed { index, entity ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entity.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = entity.kindLabel(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                NotableEntityText(entity.name)
+                NotableEntityText(entity.kindLabel(), secondary = true)
             }
-            IconButton(onClick = { onRemove(index) }) {
-                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.common_delete))
+            if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                MiuixIconButton(onClick = { onRemove(index) }) {
+                    MiuixIcon(
+                        Icons.Filled.Delete,
+                        contentDescription = stringResource(R.string.common_delete),
+                        tint = MiuixTheme.colorScheme.error,
+                    )
+                }
+            } else {
+                IconButton(onClick = { onRemove(index) }) {
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.common_delete))
+                }
             }
         }
     }
@@ -120,52 +123,66 @@ fun NotableEntitiesContent(
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         (NotableEntityKnownKinds + listOf("custom")).forEach { kind ->
-            FilterChip(
+            AppChoiceChip(
                 selected = kindChoice == kind,
                 onClick = { kindChoice = kind },
-                label = {
-                    Text(
-                        when (kind) {
-                            "character" -> stringResource(R.string.notable_kind_character)
-                            "team" -> stringResource(R.string.notable_kind_team)
-                            "location" -> stringResource(R.string.notable_kind_location)
-                            else -> stringResource(R.string.notable_kind_custom)
-                        },
-                    )
+                label = when (kind) {
+                    "character" -> stringResource(R.string.notable_kind_character)
+                    "team" -> stringResource(R.string.notable_kind_team)
+                    "location" -> stringResource(R.string.notable_kind_location)
+                    else -> stringResource(R.string.notable_kind_custom)
                 },
             )
         }
     }
     if (kindChoice == "custom") {
-        OutlinedTextField(
+        AppFormTextField(
             value = customKind,
             onValueChange = { customKind = it },
-            label = { Text(stringResource(R.string.notable_custom_kind)) },
+            label = stringResource(R.string.notable_custom_kind),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    OutlinedTextField(
+    AppFormTextField(
         value = name,
         onValueChange = { name = it },
-        label = { Text(stringResource(R.string.common_name)) },
+        label = stringResource(R.string.common_name),
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
     // Mirrors iOS: enabled only when name is non-blank and the custom kind is non-blank
     val canAdd = name.isNotBlank() && (kindChoice != "custom" || customKind.isNotBlank())
-    Button(
+    AppSecondaryButton(
+        text = stringResource(R.string.notable_add),
         onClick = {
-            val kind = if (kindChoice == "custom") {
-                customKind.trim().lowercase()
-            } else {
-                kindChoice
-            }
+            val kind = if (kindChoice == "custom") customKind.trim().lowercase() else kindChoice
             onAdd(kind, name.trim())
             name = ""
             customKind = ""
         },
         enabled = canAdd,
         modifier = Modifier.fillMaxWidth(),
-    ) { Text(stringResource(R.string.notable_add)) }
+    )
+}
+
+@Composable
+private fun NotableEntityText(text: String, secondary: Boolean = false) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text,
+            style = if (secondary) MiuixTheme.textStyles.body2 else MiuixTheme.textStyles.body1,
+            color = if (secondary) MiuixTheme.colorScheme.onSurfaceVariantSummary else MiuixTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
+    Text(
+        text,
+        style = if (secondary) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+        color = if (secondary) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }

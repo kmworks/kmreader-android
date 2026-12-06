@@ -1,13 +1,17 @@
 package com.kmworks.kmreader.ui.tracker
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,21 +26,15 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.kmworks.kmreader.ui.components.AppModalDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.FilledTonalButton
-import com.kmworks.kmreader.ui.components.secondaryButtonColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,6 +61,20 @@ import com.kmworks.kmreader.core.tracker.TrackerRepository
 import com.kmworks.kmreader.core.tracker.TrackerSearchItemDto
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.CoverArt
+import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.components.MiuixPanelSection
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -127,30 +139,53 @@ fun TrackerLinkEditSheet(
         if (existing == null) linkSuggestion?.second?.let { viewModel.loadSuggestion(it) }
     }
 
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     AppModalDialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .align(Alignment.CenterHorizontally)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .then(if (miuix) Modifier.heightIn(max = 640.dp) else Modifier)
+                .then(if (!miuix) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(bottom = if (miuix) 20.dp else 28.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ProviderLogo(provider)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    provider.displayName,
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
+            if (miuix) {
+                MiuixPanelHeader(
+                    title = provider.displayName,
+                    onDismiss = onDismiss,
+                    leadingContent = { ProviderLogo(provider) },
                 )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                ) {
+                    ProviderLogo(provider)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        provider.displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
+                    }
                 }
             }
 
-            TrackerSectionTitle(stringResource(R.string.tracker_entry))
+            Column(
+                modifier = Modifier
+                    .then(
+                        if (miuix) {
+                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = if (miuix) 16.dp else 20.dp),
+            ) {
+            TrackerEditorSection(stringResource(R.string.tracker_entry)) {
             if (selectedId != null) {
                 // Selected state: result row + #id monospaced + Open external link + Change
                 // No cover: aligned with the cover-less form of iOS TrackerSearchResultRow (book icon + gray background);
@@ -158,62 +193,111 @@ fun TrackerLinkEditSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (miuix) MiuixTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier
                             .width(40.dp)
                             .height(60.dp),
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.MenuBook,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(10.dp),
-                        )
+                        if (miuix) {
+                            MiuixIcon(
+                                Icons.AutoMirrored.Filled.MenuBook,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        } else {
+                            Icon(
+                                Icons.AutoMirrored.Filled.MenuBook,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            selectedTitle ?: series.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            "#$selectedId",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (miuix) {
+                            MiuixText(
+                                selectedTitle ?: series.title,
+                                style = MiuixTheme.textStyles.body1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            MiuixText(
+                                "#$selectedId",
+                                style = MiuixTheme.textStyles.body2.copy(fontFamily = FontFamily.Monospace),
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        } else {
+                            Text(
+                                selectedTitle ?: series.title,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "#$selectedId",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = {
-                            val selectedUrl = searchResults.orEmpty().firstOrNull { it.id == selectedId }?.url
-                                ?: suggestion?.takeIf { it.id == selectedId }?.url
-                                ?: provider.entryUrl(selectedId.orEmpty())
-                            if (selectedUrl.isNotBlank()) uriHandler.openUri(selectedUrl)
-                        },
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = stringResource(
-                                R.string.tracker_open_in_provider,
-                                provider.displayName,
-                            ),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
+                    val openSelected = {
+                        val selectedUrl = searchResults.orEmpty().firstOrNull { it.id == selectedId }?.url
+                            ?: suggestion?.takeIf { it.id == selectedId }?.url
+                            ?: provider.entryUrl(selectedId.orEmpty())
+                        if (selectedUrl.isNotBlank()) uriHandler.openUri(selectedUrl)
                     }
-                    TextButton(onClick = { selectedId = null }) { Text(stringResource(R.string.tracker_change)) }
+                    if (miuix) {
+                        MiuixIconButton(onClick = openSelected) {
+                            MiuixIcon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = stringResource(
+                                    R.string.tracker_open_in_provider,
+                                    provider.displayName,
+                                ),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = openSelected) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = stringResource(
+                                    R.string.tracker_open_in_provider,
+                                    provider.displayName,
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    AppTextAction(
+                        text = stringResource(R.string.tracker_change),
+                        onClick = { selectedId = null },
+                    )
                 }
             } else {
-                OutlinedTextField(
+                AppFormTextField(
                     value = query,
                     onValueChange = {
                         query = it
                         viewModel.search(it)
                     },
-                    label = { Text(stringResource(R.string.tracker_search_provider, provider.displayName)) },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    label = stringResource(R.string.tracker_search_provider, provider.displayName),
+                    leadingIcon = {
+                        if (miuix) {
+                            MiuixIcon(
+                                Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        } else {
+                            Icon(Icons.Filled.Search, contentDescription = null)
+                        }
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -223,131 +307,93 @@ fun TrackerLinkEditSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     titles.forEach { title ->
-                        FilterChip(
+                        AppChoiceChip(
                             selected = query == title,
                             onClick = {
                                 query = title
                                 viewModel.search(title)
                             },
-                            label = { Text(title, style = MaterialTheme.typography.labelMedium) },
+                            label = title,
                         )
                     }
                 }
                 // Suggestion from series links: shown only when the suggested URL resolves to a real entry, aligned with iOS.
                 suggestion?.let { item ->
-                    Surface(
+                    TrackerSearchResultRow(
+                        item = item,
+                        fallbackHue = series.hue,
+                        overline = stringResource(R.string.tracker_from_series_links),
                         onClick = {
                             selectedId = item.id
                             selectedTitle = item.title
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CoverArt(
-                                title = item.title,
-                                hue = series.hue,
-                                imageUrl = item.coverUrl,
-                                modifier = Modifier
-                                    .width(36.dp)
-                                    .height(54.dp),
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    stringResource(R.string.tracker_from_series_links),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    item.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    "#${item.id}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
                 TrackerSectionTitle(stringResource(R.string.tracker_search_results))
                 if (!supported) {
-                    Text(
-                        stringResource(R.string.tracker_search_not_enabled),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (miuix) {
+                        MiuixText(
+                            stringResource(R.string.tracker_search_not_enabled),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.tracker_search_not_enabled),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 if (searching) {
-                    CircularProgressIndicator(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .padding(vertical = 4.dp),
-                        strokeWidth = 2.dp,
-                    )
+                    if (miuix) {
+                        MiuixPanelProgress(modifier = Modifier.padding(vertical = 4.dp))
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .padding(vertical = 4.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
                 }
                 if (supported && !searching && searched && results.isEmpty()) {
-                    Text(
-                        stringResource(R.string.tracker_no_results),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (miuix) {
+                        MiuixText(
+                            stringResource(R.string.tracker_no_results),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.tracker_no_results),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 results.forEach { item ->
-                    Surface(
+                    TrackerSearchResultRow(
+                        item = item,
+                        fallbackHue = series.hue,
                         onClick = {
                             selectedId = item.id
                             selectedTitle = item.title
                         },
-                        modifier = Modifier.fillMaxWidth(),
-                        // Transparent: the default surface color is one step darker than the sheet background and would render as a black row
-                        color = Color.Transparent,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CoverArt(
-                                title = item.title,
-                                hue = series.hue,
-                                imageUrl = item.coverUrl,
-                                modifier = Modifier
-                                    .width(40.dp)
-                                    .height(60.dp),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.title, style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    "#${item.id}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
+            }
             }
 
             if (selectedId != null) {
                 // Progress Mapping: mode + chapter offset
-                TrackerSectionTitle(stringResource(R.string.tracker_progress_mapping))
+                TrackerEditorSection(stringResource(R.string.tracker_progress_mapping)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TrackerMode.entries.forEach { entry ->
-                        FilterChip(
+                        AppChoiceChip(
                             selected = mode == entry,
                             onClick = { mode = entry },
-                            label = { Text(stringResource(entry.labelRes)) },
+                            label = stringResource(entry.labelRes),
                         )
                     }
                 }
@@ -357,27 +403,47 @@ fun TrackerLinkEditSheet(
                         .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        stringResource(R.string.tracker_chapter_offset),
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = { chapterOffset = (chapterOffset - 1).coerceAtLeast(-10000) }) {
-                        Icon(Icons.Filled.Remove, contentDescription = stringResource(R.string.tracker_decrease))
+                    if (miuix) {
+                        MiuixText(
+                            stringResource(R.string.tracker_chapter_offset),
+                            style = MiuixTheme.textStyles.body1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        MiuixIconButton(onClick = { chapterOffset = (chapterOffset - 1).coerceAtLeast(-10000) }) {
+                            MiuixIcon(Icons.Filled.Remove, contentDescription = stringResource(R.string.tracker_decrease))
+                        }
+                        MiuixText(
+                            "$chapterOffset",
+                            style = MiuixTheme.textStyles.body1.copy(fontFamily = FontFamily.Monospace),
+                            modifier = Modifier.width(48.dp),
+                        )
+                        MiuixIconButton(onClick = { chapterOffset = (chapterOffset + 1).coerceAtMost(10000) }) {
+                            MiuixIcon(Icons.Filled.Add, contentDescription = stringResource(R.string.tracker_increase))
+                        }
+                    } else {
+                        Text(
+                            stringResource(R.string.tracker_chapter_offset),
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = { chapterOffset = (chapterOffset - 1).coerceAtLeast(-10000) }) {
+                            Icon(Icons.Filled.Remove, contentDescription = stringResource(R.string.tracker_decrease))
+                        }
+                        Text(
+                            "$chapterOffset",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.width(48.dp),
+                        )
+                        IconButton(onClick = { chapterOffset = (chapterOffset + 1).coerceAtMost(10000) }) {
+                            Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.tracker_increase))
+                        }
                     }
-                    Text(
-                        "$chapterOffset",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.width(48.dp),
-                    )
-                    IconButton(onClick = { chapterOffset = (chapterOffset + 1).coerceAtMost(10000) }) {
-                        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.tracker_increase))
-                    }
+                }
                 }
 
                 // Remote Progress: status/score/chapter/volume/start-finish dates (only changed, nonempty fields are submitted)
-                TrackerSectionTitle(stringResource(R.string.tracker_remote_progress))
+                TrackerEditorSection(stringResource(R.string.tracker_remote_progress)) {
                 remoteState?.let { state ->
                     val statusLabel = state.status?.let { stringResource(trackerStatusFromApi(it).labelRes) }
                     val chapterText = state.lastReadChapter?.let { ch ->
@@ -389,69 +455,101 @@ fun TrackerLinkEditSheet(
                         stringResource(R.string.tracker_volume_label, it)
                     }
                     val scoreText = state.score?.let { stringResource(R.string.tracker_score_label, it) }
-                    Text(
-                        buildString {
-                            append(stringResource(R.string.tracker_current_remote))
-                            statusLabel?.let { append(it) }
-                            chapterText?.let {
-                                append(" · ")
-                                append(it)
-                            }
-                            volumeText?.let {
-                                append(" · ")
-                                append(it)
-                            }
-                            scoreText?.let {
-                                append(" · ")
-                                append(it)
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 6.dp),
-                    )
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = remoteStatus == null,
-                        onClick = { remoteStatus = null },
-                        label = { Text(stringResource(R.string.tracker_unchanged)) },
-                    )
-                    TrackerStatus.entries.forEach { status ->
-                        FilterChip(
-                            selected = remoteStatus == status,
-                            onClick = { remoteStatus = status },
-                            label = { Text(stringResource(status.labelRes)) },
+                    val remoteSummary = buildString {
+                        append(stringResource(R.string.tracker_current_remote))
+                        statusLabel?.let { append(it) }
+                        chapterText?.let {
+                            append(" · ")
+                            append(it)
+                        }
+                        volumeText?.let {
+                            append(" · ")
+                            append(it)
+                        }
+                        scoreText?.let {
+                            append(" · ")
+                            append(it)
+                        }
+                    }
+                    if (miuix) {
+                        MiuixText(
+                            remoteSummary,
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(bottom = 6.dp),
+                        )
+                    } else {
+                        Text(
+                            remoteSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 6.dp),
                         )
                     }
                 }
-                Text(
-                    stringResource(R.string.tracker_remote_progress_footer),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppChoiceChip(
+                        selected = remoteStatus == null,
+                        onClick = { remoteStatus = null },
+                        label = stringResource(R.string.tracker_unchanged),
+                    )
+                    TrackerStatus.entries.forEach { status ->
+                        AppChoiceChip(
+                            selected = remoteStatus == status,
+                            onClick = { remoteStatus = status },
+                            label = stringResource(status.labelRes),
+                        )
+                    }
+                }
+                if (miuix) {
+                    MiuixText(
+                        stringResource(R.string.tracker_remote_progress_footer),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                } else {
+                    Text(
+                        stringResource(R.string.tracker_remote_progress_footer),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                }
+            }
             }
 
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!miuix) {
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(12.dp))
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (miuix) 16.dp else 20.dp,
+                        end = if (miuix) 16.dp else 20.dp,
+                        top = if (miuix) 12.dp else 0.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 if (existing != null) {
-                    FilledTonalButton(
+                    AppSecondaryButton(
+                        text = stringResource(R.string.tracker_unlink_button),
                         onClick = {
                             onUnlink()
                             onDismiss()
                         },
+                        destructive = true,
                         modifier = Modifier.weight(1f),
-                        colors = secondaryButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) {
-                        Text(stringResource(R.string.tracker_unlink_button))
-                    }
+                    )
                 }
-                Button(
+                AppPrimaryButton(
+                    text = stringResource(R.string.common_save),
                     onClick = {
-                        val trackId = selectedId ?: return@Button
+                        val trackId = selectedId ?: return@AppPrimaryButton
                         viewModel.save(
                             trackId = trackId,
                             title = selectedTitle,
@@ -463,16 +561,140 @@ fun TrackerLinkEditSheet(
                     },
                     enabled = selectedId != null,
                     modifier = Modifier.weight(1f),
-                ) {
-                    Text(stringResource(R.string.common_save))
-                }
+                )
             }
         }
     }
 }
 
 @Composable
+private fun TrackerSearchResultRow(
+    item: TrackerSearchItemDto,
+    fallbackHue: Float,
+    overline: String? = null,
+    onClick: () -> Unit,
+) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    if (miuix) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TrackerSearchResultContent(item, fallbackHue, overline)
+        }
+        return
+    }
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(if (overline != null) 8.dp else 0.dp),
+        color = if (overline != null) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (overline != null) 10.dp else 0.dp,
+                vertical = if (overline != null) 10.dp else 8.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TrackerSearchResultContent(item, fallbackHue, overline)
+        }
+    }
+}
+
+@Composable
+private fun RowScope.TrackerSearchResultContent(
+    item: TrackerSearchItemDto,
+    fallbackHue: Float,
+    overline: String?,
+) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    CoverArt(
+        title = item.title,
+        hue = fallbackHue,
+        imageUrl = item.coverUrl,
+        modifier = Modifier
+            .width(if (overline != null) 36.dp else 40.dp)
+            .height(if (overline != null) 54.dp else 60.dp),
+    )
+    Spacer(Modifier.width(if (overline != null) 10.dp else 12.dp))
+    Column(modifier = Modifier.weight(1f)) {
+        if (overline != null) {
+            if (miuix) {
+                MiuixText(
+                    overline,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                Text(
+                    overline,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (miuix) {
+            MiuixText(
+                item.title,
+                style = MiuixTheme.textStyles.body1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            MiuixText(
+                "#${item.id}",
+                style = MiuixTheme.textStyles.body2.copy(fontFamily = FontFamily.Monospace),
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        } else {
+            Text(
+                item.title,
+                style = if (overline != null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                "#${item.id}",
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrackerEditorSection(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixPanelSection(title) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                content = content,
+            )
+        }
+        return
+    }
+    TrackerSectionTitle(title)
+    Column(content = content)
+}
+
+@Composable
 private fun TrackerSectionTitle(title: String) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            title,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+        )
+        return
+    }
     Text(
         title,
         style = MaterialTheme.typography.titleSmall,

@@ -39,6 +39,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Context-menu entry (mirrors the Label/Button entries of the original ContextMenus; destructive uses the error color). */
 data class ContextMenuItem(
@@ -62,10 +67,12 @@ fun ContextMenuSheet(
                 .verticalScroll(rememberScrollState()),
         ) {
             items.forEach { item ->
-                val tint = if (item.destructive) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+                val tint = when {
+                    item.destructive && miuix -> MiuixTheme.colorScheme.error
+                    item.destructive -> MaterialTheme.colorScheme.error
+                    miuix -> MiuixTheme.colorScheme.onSurface
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Row(
                     modifier = Modifier
@@ -77,9 +84,15 @@ fun ContextMenuSheet(
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(item.icon, contentDescription = null, tint = tint)
-                    Spacer(Modifier.width(16.dp))
-                    Text(item.title, color = tint)
+                    if (miuix) {
+                        MiuixIcon(item.icon, contentDescription = null, tint = tint)
+                        Spacer(Modifier.width(16.dp))
+                        MiuixText(item.title, color = tint, style = MiuixTheme.textStyles.main)
+                    } else {
+                        Icon(item.icon, contentDescription = null, tint = tint)
+                        Spacer(Modifier.width(16.dp))
+                        Text(item.title, color = tint)
+                    }
                 }
             }
         }

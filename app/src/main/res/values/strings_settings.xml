@@ -5,7 +5,7 @@
     <string name="settings_true_black_title">True Black Background</string>
     <string name="settings_true_black_subtitle">Use a pure black background for the reader and dashboard on OLED screens</string>
     <string name="settings_appearance_entry_title">Appearance Settings</string>
-    <string name="settings_appearance_entry_subtitle">Theme, true black, and app icon</string>
+    <string name="settings_appearance_entry_subtitle">Interface style, theme, true black, and app icon</string>
     <string name="settings_browse_entry_title">Browse Settings</string>
     <string name="settings_browse_entry_subtitle">Card styles and grid display options</string>
     <string name="settings_dashboard_title">Dashboard</string>
@@ -50,6 +50,10 @@
     <!-- Appearance settings -->
     <string name="appearance_title">Appearance</string>
     <string name="appearance_theme">Theme</string>
+    <string name="appearance_ui_style">Interface Style</string>
+    <string name="appearance_ui_style_footer">Changes controls and navigation appearance without affecting your library or reading settings.</string>
+    <string name="appearance_ui_style_material">Material 3</string>
+    <string name="appearance_ui_style_miuix">Miuix</string>
     <string name="appearance_color_scheme">Color Scheme</string>
     <string name="appearance_theme_footer">System follows the device appearance.</string>
     <string name="appearance_theme_system">System</string>

@@ -37,9 +37,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.kmworks.kmreader.core.download.DownloadTaskUi
 import com.kmworks.kmreader.core.epub.EpubSearchResult
-import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppFormTextField
 
 /** Cache prerequisite for full-book search (mirrors the iOS local-chapter extraction contract). */
 @Composable
@@ -51,6 +60,62 @@ fun EpubSearchCacheDialog(
     val status = state.task?.status
     val active = state.downloadRequested ||
         status == DownloadTaskUi.Status.Downloading || status == DownloadTaskUi.Status.Queued
+    val message = stringResource(
+        when {
+            active -> R.string.epub_search_cache_in_progress
+            status == DownloadTaskUi.Status.Paused -> R.string.epub_search_cache_paused
+            status == DownloadTaskUi.Status.Failed -> R.string.epub_search_cache_failed
+            else -> R.string.epub_search_cache_required
+        },
+    )
+    val actionLabel = stringResource(
+        when (status) {
+            DownloadTaskUi.Status.Failed -> R.string.common_retry
+            DownloadTaskUi.Status.Paused -> R.string.offline_resume
+            else -> R.string.epub_search_cache_action
+        },
+    )
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppModalDialog(onDismissRequest = onDismiss) {
+            Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                MiuixPanelHeader(title = stringResource(R.string.epub_search_title), onDismiss = onDismiss)
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MiuixText(message, style = MiuixTheme.textStyles.body1)
+                    if (active) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            MiuixPanelProgress(size = 20.dp)
+                            Spacer(Modifier.width(12.dp))
+                            MiuixText(
+                                stringResource(state.task?.status?.labelRes ?: R.string.download_status_downloading),
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AppSecondaryButton(
+                        text = stringResource(R.string.common_cancel),
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppPrimaryButton(
+                        text = actionLabel,
+                        onClick = onCache,
+                        enabled = !active,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.epub_search_title)) },
@@ -131,9 +196,10 @@ fun EpubSearchSheet(
                 )
             }
         }
-        OutlinedTextField(
+        AppFormTextField(
             value = state.query,
             onValueChange = onQueryChange,
+            label = "",
             singleLine = true,
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = if (state.query.isEmpty()) null else {
@@ -146,7 +212,7 @@ fun EpubSearchSheet(
                     }
                 }
             },
-            placeholder = { Text(stringResource(R.string.epub_search_hint)) },
+            placeholder = stringResource(R.string.epub_search_hint),
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester)

@@ -3,16 +3,23 @@ package com.kmworks.kmreader.ui.lists
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,7 +55,21 @@ import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.data.SmartListTarget
 import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppCheckbox
+import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.AppTextAction
 import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
+import com.kmworks.kmreader.ui.components.MiuixPanelCard
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelSection
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,7 +87,7 @@ import kotlinx.serialization.json.JsonObject
  * when something actually changed, so renaming cannot erase filters the panel cannot represent.
  * Visibility and sharees appear for admins only and are omitted from the payload otherwise.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SmartListEditSheet(
     onSave: (
@@ -124,108 +145,146 @@ fun SmartListEditSheet(
         selectedLibraryIds != initialLibraryIds ||
         options != initialOptions
     val filterCount = SmartListFilterMapper.activeFilterCount(contentType, options)
+    val save = {
+        // Create always submits a fresh document; edit only when the filters actually changed.
+        val document = SmartListFilterMapper.searchDocument(
+            contentType = contentType,
+            options = options,
+            libraryIds = selectedLibraryIds.sorted(),
+            fullTextSearch = fullTextSearch,
+        )
+        val search = if (isEdit && !filtersModified) null else document
+        val visibilityPayload = if (isAdmin) visibility else null
+        val sharedWithUserIds = if (isAdmin && visibility == SmartListVisibilityShared) {
+            selectedShareUserIds.sorted()
+        } else {
+            null
+        }
+        onSave(
+            name.trim(),
+            summary.trim(),
+            target,
+            search,
+            visibilityPayload,
+            sharedWithUserIds,
+        )
+    }
 
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    val title = stringResource(if (isEdit) R.string.smartlist_edit_title else R.string.smartlist_new_title)
     AppModalDialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .then(if (miuix) Modifier.heightIn(max = 640.dp) else Modifier)
+                .then(if (!miuix) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(bottom = if (miuix) 20.dp else 28.dp),
         ) {
-            // Header: title + close
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(
-                        if (isEdit) R.string.smartlist_edit_title else R.string.smartlist_new_title,
-                    ),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
+            if (miuix) {
+                MiuixPanelHeader(title = title, onDismiss = onDismiss)
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
+                    }
                 }
             }
-
-            OutlinedTextField(
+            Column(
+                modifier = Modifier
+                    .then(
+                        if (miuix) {
+                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = if (miuix) 16.dp else 20.dp),
+            ) {
+            SmartListBasicCard {
+            AppFormTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text(stringResource(R.string.common_name)) },
+                label = stringResource(R.string.common_name),
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp),
             )
-            OutlinedTextField(
+            AppFormTextField(
                 value = summary,
                 onValueChange = { summary = it },
-                label = { Text(stringResource(R.string.lists_summary)) },
+                label = stringResource(R.string.lists_summary),
+                singleLine = false,
                 minLines = 3,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 12.dp),
             )
+            }
 
-            SheetLabel(stringResource(R.string.smartlist_target_type))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmartListSection(stringResource(R.string.smartlist_target_type)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 SmartListTarget.entries.forEach { option ->
                     // Target is immutable after creation (mirrors the original: locked in edit mode)
-                    FilterChip(
+                    AppChoiceChip(
                         selected = target == option,
                         onClick = { if (!isEdit) target = option },
-                        label = {
-                            Text(
-                                stringResource(
-                                    if (option == SmartListTarget.Book) {
-                                        R.string.common_book
-                                    } else {
-                                        R.string.common_series
-                                    },
-                                ),
-                            )
-                        },
+                        label = stringResource(
+                            if (option == SmartListTarget.Book) R.string.common_book else R.string.common_series,
+                        ),
                         enabled = !isEdit,
                     )
                 }
             }
+            }
 
-            SheetLabel(stringResource(R.string.smartlist_filters))
-            OutlinedTextField(
+            SmartListSection(stringResource(R.string.smartlist_filters)) {
+            AppFormTextField(
                 value = fullTextSearch,
                 onValueChange = { fullTextSearch = it },
-                label = { Text(stringResource(R.string.smartlist_filters_search_text)) },
+                label = stringResource(R.string.smartlist_filters_search_text),
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
             )
-            OutlinedButton(
+            SmartListValueRow(
+                title = stringResource(R.string.smartlist_libraries),
+                value = if (selectedLibraryIds.isEmpty()) {
+                    stringResource(R.string.smartlist_libraries_all)
+                } else {
+                    stringResource(R.string.smartlist_libraries_count, selectedLibraryIds.size)
+                },
                 onClick = { librariesExpanded = !librariesExpanded },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-            ) {
-                Text(stringResource(R.string.smartlist_libraries))
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = if (selectedLibraryIds.isEmpty()) {
-                        stringResource(R.string.smartlist_libraries_all)
-                    } else {
-                        stringResource(R.string.smartlist_libraries_count, selectedLibraryIds.size)
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+                expandable = true,
+            )
             if (librariesExpanded) {
                 if (valueSuggestions.libraries.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.smartlist_libraries_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
+                    if (miuix) {
+                        MiuixText(
+                            text = stringResource(R.string.smartlist_libraries_empty),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.smartlist_libraries_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
                 } else {
                     valueSuggestions.libraries.forEach { library ->
                         Row(
@@ -241,66 +300,88 @@ fun SmartListEditSheet(
                                 .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Checkbox(
+                            AppCheckbox(
                                 checked = library.id in selectedLibraryIds,
                                 onCheckedChange = null,
+                                modifier = if (miuix) Modifier.size(18.dp) else Modifier,
                             )
-                            Text(
-                                text = library.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
+                            if (miuix) {
+                                MiuixText(
+                                    text = library.name,
+                                    style = MiuixTheme.textStyles.body1,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            } else {
+                                Text(
+                                    text = library.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
             // Opens the shared browse filter panel; the summary mirrors the iOS filterSummary line.
-            OutlinedButton(
+            SmartListValueRow(
+                title = stringResource(R.string.smartlist_filter_row),
+                value = if (filterCount == 0) {
+                    stringResource(R.string.smartlist_filters_none)
+                } else {
+                    stringResource(R.string.smartlist_filters_active, filterCount)
+                },
                 onClick = { filterSheetOpen = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-            ) {
-                Text(stringResource(R.string.smartlist_filter_row))
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = if (filterCount == 0) {
-                        stringResource(R.string.smartlist_filters_none)
-                    } else {
-                        stringResource(R.string.smartlist_filters_active, filterCount)
-                    },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            )
             if (isEdit && filterState?.lossy == true) {
-                Text(
-                    text = stringResource(R.string.smartlist_filters_lossy),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
+                if (miuix) {
+                    MiuixText(
+                        text = stringResource(R.string.smartlist_filters_lossy),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.smartlist_filters_lossy),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
             }
 
             // Admins only (mirrors iOS: regular users never see or send the sharing fields).
             if (isAdmin) {
-                SheetLabel(stringResource(R.string.smartlist_share_visibility))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SmartListSection(stringResource(R.string.smartlist_share_visibility)) {
+                FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                     VisibilityOptions.forEach { option ->
-                        FilterChip(
+                        AppChoiceChip(
                             selected = visibility == option,
                             onClick = { visibility = option },
-                            label = { Text(stringResource(visibilityLabel(option))) },
+                            label = stringResource(visibilityLabel(option)),
                         )
                     }
                 }
                 if (visibility == SmartListVisibilityShared) {
                     SheetLabel(stringResource(R.string.smartlist_share_targets))
                     if (valueSuggestions.shareTargets.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.smartlist_share_no_targets),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (miuix) {
+                            MiuixText(
+                                text = stringResource(R.string.smartlist_share_no_targets),
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.smartlist_share_no_targets),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     } else {
                         valueSuggestions.shareTargets.forEach { target ->
                             val selected = target.id in selectedShareUserIds
@@ -317,65 +398,84 @@ fun SmartListEditSheet(
                                     .padding(vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Checkbox(checked = selected, onCheckedChange = null)
-                                Text(
-                                    text = target.email.ifBlank { target.id },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(start = 8.dp),
+                                AppCheckbox(
+                                    checked = selected,
+                                    onCheckedChange = null,
+                                    modifier = if (miuix) Modifier.size(18.dp) else Modifier,
                                 )
+                                if (miuix) {
+                                    MiuixText(
+                                        text = target.email.ifBlank { target.id },
+                                        style = MiuixTheme.textStyles.body1,
+                                        modifier = Modifier.padding(start = 8.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = target.email.ifBlank { target.id },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.padding(start = 8.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (isEdit && onDelete != null) {
-                    TextButton(onClick = onDelete) {
-                        Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                FilledTonalButton(
-                    onClick = onDismiss,
-                    colors = secondaryButtonColors(),
-                ) { Text(stringResource(R.string.common_cancel)) }
-                Button(
-                    onClick = {
-                        // Create always submits a fresh document; edit only when the filters actually
-                        // changed, so untouched documents (including lossy ones) stay exactly as stored.
-                        val document = SmartListFilterMapper.searchDocument(
-                            contentType = contentType,
-                            options = options,
-                            libraryIds = selectedLibraryIds.sorted(),
-                            fullTextSearch = fullTextSearch,
-                        )
-                        val search = if (isEdit && !filtersModified) null else document
-                        // Sharing rides along only for admins; non-admins omit both fields so the
-                        // server keeps the stored values.
-                        val visibilityPayload = if (isAdmin) visibility else null
-                        val sharedWithUserIds = if (isAdmin && visibility == SmartListVisibilityShared) {
-                            selectedShareUserIds.sorted()
-                        } else {
-                            null
-                        }
-                        onSave(
-                            name.trim(),
-                            summary.trim(),
-                            target,
-                            search,
-                            visibilityPayload,
-                            sharedWithUserIds,
-                        )
-                    },
-                    enabled = canSave,
-                    modifier = Modifier.weight(1f),
+            }
+            if (!miuix) {
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.common_save))
+                    if (isEdit && onDelete != null) {
+                        AppTextAction(
+                            text = stringResource(R.string.common_delete),
+                            onClick = onDelete,
+                            destructive = true,
+                        )
+                    }
+                    AppSecondaryButton(
+                        text = stringResource(R.string.common_cancel),
+                        onClick = onDismiss,
+                    )
+                    AppPrimaryButton(
+                        text = stringResource(R.string.common_save),
+                        onClick = save,
+                        enabled = canSave,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            }
+            if (miuix) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isEdit && onDelete != null) {
+                        AppTextAction(
+                            text = stringResource(R.string.common_delete),
+                            onClick = onDelete,
+                            destructive = true,
+                        )
+                    }
+                    AppSecondaryButton(
+                        text = stringResource(R.string.common_cancel),
+                        onClick = onDismiss,
+                    )
+                    AppPrimaryButton(
+                        text = stringResource(R.string.common_save),
+                        onClick = save,
+                        enabled = canSave,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -400,7 +500,87 @@ fun SmartListEditSheet(
 }
 
 @Composable
+private fun SmartListBasicCard(content: @Composable ColumnScope.() -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixPanelCard {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                content = content,
+            )
+        }
+        return
+    }
+    Column(content = content)
+}
+
+@Composable
+private fun SmartListSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixPanelSection(title) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                content = content,
+            )
+        }
+        return
+    }
+    SheetLabel(title)
+    Column(content = content)
+}
+
+@Composable
+private fun SmartListValueRow(
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+    expandable: Boolean = false,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .clickable(onClick = onClick)
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MiuixText(title, style = MiuixTheme.textStyles.body1, modifier = Modifier.weight(1f))
+            MiuixText(
+                value,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            MiuixIcon(
+                if (expandable) Icons.Filled.ExpandMore else Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        return
+    }
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+    ) {
+        Text(title)
+        Spacer(Modifier.weight(1f))
+        Text(value, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 private fun SheetLabel(text: String) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text = text,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+        )
+        return
+    }
     Text(
         text = text,
         style = MaterialTheme.typography.titleSmall,

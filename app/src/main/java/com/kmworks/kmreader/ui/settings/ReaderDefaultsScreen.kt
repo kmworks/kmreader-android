@@ -6,18 +6,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.PhotoFilter
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.ViewWeek
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,7 +47,6 @@ import kotlin.math.roundToInt
  * The default reading direction uses AppSettingsStore (getting client-settings cloud sync automatically);
  * everything else uses DivinaSettingsStore.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderDefaultsScreen(
     onBack: () -> Unit,
@@ -77,17 +69,9 @@ fun ReaderDefaultsScreen(
     // (hiding it makes the feature undiscoverable until the user changes phones).
     val hasDisplayCutout = rememberReaderWindowInsetsCss().hasCutout
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.reader_defaults_title)) },
-                navigationIcon = settingsBackIcon {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-            )
-        },
+    SettingsScaffold(
+        title = stringResource(R.string.reader_defaults_title),
+        onBack = onBack,
     ) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -312,6 +296,7 @@ fun ReaderDefaultsScreen(
                         overlay = epubOverlay,
                         onOverlayChange = { new -> readerSettingsViewModel.updateEpubOverlay { new } },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        useSectionCards = false,
                     )
                 }
             }

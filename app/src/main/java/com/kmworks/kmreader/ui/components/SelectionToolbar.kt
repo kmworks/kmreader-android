@@ -33,6 +33,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** One batch action shown in [SelectionToolbar]. */
 private class SelectionAction(
@@ -118,7 +124,11 @@ fun SelectionToolbar(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        color = if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            MiuixTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
         shadowElevation = 12.dp,
     ) {
         Column(modifier = Modifier.navigationBarsPadding()) {
@@ -133,19 +143,13 @@ fun SelectionToolbar(
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = onDone) {
-                                Icon(Icons.Filled.Close, contentDescription = doneLabel)
-                            }
-                            Text(
-                                text = countText,
+                            SelectionBarButton(onDone, Icons.Filled.Close, doneLabel)
+                            SelectionCountText(
+                                countText,
                                 modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center,
                             )
-                            IconButton(onClick = onSelectAll) {
-                                Icon(Icons.Outlined.SelectAll, contentDescription = selectAllLabel)
-                            }
+                            SelectionBarButton(onSelectAll, Icons.Outlined.SelectAll, selectAllLabel)
                         }
                         // The batch actions sit on the bottom row so the thumb reaches them first.
                         Row(
@@ -171,19 +175,17 @@ fun SelectionToolbar(
                             .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = onDone) {
-                            Icon(Icons.Filled.Close, contentDescription = doneLabel)
-                        }
-                        Text(
-                            text = countText,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        SelectionBarButton(onDone, Icons.Filled.Close, doneLabel)
+                        SelectionCountText(countText)
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick = onSelectAll) {
-                            Icon(Icons.Outlined.SelectAll, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(selectAllLabel)
+                        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                            AppTextAction(text = selectAllLabel, onClick = onSelectAll)
+                        } else {
+                            TextButton(onClick = onSelectAll) {
+                                Icon(Icons.Outlined.SelectAll, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text(selectAllLabel)
+                            }
                         }
                         actions.forEach { action ->
                             SelectionActionIcon(action = action, enabled = actionsEnabled)
@@ -196,11 +198,67 @@ fun SelectionToolbar(
 }
 
 @Composable
+private fun SelectionBarButton(
+    onClick: () -> Unit,
+    icon: ImageVector,
+    label: String,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixIconButton(onClick = onClick) {
+            MiuixIcon(icon, contentDescription = label)
+        }
+        return
+    }
+    IconButton(onClick = onClick) {
+        Icon(icon, contentDescription = label)
+    }
+}
+
+@Composable
+private fun SelectionCountText(
+    text: String,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign? = null,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text,
+            modifier = modifier,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            textAlign = textAlign,
+        )
+        return
+    }
+    Text(
+        text,
+        modifier = modifier,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = textAlign,
+    )
+}
+
+@Composable
 private fun SelectionActionIcon(
     action: SelectionAction,
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixIconButton(onClick = action.onClick, enabled = enabled, modifier = modifier) {
+            MiuixIcon(
+                imageVector = action.icon,
+                contentDescription = action.label,
+                tint = if (action.destructive) {
+                    MiuixTheme.colorScheme.error.copy(alpha = if (enabled) 1f else 0.38f)
+                } else {
+                    MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = if (enabled) 1f else 0.38f)
+                },
+            )
+        }
+        return
+    }
     IconButton(onClick = action.onClick, enabled = enabled, modifier = modifier) {
         Icon(
             imageVector = action.icon,

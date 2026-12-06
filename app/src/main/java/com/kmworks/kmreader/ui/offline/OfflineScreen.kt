@@ -78,7 +78,15 @@ import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
-import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.ui.components.glassBackdropSource
+import com.kmworks.kmreader.ui.components.AppSwitch
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import dev.chrisbanes.haze.rememberHazeState
 
 /** Downloads tab (mirrors OfflineView + OfflineTasksView + OfflineDownloadedBookGroupView + ReadListOfflinePolicyMenuItems). */
@@ -142,11 +150,20 @@ fun OfflineScreen(
             actions = {
                 // Library scope (mirrors LibraryScopeMenu): real library list filtering queue and downloads
                 Box {
-                    IconButton(onClick = { scopeMenuOpen = true }) {
-                        Icon(
-                            Icons.Outlined.Checklist,
-                            contentDescription = stringResource(R.string.offline_library_scope),
-                        )
+                    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                        MiuixIconButton(onClick = { scopeMenuOpen = true }) {
+                            MiuixIcon(
+                                Icons.Outlined.Checklist,
+                                contentDescription = stringResource(R.string.offline_library_scope),
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = { scopeMenuOpen = true }) {
+                            Icon(
+                                Icons.Outlined.Checklist,
+                                contentDescription = stringResource(R.string.offline_library_scope),
+                            )
+                        }
                     }
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,
@@ -190,7 +207,7 @@ fun OfflineScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(hazeState)
+                        .glassBackdropSource(hazeState)
                         .padding(horizontal = outerPadding),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -235,7 +252,7 @@ fun OfflineScreen(
                 val sidePadding = maxOf(16.dp, (maxWidth - 760.dp) / 2)
                 LazyColumn(
                     state = singleListState,
-                    modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                    modifier = Modifier.fillMaxSize().glassBackdropSource(hazeState),
                     contentPadding = PaddingValues(
                         start = sidePadding,
                         top = glassTopBarTopPadding() + 16.dp,
@@ -395,25 +412,51 @@ private fun OfflineSectionHeader(title: String, icon: ImageVector? = null) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                modifier = Modifier.size(16.dp),
-            )
+            if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                MiuixIcon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.size(16.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    modifier = Modifier.size(16.dp),
+                )
+            }
             Spacer(Modifier.width(6.dp))
         }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            MiuixText(
+                title,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        } else {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
 /** One rounded card that holds a group of rows. */
 @Composable
 private fun OfflineCard(content: @Composable ColumnScope.() -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            insideMargin = PaddingValues(0.dp),
+            content = content,
+        )
+        return
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -441,7 +484,11 @@ private fun OfflineGroupedRow(
             bottomStart = if (index == lastIndex) corner else 0.dp,
             bottomEnd = if (index == lastIndex) corner else 0.dp,
         ),
-        color = MaterialTheme.colorScheme.surface,
+        color = if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            MiuixTheme.colorScheme.background
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column {
@@ -526,6 +573,32 @@ private fun StorageCard(used: Long, total: Long) {
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun OfflineActionButton(
+    onClick: () -> Unit,
+    icon: ImageVector,
+    description: String,
+    destructive: Boolean = false,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixIconButton(onClick = onClick) {
+            MiuixIcon(
+                icon,
+                contentDescription = description,
+                tint = if (destructive) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurface,
+            )
+        }
+        return
+    }
+    IconButton(onClick = onClick) {
+        Icon(
+            icon,
+            contentDescription = description,
+            tint = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -632,33 +705,31 @@ private fun DownloadTaskRow(
             }
         }
         Spacer(Modifier.width(4.dp))
-        IconButton(onClick = onPauseResume) {
-            Icon(
-                imageVector = when (task.status) {
+        OfflineActionButton(
+            onClick = onPauseResume,
+            icon = when (task.status) {
+                DownloadTaskUi.Status.Downloading,
+                DownloadTaskUi.Status.Queued,
+                -> Icons.Filled.Pause
+                DownloadTaskUi.Status.Paused -> Icons.Filled.PlayArrow
+                DownloadTaskUi.Status.Failed -> Icons.Filled.Refresh
+            },
+            description = stringResource(
+                when (task.status) {
                     DownloadTaskUi.Status.Downloading,
                     DownloadTaskUi.Status.Queued,
-                    -> Icons.Filled.Pause
-                    DownloadTaskUi.Status.Paused -> Icons.Filled.PlayArrow
-                    DownloadTaskUi.Status.Failed -> Icons.Filled.Refresh
+                    -> R.string.offline_pause
+                    DownloadTaskUi.Status.Paused -> R.string.offline_resume
+                    DownloadTaskUi.Status.Failed -> R.string.common_retry
                 },
-                contentDescription = stringResource(
-                    when (task.status) {
-                        DownloadTaskUi.Status.Downloading,
-                        DownloadTaskUi.Status.Queued,
-                        -> R.string.offline_pause
-                        DownloadTaskUi.Status.Paused -> R.string.offline_resume
-                        DownloadTaskUi.Status.Failed -> R.string.common_retry
-                    },
-                ),
-            )
-        }
-        IconButton(onClick = onCancel) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = stringResource(R.string.common_cancel),
-                tint = MaterialTheme.colorScheme.error,
-            )
-        }
+            ),
+        )
+        OfflineActionButton(
+            onClick = onCancel,
+            icon = Icons.Filled.Close,
+            description = stringResource(R.string.common_cancel),
+            destructive = true,
+        )
     }
 }
 
@@ -678,17 +749,28 @@ private fun PolicySwitchRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                MiuixText(title, style = MiuixTheme.textStyles.body1)
+                MiuixText(
+                    subtitle,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = null)
+        AppSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

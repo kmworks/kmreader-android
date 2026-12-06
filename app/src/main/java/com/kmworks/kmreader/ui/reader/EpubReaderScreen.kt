@@ -75,6 +75,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
 import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -2216,7 +2217,7 @@ private fun RealEpubReader(
                         // Total-progress scrubber (the old bottom bar's slider lives in the panel
                         // now, so the reading surface stays chrome-free)
                         val progress = scrub ?: state.totalProgression
-                        Slider(
+                        AppSlider(
                             value = progress,
                             onValueChange = { scrub = it },
                             onValueChangeFinished = {
@@ -2236,11 +2237,9 @@ private fun RealEpubReader(
                                 scrub = null
                             },
                             valueRange = 0f..1f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = pageContent,
-                                activeTrackColor = pageContent,
-                                inactiveTrackColor = pageContent.copy(alpha = 0.3f),
-                            ),
+                            thumbColor = pageContent,
+                            activeTrackColor = pageContent,
+                            inactiveTrackColor = pageContent.copy(alpha = 0.3f),
                             modifier = Modifier
                                 .width(240.dp)
                                 .shadow(chromeSurface.shadowElevation, RoundedCornerShape(22.dp))

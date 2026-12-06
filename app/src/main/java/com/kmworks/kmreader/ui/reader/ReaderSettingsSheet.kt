@@ -2,8 +2,12 @@ package com.kmworks.kmreader.ui.reader
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,6 +27,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material3.MaterialTheme
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.image.upscale.UpscaleConfig
+import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppSlider
+import com.kmworks.kmreader.ui.components.AppSwitch
+import com.kmworks.kmreader.ui.settings.MiuixSettingsSection
+import com.kmworks.kmreader.ui.settings.MiuixSettingsSliderRow
+import com.kmworks.kmreader.ui.settings.MiuixSettingsSwitchRow
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
 /**
@@ -47,19 +61,23 @@ fun ReaderSettingsSheet(
     val hasDisplayCutout = rememberReaderWindowInsetsCss().hasCutout
 
     AppModalDialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Text(
                 stringResource(R.string.reader_settings_title),
                 style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 8.dp),
+                modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
             )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+            ) {
 
-            SettingsGroupTitle(stringResource(R.string.reader_group_appearance))
+            ReaderSettingsGroup(stringResource(R.string.reader_group_appearance)) {
             SettingsChoiceRow(
                 label = stringResource(R.string.reader_background_title),
                 options = ReaderBackground.entries,
@@ -82,7 +100,8 @@ fun ReaderSettingsSheet(
             // Reading behavior shared by all three readers (one persisted switch per row; the
             // Reader Defaults page mirrors the same values). Kept in the appearance group because
             // both rows change what the window looks like while reading.
-            SettingsGroupTitle(stringResource(R.string.reader_behavior_section))
+            }
+            ReaderSettingsGroup(stringResource(R.string.reader_behavior_section)) {
             SettingsToggleRow(
                 label = stringResource(R.string.reader_keep_screen_awake),
                 checked = settings.keepScreenAwake,
@@ -114,7 +133,8 @@ fun ReaderSettingsSheet(
                 )
             }
 
-            SettingsGroupTitle(stringResource(R.string.reader_group_page_turn))
+            }
+            ReaderSettingsGroup(stringResource(R.string.reader_group_page_turn)) {
             if (!isWebtoon) {
                 SettingsChoiceRow(
                     label = stringResource(R.string.reader_transition_title),
@@ -170,7 +190,8 @@ fun ReaderSettingsSheet(
                 }
             }
 
-            SettingsGroupTitle(stringResource(R.string.reader_group_gestures))
+            }
+            ReaderSettingsGroup(stringResource(R.string.reader_group_gestures)) {
             SettingsChoiceRow(
                 label = stringResource(R.string.reader_double_tap_action),
                 options = DoubleTapZoomMode.entries,
@@ -198,7 +219,8 @@ fun ReaderSettingsSheet(
                 onSelect = { value -> onUpdate { it.copy(longPressAction = value) } },
             )
 
-            SettingsGroupTitle(stringResource(R.string.reader_group_performance))
+            }
+            ReaderSettingsGroup(stringResource(R.string.reader_group_performance)) {
             SettingsChoiceRow(
                 label = stringResource(R.string.reader_preload_title),
                 options = PreloadProfile.entries,
@@ -214,7 +236,8 @@ fun ReaderSettingsSheet(
                 },
             )
 
-            SettingsGroupTitle(stringResource(R.string.reader_group_image_processing))
+            }
+            ReaderSettingsGroup(stringResource(R.string.reader_group_image_processing)) {
             SettingsChoiceRow(
                 label = stringResource(R.string.reader_crop_title),
                 options = BorderCropMode.entries,
@@ -283,6 +306,24 @@ fun ReaderSettingsSheet(
                 SettingsHintText(stringResource(R.string.reader_upscale_preload_ahead_hint))
                 SettingsHintText(stringResource(R.string.reader_upscale_hint))
             }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderSettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsSection(
+            title = title,
+            modifier = Modifier.padding(bottom = 12.dp),
+            content = content,
+        )
+    } else {
+        Column {
+            SettingsGroupTitle(title)
+            content()
         }
     }
 }
@@ -299,6 +340,15 @@ private fun SettingsGroupTitle(title: String) {
 
 @Composable
 private fun SettingsHintText(text: String) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text = text,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
+        )
+        return
+    }
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
@@ -307,6 +357,7 @@ private fun SettingsHintText(text: String) {
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> SettingsChoiceRow(
     label: String,
@@ -315,19 +366,29 @@ private fun <T> SettingsChoiceRow(
     optionLabel: @Composable (T) -> String,
     onSelect: (T) -> Unit,
 ) {
-    Column(modifier = Modifier.padding(vertical = 6.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp),
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    Column(
+        modifier = if (miuix) {
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+        } else {
+            Modifier.padding(vertical = 6.dp)
+        },
+    ) {
+        if (miuix) {
+            MiuixText(label, style = MiuixTheme.textStyles.main)
+        } else {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             options.forEach { option ->
-                FilterChip(
+                AppChoiceChip(
                     selected = option == selected,
                     onClick = { onSelect(option) },
-                    label = { Text(optionLabel(option), style = MaterialTheme.typography.labelMedium) },
+                    label = optionLabel(option),
                 )
             }
         }
@@ -342,6 +403,17 @@ private fun SettingsToggleRow(
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsSwitchRow(
+            title = label,
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            subtitle = subtitle,
+            icon = null,
+            enabled = enabled,
+        )
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -362,7 +434,7 @@ private fun SettingsToggleRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        AppSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 
@@ -375,6 +447,17 @@ private fun SettingsSliderRow(
     display: String,
     onValueChange: (Float) -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsSliderRow(
+            title = label,
+            value = value,
+            valueRange = valueRange,
+            steps = steps,
+            valueLabel = display,
+            onValueChange = onValueChange,
+        )
+        return
+    }
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
         Row {
             Text(
@@ -389,6 +472,6 @@ private fun SettingsSliderRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Slider(value = value, onValueChange = onValueChange, valueRange = valueRange, steps = steps)
+        AppSlider(value = value, onValueChange = onValueChange, valueRange = valueRange, steps = steps)
     }
 }

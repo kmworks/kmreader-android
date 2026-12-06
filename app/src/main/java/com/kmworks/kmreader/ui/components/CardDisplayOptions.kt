@@ -13,7 +13,7 @@ import androidx.compose.runtime.compositionLocalOf
  */
 data class CardDisplayOptions(
     val coverOnly: Boolean = false,
-    val textOverlay: Boolean = false,
+    val textOverlay: Boolean = true,
     val showBookSeriesTitle: Boolean = true,
     val preserveAspectRatio: Boolean = true,
     val showShadow: Boolean = true,

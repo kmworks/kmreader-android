@@ -67,6 +67,18 @@ import com.kmworks.kmreader.ui.settings.SettingsDangerRow
 import com.kmworks.kmreader.ui.settings.SettingsRowDivider
 import com.kmworks.kmreader.ui.settings.SettingsSection
 import com.kmworks.kmreader.ui.settings.SettingsSwitchRow
+import com.kmworks.kmreader.ui.settings.SettingsScaffold
+import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.AppSwitch
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
 
 /**
@@ -99,21 +111,11 @@ fun SettingsDashboardScreen(
     val orderedIds = dragOrder ?: visibleSections.map { it.id }
     val orderedSettings = orderedIds.mapNotNull { sectionsById[it] }
     var showResetConfirm by remember { mutableStateOf(false) }
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.dashboard_title)) },
-                navigationIcon = settingsBackIcon {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
-                },
-            )
-        },
+    SettingsScaffold(
+        title = stringResource(R.string.dashboard_title),
+        onBack = onBack,
     ) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -175,7 +177,9 @@ fun SettingsDashboardScreen(
                                     shadowElevation = if (isDragging) 6.dp.toPx() else 0f
                                 }
                                 .background(
-                                    if (isDragging) {
+                                    if (miuix) {
+                                        if (isDragging) MiuixTheme.colorScheme.secondaryContainer else MiuixTheme.colorScheme.background
+                                    } else if (isDragging) {
                                         MaterialTheme.colorScheme.surfaceContainerHigh
                                     } else {
                                         MaterialTheme.colorScheme.surface
@@ -237,6 +241,41 @@ fun SettingsDashboardScreen(
     }
 
     if (showResetConfirm) {
+        if (miuix) {
+            AppModalDialog(onDismissRequest = { showResetConfirm = false }) {
+                Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                    MiuixPanelHeader(
+                        title = stringResource(R.string.dashboard_reset_default),
+                        onDismiss = { showResetConfirm = false },
+                    )
+                    MiuixText(
+                        stringResource(R.string.dashboard_reset_confirm),
+                        style = MiuixTheme.textStyles.body1,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AppSecondaryButton(
+                            text = stringResource(R.string.common_cancel),
+                            onClick = { showResetConfirm = false },
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppPrimaryButton(
+                            text = stringResource(R.string.dashboard_reset_default),
+                            onClick = {
+                                showResetConfirm = false
+                                viewModel.reset()
+                            },
+                            destructive = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            return
+        }
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
             title = { Text(stringResource(R.string.dashboard_reset_default)) },
@@ -276,6 +315,7 @@ private fun SectionSettingRow(
     onDragEnd: () -> Unit,
     onToggle: () -> Unit,
 ) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -283,14 +323,21 @@ private fun SectionSettingRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Section icon (aligned with the row-leading section.icon in iOS SettingsDashboardView)
-        Icon(
-            imageVector = setting.icon(),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .width(24.dp)
-                .size(20.dp),
-        )
+        if (miuix) {
+            MiuixIcon(
+                imageVector = setting.icon(),
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.width(24.dp).size(20.dp),
+            )
+        } else {
+            Icon(
+                imageVector = setting.icon(),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(24.dp).size(20.dp),
+            )
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             // Phone windows default every non-horizontal section to medium cards (see DashboardSectionRow)
@@ -300,47 +347,65 @@ private fun SectionSettingRow(
                 setting.defaultKind
             }
             val defaultKindLabel = stringResource(dashboardCardKindLabelRes(defaultKind))
-            Text(
-                text = dashboardSectionTitleRes(setting.id)?.let { stringResource(it) } ?: setting.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+            val sectionTitle = dashboardSectionTitleRes(setting.id)?.let { stringResource(it) } ?: setting.title
+            val kindSummary = if (!isCustom) {
+                stringResource(R.string.dashboard_kind_default_line, defaultKindLabel)
+            } else {
+                stringResource(
+                    R.string.dashboard_kind_custom_line,
+                    stringResource(dashboardCardKindLabelRes(effectiveKind)),
+                )
+            }
+            if (miuix) {
+                MiuixText(sectionTitle, style = MiuixTheme.textStyles.body1)
+                MiuixText(
+                    kindSummary,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                Text(sectionTitle, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    kindSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        AppSwitch(checked = true, onCheckedChange = { onToggle() })
+        val dragDescription = if (dragging) {
+            stringResource(R.string.dashboard_drag_dragging)
+        } else {
+            stringResource(R.string.dashboard_drag_hint)
+        }
+        val dragModifier = Modifier
+            .padding(start = 8.dp)
+            .pointerInput(setting.id) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { onDragStart() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        onDrag(dragAmount.y)
+                    },
+                    onDragEnd = { onDragEnd() },
+                    onDragCancel = { onDragEnd() },
+                )
+            }
+        if (miuix) {
+            MiuixIcon(
+                Icons.Filled.DragHandle,
+                contentDescription = dragDescription,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = dragModifier,
             )
-            Text(
-                text = if (!isCustom) {
-                    stringResource(R.string.dashboard_kind_default_line, defaultKindLabel)
-                } else {
-                    stringResource(
-                        R.string.dashboard_kind_custom_line,
-                        stringResource(dashboardCardKindLabelRes(effectiveKind)),
-                    )
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        } else {
+            Icon(
+                Icons.Filled.DragHandle,
+                contentDescription = dragDescription,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = dragModifier,
             )
         }
-        Switch(checked = true, onCheckedChange = { onToggle() })
-        Icon(
-            imageVector = Icons.Filled.DragHandle,
-            contentDescription = if (dragging) {
-                stringResource(R.string.dashboard_drag_dragging)
-            } else {
-                stringResource(R.string.dashboard_drag_hint)
-            },
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .padding(start = 8.dp)
-                .pointerInput(setting.id) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { onDragStart() },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            onDrag(dragAmount.y)
-                        },
-                        onDragEnd = { onDragEnd() },
-                        onDragCancel = { onDragEnd() },
-                    )
-                },
-        )
     }
 }
 
@@ -350,39 +415,67 @@ private fun HiddenSectionRow(
     setting: DashboardSectionSetting,
     onShow: () -> Unit,
 ) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            imageVector = setting.icon(),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-            modifier = Modifier
-                .width(24.dp)
-                .size(20.dp),
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = dashboardSectionTitleRes(setting.id)?.let { stringResource(it) } ?: setting.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (miuix) {
+            MiuixIcon(
+                imageVector = setting.icon(),
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.width(24.dp).size(20.dp),
             )
-            Text(
-                text = stringResource(R.string.dashboard_hidden_badge),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        } else {
+            Icon(
+                imageVector = setting.icon(),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.width(24.dp).size(20.dp),
             )
         }
-        IconButton(onClick = onShow) {
-            Icon(
-                Icons.Filled.Add,
-                contentDescription = stringResource(R.string.dashboard_show_section),
-                tint = Color(0xFF43A047),
-            )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            val title = dashboardSectionTitleRes(setting.id)?.let { stringResource(it) } ?: setting.title
+            if (miuix) {
+                MiuixText(
+                    title,
+                    style = MiuixTheme.textStyles.body1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                MiuixText(
+                    stringResource(R.string.dashboard_hidden_badge),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    text = stringResource(R.string.dashboard_hidden_badge),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (miuix) {
+            MiuixIconButton(onClick = onShow) {
+                MiuixIcon(
+                    Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.dashboard_show_section),
+                    tint = MiuixTheme.colorScheme.primary,
+                )
+            }
+        } else {
+            IconButton(onClick = onShow) {
+                Icon(
+                    Icons.Filled.Add,
+                    contentDescription = stringResource(R.string.dashboard_show_section),
+                    tint = Color(0xFF43A047),
+                )
+            }
         }
     }
 }

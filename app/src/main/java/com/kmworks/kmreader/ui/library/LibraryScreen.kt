@@ -38,7 +38,6 @@ import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.TheaterComedy
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -97,6 +96,7 @@ import com.kmworks.kmreader.ui.components.rememberBrowseFilterSuggestions
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.AppMenuItem
 import com.kmworks.kmreader.ui.components.LibraryPinSheet
 import com.kmworks.kmreader.ui.components.SeriesGridCard
 import com.kmworks.kmreader.ui.components.SeriesListRow
@@ -112,7 +112,7 @@ import com.kmworks.kmreader.ui.detail.SeriesEditSheet
 import com.kmworks.kmreader.ui.lists.AddToListSheet
 import com.kmworks.kmreader.ui.lists.ListSelection
 import com.kmworks.kmreader.ui.util.shareText
-import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 
@@ -279,7 +279,7 @@ fun LibraryScreen(
 
                 layout == BrowseLayout.List -> LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                    modifier = Modifier.fillMaxSize().glassBackdropSource(hazeState),
                     contentPadding = PaddingValues(
                         top = glassTopBarTopPadding() + 4.dp,
                         bottom = 8.dp + LocalNavOverlaySpace.current,
@@ -348,7 +348,7 @@ fun LibraryScreen(
                 else -> LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = if (layout == BrowseLayout.LargeGrid) 152.dp else 110.dp),
                     state = gridState,
-                    modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                    modifier = Modifier.fillMaxSize().glassBackdropSource(hazeState),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         top = glassTopBarTopPadding() + 4.dp,
@@ -461,8 +461,8 @@ fun LibraryScreen(
                         // Mirrors iOS LibraryScopeMenu: Pinned (when pins exist) / All Libraries /
                         // single libraries / pin editing
                         if (state.pinnedIds.isNotEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.library_scope_pinned)) },
+                            AppMenuItem(
+                                text = stringResource(R.string.library_scope_pinned),
                                 leadingIcon = {
                                     Icon(Icons.Filled.PushPin, contentDescription = null)
                                 },
@@ -472,16 +472,16 @@ fun LibraryScreen(
                                 },
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.common_all_libraries)) },
+                        AppMenuItem(
+                            text = stringResource(R.string.common_all_libraries),
                             onClick = {
                                 viewModel.setScope(AppSettingsStore.SCOPE_ALL)
                                 scopeMenuOpen = false
                             },
                         )
                         state.libraries.forEach { library ->
-                            DropdownMenuItem(
-                                text = { Text(library.name) },
+                            AppMenuItem(
+                                text = library.name,
                                 onClick = {
                                     viewModel.setScope(AppSettingsStore.scopeForLibrary(library.id))
                                     scopeMenuOpen = false
@@ -489,8 +489,8 @@ fun LibraryScreen(
                             )
                         }
                         HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.library_pin_libraries)) },
+                        AppMenuItem(
+                            text = stringResource(R.string.library_pin_libraries),
                             onClick = {
                                 scopeMenuOpen = false
                                 showPinSheet = true

@@ -77,6 +77,7 @@ import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.EmptyState
 import com.kmworks.kmreader.ui.components.ContextMenuItem
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
+import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 import com.kmworks.kmreader.ui.components.collectionContextMenuItems
 import com.kmworks.kmreader.ui.components.LibraryPinSheet
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
@@ -91,7 +92,7 @@ import com.kmworks.kmreader.ui.components.hasScrolled
 import com.kmworks.kmreader.ui.components.libraryScopeLabel
 import com.kmworks.kmreader.ui.util.shareText
 import kotlinx.coroutines.launch
-import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 
 /** Lists tab: mirrors KMReader ListsBrowseView — three horizontal strips of
@@ -270,29 +271,23 @@ fun ListsScreen(
     }
 
     deleteTarget?.let { (groupTitle, entry) ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text(stringResource(R.string.lists_delete_item_title, groupTitle)) },
-            text = { Text(stringResource(R.string.lists_delete_item_message, entry.title)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleteTarget = null
-                    when (groupTitle) {
-                        groupCollectionsLabel -> viewModel.deleteCollection(entry) { ok ->
-                            if (!ok) coroutineScope.launch { notifyActionFailure(collectionDeleteLabel) }
-                        }
-                        groupReadListsLabel -> viewModel.deleteReadList(entry) { ok ->
-                            if (!ok) coroutineScope.launch { notifyActionFailure(readListDeleteLabel) }
-                        }
-                        else -> viewModel.deleteSmartList(entry) { ok ->
-                            if (!ok) coroutineScope.launch { notifyActionFailure(smartListDeleteLabel) }
-                        }
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.lists_delete_item_title, groupTitle),
+            message = stringResource(R.string.lists_delete_item_message, entry.title),
+            onConfirm = {
+                when (groupTitle) {
+                    groupCollectionsLabel -> viewModel.deleteCollection(entry) { ok ->
+                        if (!ok) coroutineScope.launch { notifyActionFailure(collectionDeleteLabel) }
                     }
-                }) { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) }
+                    groupReadListsLabel -> viewModel.deleteReadList(entry) { ok ->
+                        if (!ok) coroutineScope.launch { notifyActionFailure(readListDeleteLabel) }
+                    }
+                    else -> viewModel.deleteSmartList(entry) { ok ->
+                        if (!ok) coroutineScope.launch { notifyActionFailure(smartListDeleteLabel) }
+                    }
+                }
             },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text(stringResource(R.string.common_cancel)) }
-            },
+            onDismiss = { deleteTarget = null },
         )
     }
 
@@ -501,7 +496,7 @@ private fun ListsGroupPage(
                     state = gridState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(barHazeState),
+                        .glassBackdropSource(barHazeState),
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         top = glassTopBarTopPadding() + 16.dp,
@@ -801,7 +796,7 @@ private fun ListsTabBody(
         ) {
             LazyColumn(
                 state = pageListState,
-                modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                modifier = Modifier.fillMaxSize().glassBackdropSource(hazeState),
                 contentPadding = PaddingValues(
                     top = if (state.hasSession) glassTopBarTopPadding() + 8.dp else 8.dp,
                     bottom = 8.dp + LocalNavOverlaySpace.current,

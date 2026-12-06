@@ -2,7 +2,10 @@ package com.kmworks.kmreader.ui.update
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -16,6 +19,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * The "new version" dialog, shared by the launch check and the About page.
@@ -31,6 +42,63 @@ fun UpdateAvailableDialog(
     val update = state.update ?: return
     val uriHandler = LocalUriHandler.current
     val notes = update.notes?.trim().orEmpty()
+    val download = {
+        val url = update.downloadUrl ?: update.releaseUrl
+        if (url != null) runCatching { uriHandler.openUri(url) }
+        onDismiss()
+    }
+
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppModalDialog(onDismissRequest = onDismiss) {
+            Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.settings_updates_dialog_title),
+                    onDismiss = onDismiss,
+                )
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MiuixText(
+                        text = stringResource(
+                            R.string.settings_updates_dialog_message,
+                            update.version,
+                            state.currentVersion,
+                        ),
+                        style = MiuixTheme.textStyles.body1,
+                    )
+                    if (notes.isNotEmpty()) {
+                        MiuixText(
+                            text = notes,
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 40,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AppSecondaryButton(
+                        text = stringResource(R.string.settings_updates_later),
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppPrimaryButton(
+                        text = stringResource(R.string.settings_updates_download),
+                        onClick = download,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        return
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -63,11 +131,7 @@ fun UpdateAvailableDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    val url = update.downloadUrl ?: update.releaseUrl
-                    if (url != null) runCatching { uriHandler.openUri(url) }
-                    onDismiss()
-                },
+                onClick = download,
             ) {
                 Text(stringResource(R.string.settings_updates_download))
             }

@@ -48,10 +48,14 @@ import com.kmworks.kmreader.core.data.toPatchJson
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SeriesStatus
 import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.LockableChoiceRow
 import com.kmworks.kmreader.ui.components.LockableDropdownRow
 import com.kmworks.kmreader.ui.components.LockableListSection
 import com.kmworks.kmreader.ui.components.LockableTextField
+import com.kmworks.kmreader.ui.components.MetadataEditCard
 import com.kmworks.kmreader.ui.components.languageDisplayName
 import com.kmworks.kmreader.ui.components.languagePickerOptions
 import com.kmworks.kmreader.ui.components.lockUpdate
@@ -244,6 +248,8 @@ fun SeriesEditSheet(
     var linksLocked by remember(initial) { mutableStateOf(initialLocks.linksLock) }
     val sharingLabels = remember(initial) { initial.sharingLabels.toMutableStateList() }
     var sharingLabelsLocked by remember(initial) { mutableStateOf(initialLocks.sharingLabelsLock) }
+    val contentScrollState = rememberScrollState()
+    LaunchedEffect(tab) { contentScrollState.scrollTo(0) }
 
     AppModalDialog(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(
@@ -270,10 +276,10 @@ fun SeriesEditSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 EditTab.entries.forEach { entry ->
-                    FilterChip(
+                    AppChoiceChip(
                         selected = tab == entry,
                         onClick = { tab = entry },
-                        label = { Text(stringResource(entry.labelRes)) },
+                        label = stringResource(entry.labelRes),
                     )
                 }
             }
@@ -284,7 +290,7 @@ fun SeriesEditSheet(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(contentScrollState),
             ) {
                 if (loadingValues) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -299,6 +305,7 @@ fun SeriesEditSheet(
                         )
                     }
                 }
+                MetadataEditCard {
                 when (tab) {
                     EditTab.General -> {
                         LockableTextField(stringResource(R.string.book_summary), summary, singleLine = false)
@@ -407,18 +414,19 @@ fun SeriesEditSheet(
                         )
                     }
                 }
+                }
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(
+                AppSecondaryButton(
+                    text = stringResource(R.string.common_cancel),
                     onClick = onDismiss,
                     enabled = !saving,
                     modifier = Modifier.weight(1f),
-                    colors = secondaryButtonColors(),
-                ) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-                Button(                    onClick = {
+                )
+                AppPrimaryButton(
+                    text = stringResource(if (saving) R.string.common_loading else R.string.common_save),
+                    onClick = {
                         onSave(
                             buildSeriesPatchBody(
                                 initial = initial,
@@ -455,17 +463,7 @@ fun SeriesEditSheet(
                     },
                     enabled = !saving && !loadingValues,
                     modifier = Modifier.weight(1f),
-                ) {
-                    if (saving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text(stringResource(R.string.common_save))
-                    }
-                }
+                )
             }
         }
     }

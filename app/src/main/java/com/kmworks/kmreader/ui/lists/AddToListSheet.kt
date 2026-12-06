@@ -1,12 +1,15 @@
 package com.kmworks.kmreader.ui.lists
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,11 +34,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.SampleData.ListEntry
+import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelSection
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** "Add to collection/read list" picker (mirrors CollectionPickerSheet/ReadListPickerSheet; tap = done). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -154,7 +167,118 @@ fun AddToListSheet(
         )
         return
     }
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     AppModalDialog(onDismissRequest = onDismiss) {
+        if (miuix) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
+                    .heightIn(max = 560.dp)
+                    .padding(bottom = 20.dp),
+            ) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.lists_add_to_list_title),
+                    onDismiss = onDismiss,
+                )
+                AppFormTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = "",
+                    placeholder = stringResource(R.string.common_search),
+                    leadingIcon = {
+                        MiuixIcon(
+                            Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                ) {
+                    if (visibleCollections.isNotEmpty()) {
+                        MiuixPanelSection(stringResource(R.string.lists_group_collections)) {
+                            visibleCollections.forEach { entry ->
+                                MiuixListTargetRow(
+                                    entry = entry,
+                                    imageVector = Icons.Outlined.CollectionsBookmark,
+                                    countLabel = pluralStringResource(
+                                        R.plurals.lists_series_count,
+                                        entry.count,
+                                        entry.count,
+                                    ),
+                                    alreadyIn = entry.id in alreadyInIds,
+                                    onClick = {
+                                        onSelect(entry)
+                                        onDismiss()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (visibleReadLists.isNotEmpty()) {
+                        MiuixPanelSection(stringResource(R.string.lists_group_readlists)) {
+                            visibleReadLists.forEach { entry ->
+                                MiuixListTargetRow(
+                                    entry = entry,
+                                    imageVector = Icons.AutoMirrored.Outlined.ListAlt,
+                                    countLabel = pluralStringResource(
+                                        R.plurals.book_count,
+                                        entry.count,
+                                        entry.count,
+                                    ),
+                                    alreadyIn = entry.id in alreadyInIds,
+                                    onClick = {
+                                        onSelect(entry)
+                                        onDismiss()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (noMatches) {
+                        MiuixText(
+                            text = stringResource(R.string.lists_no_matches),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(start = 4.dp, top = 16.dp),
+                        )
+                    }
+                }
+                if (showCreateCollection || showCreateReadList) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (showCreateCollection) {
+                            AppSecondaryButton(
+                                text = stringResource(R.string.collection_new_action),
+                                onClick = { createMode = "collection" },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (showCreateReadList) {
+                            AppSecondaryButton(
+                                text = stringResource(R.string.readlist_new_action),
+                                onClick = { createMode = "readlist" },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
@@ -270,6 +394,53 @@ fun AddToListSheet(
                     Text(stringResource(R.string.readlist_new_action))
                 }
             }
+        }
+        }
+    }
+}
+
+@Composable
+private fun MiuixListTargetRow(
+    entry: ListEntry,
+    imageVector: ImageVector,
+    countLabel: String,
+    alreadyIn: Boolean,
+    onClick: () -> Unit,
+) {
+    val tint = if (alreadyIn) {
+        MiuixTheme.colorScheme.disabledOnSecondaryVariant
+    } else {
+        MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = !alreadyIn, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MiuixIcon(imageVector, contentDescription = null, tint = tint)
+        Spacer(Modifier.width(16.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            MiuixText(
+                text = entry.title,
+                style = MiuixTheme.textStyles.body1,
+                color = if (alreadyIn) tint else MiuixTheme.colorScheme.onSurface,
+                maxLines = 1,
+            )
+            MiuixText(
+                text = countLabel,
+                style = MiuixTheme.textStyles.body2,
+                color = tint,
+                maxLines = 1,
+            )
+        }
+        if (alreadyIn) {
+            MiuixIcon(
+                Icons.Filled.Check,
+                contentDescription = stringResource(R.string.lists_already_in_list),
+                tint = MiuixTheme.colorScheme.primary,
+            )
         }
     }
 }

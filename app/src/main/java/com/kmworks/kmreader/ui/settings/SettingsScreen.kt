@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.AdminPanelSettings
@@ -35,14 +34,10 @@ import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -63,6 +58,8 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.ui.RootViewModel
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
@@ -112,7 +109,6 @@ internal fun isSettingsSplitLayout(smallestScreenWidthDp: Int, screenWidthDp: In
  * @param splitDetail detail pane of the split layout; receives the page, the callback that clears the
  * selection, and the callback that switches to another page without going back through the hub.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
@@ -198,32 +194,27 @@ fun SettingsScreen(
 }
 
 /** The hub itself: a titled, scrollable list of section cards (one column, whatever the window width). */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SettingsHub(
     onBack: () -> Unit,
     groups: List<SettingsGroup>,
     modifier: Modifier = Modifier,
 ) {
-    Scaffold(
+    SettingsScaffold(
+        title = stringResource(R.string.settings_title),
+        onBack = onBack,
         modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.settings_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-            )
-        },
     ) { padding ->
+        val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(CardGap),
+            contentPadding = PaddingValues(
+                horizontal = if (miuix) 12.dp else 16.dp,
+                vertical = if (miuix) 12.dp else 8.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (miuix) 12.dp else CardGap),
         ) {
             items(groups, key = { it.title }) { group ->
                 SettingsGroupCard(group)

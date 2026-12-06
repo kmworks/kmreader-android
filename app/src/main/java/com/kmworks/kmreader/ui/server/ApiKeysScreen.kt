@@ -57,6 +57,18 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.ApiKeyDto
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.ui.settings.SettingsRowDivider
+import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -172,22 +184,24 @@ fun ApiKeysScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.server_admin_api_keys)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
-                },
+            AdminTopAppBar(
+                title = stringResource(R.string.server_admin_api_keys),
+                onBack = onBack,
                 actions = {
-                    IconButton(onClick = { addingComment = ""; showAdd = true }) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = stringResource(R.string.server_admin_api_keys_add),
-                        )
+                    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                        MiuixIconButton(onClick = { addingComment = ""; showAdd = true }) {
+                            MiuixIcon(
+                                Icons.Filled.Add,
+                                contentDescription = stringResource(R.string.server_admin_api_keys_add),
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = { addingComment = ""; showAdd = true }) {
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = stringResource(R.string.server_admin_api_keys_add),
+                            )
+                        }
                     }
                 },
             )
@@ -195,16 +209,10 @@ fun ApiKeysScreen(
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
             when {
-                state.loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                state.loading -> AdminLoading(modifier = Modifier.align(Alignment.Center))
                 state.keys.isEmpty() -> CenteredMessage(R.string.server_admin_api_keys_empty)
-                else -> Surface(
+                else -> AdminListCard(
                     modifier = Modifier.fillMaxSize(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                    ),
                 ) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -227,6 +235,49 @@ fun ApiKeysScreen(
     }
 
     if (showAdd) {
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            AppModalDialog(onDismissRequest = { if (!state.busy) showAdd = false }) {
+                Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                    MiuixPanelHeader(
+                        title = stringResource(R.string.server_admin_api_keys_add),
+                        onDismiss = { if (!state.busy) showAdd = false },
+                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AppFormTextField(
+                            value = addingComment,
+                            onValueChange = { addingComment = it },
+                            singleLine = true,
+                            label = stringResource(R.string.server_admin_api_keys_comment),
+                            supportingText = stringResource(R.string.server_admin_api_keys_comment_hint),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AppSecondaryButton(
+                            text = stringResource(R.string.common_cancel),
+                            onClick = { showAdd = false },
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppPrimaryButton(
+                            text = stringResource(R.string.server_admin_api_keys_create),
+                            onClick = {
+                                showAdd = false
+                                viewModel.create(addingComment)
+                            },
+                            enabled = !state.busy && addingComment.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            return
+        }
         AlertDialog(
             onDismissRequest = { if (!state.busy) showAdd = false },
             title = { Text(stringResource(R.string.server_admin_api_keys_add)) },
@@ -265,6 +316,59 @@ fun ApiKeysScreen(
 
     val createdKey = state.createdKey
     if (createdKey != null) {
+        val closeCreated = {
+            viewModel.dismissCreatedKey()
+            viewModel.load()
+        }
+        val copyCreated = {
+            clipboard.setText(AnnotatedString(createdKey))
+            closeCreated()
+        }
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            AppModalDialog(onDismissRequest = closeCreated) {
+                Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                    MiuixPanelHeader(
+                        title = stringResource(R.string.server_admin_api_keys_new_title),
+                        onDismiss = closeCreated,
+                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        state.createdComment?.takeIf { it.isNotBlank() }?.let {
+                            MiuixText(it, style = MiuixTheme.textStyles.body1)
+                        }
+                        MiuixText(
+                            createdKey,
+                            style = MiuixTheme.textStyles.body1.copy(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            ),
+                        )
+                        MiuixText(
+                            stringResource(R.string.server_admin_api_keys_new_hint),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AppSecondaryButton(
+                            text = stringResource(R.string.common_close),
+                            onClick = closeCreated,
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppPrimaryButton(
+                            text = stringResource(R.string.server_admin_api_keys_copy),
+                            onClick = copyCreated,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            return
+        }
         AlertDialog(
             onDismissRequest = viewModel::dismissCreatedKey,
             title = { Text(stringResource(R.string.server_admin_api_keys_new_title)) },
@@ -286,66 +390,75 @@ fun ApiKeysScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    clipboard.setText(AnnotatedString(createdKey))
-                    viewModel.dismissCreatedKey()
-                    viewModel.load()
-                }) { Text(stringResource(R.string.server_admin_api_keys_copy)) }
+                TextButton(onClick = copyCreated) { Text(stringResource(R.string.server_admin_api_keys_copy)) }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    viewModel.dismissCreatedKey()
-                    viewModel.load()
-                }) { Text(stringResource(R.string.common_close)) }
+                TextButton(onClick = closeCreated) { Text(stringResource(R.string.common_close)) }
             },
         )
     }
 
     pendingDelete?.let { key ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            title = { Text(stringResource(R.string.server_admin_api_keys_delete)) },
-            text = { Text(stringResource(R.string.server_admin_api_keys_delete_confirm, key.comment)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingDelete = null
-                    viewModel.delete(key.id)
-                }) { Text(stringResource(R.string.server_admin_api_keys_delete)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.server_admin_api_keys_delete),
+            message = stringResource(R.string.server_admin_api_keys_delete_confirm, key.comment),
+            confirmText = stringResource(R.string.server_admin_api_keys_delete),
+            onConfirm = { viewModel.delete(key.id) },
+            onDismiss = { pendingDelete = null },
         )
     }
 }
 
 @Composable
 private fun ApiKeyRow(key: ApiKeyDto, enabled: Boolean, onDelete: () -> Unit) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(
-            Icons.Outlined.Key,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp).padding(top = 2.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (miuix) {
+            MiuixIcon(
+                Icons.Outlined.Key,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp).padding(top = 2.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        } else {
+            Icon(
+                Icons.Outlined.Key,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp).padding(top = 2.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = key.comment.ifBlank { stringResource(R.string.server_admin_api_keys_unnamed) },
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = key.key,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (miuix) {
+                MiuixText(
+                    key.comment.ifBlank { stringResource(R.string.server_admin_api_keys_unnamed) },
+                    style = MiuixTheme.textStyles.body1,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                MiuixText(
+                    key.key,
+                    style = MiuixTheme.textStyles.body2.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    ),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                Text(
+                    text = key.comment.ifBlank { stringResource(R.string.server_admin_api_keys_unnamed) },
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = key.key,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             parseIsoMs(key.createdDate)?.let {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -365,12 +478,23 @@ private fun ApiKeyRow(key: ApiKeyDto, enabled: Boolean, onDelete: () -> Unit) {
                 }
             }
         }
-        IconButton(onClick = onDelete, enabled = enabled) {
-            Icon(
-                Icons.Filled.Delete,
-                contentDescription = stringResource(R.string.server_admin_api_keys_delete),
-                modifier = Modifier.size(20.dp),
-            )
+        if (miuix) {
+            MiuixIconButton(onClick = onDelete, enabled = enabled) {
+                MiuixIcon(
+                    Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.server_admin_api_keys_delete),
+                    modifier = Modifier.size(20.dp),
+                    tint = MiuixTheme.colorScheme.error,
+                )
+            }
+        } else {
+            IconButton(onClick = onDelete, enabled = enabled) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.server_admin_api_keys_delete),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }

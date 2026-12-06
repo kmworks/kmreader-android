@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -72,6 +73,15 @@ import com.kmworks.kmreader.core.network.ServerInstance
 import com.kmworks.kmreader.ui.RootViewModel
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.login.LoginScreen
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import kotlinx.coroutines.launch
@@ -197,24 +207,36 @@ fun ServerListScreen(
             }
             item {
                 Spacer(Modifier.height(4.dp))
-                TextButton(
-                    onClick = { showAddServer = true },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.server_add))
-                }
-                TextButton(
-                    onClick = { showLogoutConfirm = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                ) {
-                    Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.server_logout))
+                if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                    AppSecondaryButton(
+                        text = stringResource(R.string.server_add),
+                        onClick = { showAddServer = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    AppSecondaryButton(
+                        text = stringResource(R.string.server_logout),
+                        onClick = { showLogoutConfirm = true },
+                        destructive = true,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                } else {
+                    TextButton(
+                        onClick = { showAddServer = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.server_add))
+                    }
+                    TextButton(
+                        onClick = { showLogoutConfirm = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.server_logout))
+                    }
                 }
             }
         }
@@ -224,57 +246,28 @@ fun ServerListScreen(
         val isActive = activeConfig?.let {
             target.containsUrl(it.normalizedBaseUrl) && it.username == target.username
         } == true
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text(stringResource(R.string.server_delete_title)) },
-            text = {
-                Text(
-                    if (isActive) {
-                        stringResource(R.string.server_delete_active_message, target.displayName)
-                    } else {
-                        stringResource(R.string.server_delete_message, target.displayName)
-                    },
-                )
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.server_delete_title),
+            message = if (isActive) {
+                stringResource(R.string.server_delete_active_message, target.displayName)
+            } else {
+                stringResource(R.string.server_delete_message, target.displayName)
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        deleteTarget = null
-                        if (isActive) rootViewModel.logout()
-                        viewModel.delete(target)
-                    },
-                ) {
-                    Text(stringResource(R.string.common_delete))
-                }
+            onConfirm = {
+                if (isActive) rootViewModel.logout()
+                viewModel.delete(target)
             },
-            dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
+            onDismiss = { deleteTarget = null },
         )
     }
 
     if (showLogoutConfirm) {
-        AlertDialog(
-            onDismissRequest = { showLogoutConfirm = false },
-            title = { Text(stringResource(R.string.server_logout)) },
-            text = { Text(stringResource(R.string.server_logout_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showLogoutConfirm = false
-                        rootViewModel.logout()
-                    },
-                ) {
-                    Text(stringResource(R.string.server_logout))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLogoutConfirm = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.server_logout),
+            message = stringResource(R.string.server_logout_message),
+            confirmText = stringResource(R.string.server_logout),
+            onConfirm = rootViewModel::logout,
+            onDismiss = { showLogoutConfirm = false },
         )
     }
 }
@@ -311,21 +304,12 @@ private fun ServerCard(
         )
     }
     Box {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(cardBrush)
-                .border(
-                    width = if (active) 1.5.dp else 1.dp,
-                    color = if (active) accent.copy(alpha = 0.30f) else MaterialTheme.colorScheme.outlineVariant,
-                    shape = shape,
-                )
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = { menuOpen = true },
-                )
-                .padding(16.dp),
+        ServerCardContainer(
+            active = active,
+            shape = shape,
+            cardBrush = cardBrush,
+            onClick = onClick,
+            onLongClick = { menuOpen = true },
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Circular avatar (iOS serverAvatar): green gradient for the active server.
@@ -362,28 +346,49 @@ private fun ServerCard(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = instance.displayName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = instance.normalizedBaseUrl,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                        MiuixText(
+                            instance.displayName,
+                            style = MiuixTheme.textStyles.body1,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        MiuixText(
+                            instance.normalizedBaseUrl,
+                            style = MiuixTheme.textStyles.body2.copy(fontFamily = FontFamily.Monospace),
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(
+                            text = instance.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = instance.normalizedBaseUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 when {
-                    switching -> CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                    )
+                    switching -> if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                        MiuixPanelProgress(size = 20.dp)
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                    }
                     active -> Row(
                         modifier = Modifier
                             .background(accent.copy(alpha = 0.16f), CircleShape)
@@ -540,9 +545,56 @@ private fun ServerCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ServerCardContainer(
+    active: Boolean,
+    shape: RoundedCornerShape,
+    cardBrush: Brush,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            cornerRadius = 16.dp,
+            insideMargin = PaddingValues(0.dp),
+        ) {
+            Column(modifier = Modifier.padding(16.dp), content = content)
+        }
+        return
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(cardBrush)
+            .border(
+                width = if (active) 1.5.dp else 1.dp,
+                color = if (active) Color(0xFF34C759).copy(alpha = 0.30f) else MaterialTheme.colorScheme.outlineVariant,
+                shape = shape,
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(16.dp),
+        content = content,
+    )
+}
+
 /** Small icon for detail rows (16dp slot, mirrors iOS infoDetailRow). */
 @Composable
 private fun InfoIcon(imageVector: androidx.compose.ui.graphics.vector.ImageVector) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixIcon(
+            imageVector,
+            contentDescription = null,
+            modifier = Modifier.size(14.dp),
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        return
+    }
     Icon(
         imageVector,
         contentDescription = null,
@@ -561,17 +613,23 @@ private fun InfoRow(
         Box(modifier = Modifier.width(20.dp), contentAlignment = Alignment.CenterStart) {
             icon()
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (emphasized) {
-                Color(0xFF34C759)
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            MiuixText(
+                text,
+                style = MiuixTheme.textStyles.body2,
+                color = if (emphasized) Color(0xFF34C759) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (emphasized) Color(0xFF34C759) else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

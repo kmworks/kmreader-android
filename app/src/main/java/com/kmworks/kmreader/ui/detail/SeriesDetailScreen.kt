@@ -74,7 +74,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -120,7 +119,7 @@ import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
-import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.kmworks.kmreader.data.Book
@@ -156,6 +155,7 @@ import com.kmworks.kmreader.ui.components.SelectionToolbar
 import com.kmworks.kmreader.ui.components.MetaChip
 import com.kmworks.kmreader.ui.components.DetailAlternateTitles
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.AppMenuItem
 import com.kmworks.kmreader.ui.components.notableEntityIcon
 import com.kmworks.kmreader.ui.lists.AddToListSheet
 import com.kmworks.kmreader.ui.lists.ListSelection
@@ -427,8 +427,8 @@ fun SeriesDetailScreen(
                             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.common_more))
                         }
                         KmDropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.common_share)) },
+                            AppMenuItem(
+                                text = stringResource(R.string.common_share),
                                 leadingIcon = {
                                     Icon(Icons.Filled.Share, contentDescription = null)
                                 },
@@ -448,8 +448,8 @@ fun SeriesDetailScreen(
                             )
                             // Edit/analyze/refresh/delete: admin-gated (mirrors iOS current.isAdmin)
                             if (state.isAdmin) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.menu_edit_metadata)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.menu_edit_metadata),
                                     leadingIcon = {
                                         Icon(Icons.Filled.Edit, contentDescription = null)
                                     },
@@ -458,8 +458,8 @@ fun SeriesDetailScreen(
                                         showEditSheet = true
                                     },
                                 )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.book_analyze)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.book_analyze),
                                     leadingIcon = {
                                         Icon(Icons.Filled.MonitorHeart, contentDescription = null)
                                     },
@@ -476,8 +476,8 @@ fun SeriesDetailScreen(
                                         }
                                     },
                                 )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.book_refresh_metadata)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.book_refresh_metadata),
                                     leadingIcon = {
                                         Icon(Icons.Filled.Refresh, contentDescription = null)
                                     },
@@ -497,8 +497,8 @@ fun SeriesDetailScreen(
                             }
                             // Three komf entries: a kmrs feature + admin-gated (mirrors KomfIntegrationStore)
                             if (state.komfAvailable) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.komf_identify_menu)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.komf_identify_menu),
                                     leadingIcon = {
                                         Icon(Icons.Filled.AutoAwesome, contentDescription = null)
                                     },
@@ -507,8 +507,8 @@ fun SeriesDetailScreen(
                                         showKomfSheet = true
                                     },
                                 )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.komf_match)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.komf_match),
                                     leadingIcon = {
                                         Icon(Icons.Filled.Sync, contentDescription = null)
                                     },
@@ -517,8 +517,8 @@ fun SeriesDetailScreen(
                                         viewModel.komfMatch()
                                     },
                                 )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.komf_reset)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.komf_reset),
                                     leadingIcon = {
                                         Icon(
                                             Icons.Filled.RestartAlt,
@@ -533,8 +533,8 @@ fun SeriesDetailScreen(
                                 )
                             }
                             if (state.isAdmin) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.series_add_to_collection)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.series_add_to_collection),
                                     leadingIcon = {
                                         Icon(Icons.Outlined.CollectionsBookmark, contentDescription = null)
                                     },
@@ -544,8 +544,8 @@ fun SeriesDetailScreen(
                                         addToCollectionOpen = true
                                     },
                                 )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.menu_add_to_read_list)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.menu_add_to_read_list),
                                     leadingIcon = {
                                         Icon(Icons.Outlined.PlaylistAdd, contentDescription = null)
                                     },
@@ -561,8 +561,8 @@ fun SeriesDetailScreen(
                             val seriesStarted = displaySeries.progress != null
                             val seriesCompleted = displaySeries.progress == 1f
                             if (!seriesCompleted) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.book_mark_read)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.book_mark_read),
                                     leadingIcon = {
                                         Icon(Icons.Outlined.CheckCircle, contentDescription = null)
                                     },
@@ -575,8 +575,8 @@ fun SeriesDetailScreen(
                                 )
                             }
                             if (seriesStarted) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.book_mark_unread)) },
+                                AppMenuItem(
+                                    text = stringResource(R.string.book_mark_unread),
                                     leadingIcon = {
                                         Icon(Icons.Outlined.RadioButtonUnchecked, contentDescription = null)
                                     },
@@ -587,13 +587,9 @@ fun SeriesDetailScreen(
                                 )
                             }
                             if (state.isAdmin) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = stringResource(R.string.detail_delete_menu),
-                                            color = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
+                                AppMenuItem(
+                                    text = stringResource(R.string.detail_delete_menu),
+                                    destructive = true,
                                     leadingIcon = {
                                         Icon(
                                             Icons.Filled.Delete,
@@ -619,7 +615,7 @@ fun SeriesDetailScreen(
                 // One haze source over the whole split instead of one per pane: the bar's backdrop has to
                 // be the full width of the page, and a scroller that is only as tall as its own pane
                 // leaves the strip behind the bar empty whenever the other pane is the one scrolling.
-                Row(modifier = Modifier.fillMaxSize().hazeSource(barHazeState)) {
+                Row(modifier = Modifier.fillMaxSize().glassBackdropSource(barHazeState)) {
                     Column(
                         modifier = Modifier
                             .width(railWidth)
@@ -704,7 +700,7 @@ fun SeriesDetailScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(narrowScrollState)
-                        .hazeSource(barHazeState)
+                        .glassBackdropSource(barHazeState)
                         .padding(top = glassTopBarTopPadding() + 16.dp, bottom = 16.dp),
                 ) {
                     Column(
@@ -851,55 +847,28 @@ fun SeriesDetailScreen(
         )
     }
     if (komfResetConfirm) {
-        AlertDialog(
-            onDismissRequest = { komfResetConfirm = false },
-            title = { Text(stringResource(R.string.komf_reset)) },
-            text = { Text(stringResource(R.string.komf_reset_message)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        komfResetConfirm = false
-                        viewModel.komfReset()
-                    },
-                ) {
-                    Text(stringResource(R.string.common_reset), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { komfResetConfirm = false }) { Text(stringResource(R.string.common_cancel)) }
-            },
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.komf_reset),
+            message = stringResource(R.string.komf_reset_message),
+            confirmText = stringResource(R.string.common_reset),
+            onConfirm = viewModel::komfReset,
+            onDismiss = { komfResetConfirm = false },
         )
     }
     if (deleteSeriesConfirm) {
-        AlertDialog(
-            onDismissRequest = { deleteSeriesConfirm = false },
-            title = { Text(stringResource(R.string.series_delete_files_title)) },
-            text = {
-                Text(stringResource(R.string.series_delete_files_message, displaySeries.title))
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        deleteSeriesConfirm = false
-                        viewModel.deleteSeries { ok ->
-                            if (ok) {
-                                onDeleted()
-                            } else {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        deleteFailedMsg,
-                                    )
-                                }
-                            }
-                        }
-                    },
-                ) {
-                    Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.series_delete_files_title),
+            message = stringResource(R.string.series_delete_files_message, displaySeries.title),
+            onConfirm = {
+                viewModel.deleteSeries { ok ->
+                    if (ok) {
+                        onDeleted()
+                    } else {
+                        scope.launch { snackbarHostState.showSnackbar(deleteFailedMsg) }
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { deleteSeriesConfirm = false }) { Text(stringResource(R.string.common_cancel)) }
-            },
+            onDismiss = { deleteSeriesConfirm = false },
         )
     }
     if (showTrackerSheet) {
@@ -1060,27 +1029,15 @@ fun SeriesDetailScreen(
     }
     // Delete book files confirmation (red button; on Komga deleting a book deletes its files, irreversible)
     deleteBookConfirm?.let { book ->
-        AlertDialog(
-            onDismissRequest = { deleteBookConfirm = null },
-            title = { Text(stringResource(R.string.book_delete_files_title)) },
-            text = { Text(stringResource(R.string.book_delete_files_message, book.title)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleteBookConfirm = null
-                    viewModel.deleteBook(book.id) { ok ->
-                        if (!ok) {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    deleteFailedMsg,
-                                )
-                            }
-                        }
-                    }
-                }) { Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error) }
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.book_delete_files_title),
+            message = stringResource(R.string.book_delete_files_message, book.title),
+            onConfirm = {
+                viewModel.deleteBook(book.id) { ok ->
+                    if (!ok) scope.launch { snackbarHostState.showSnackbar(deleteFailedMsg) }
+                }
             },
-            dismissButton = {
-                TextButton(onClick = { deleteBookConfirm = null }) { Text(stringResource(R.string.common_cancel)) }
-            },
+            onDismiss = { deleteBookConfirm = null },
         )
     }
     if (addMenuBookToReadListOpen) {
@@ -1269,7 +1226,7 @@ private fun DetailActionCard(
             .padding(top = 16.dp)
             .widthIn(max = ActionCardMaxWidth)
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface, ActionCardShape)
+            .background(detailActionCardContainerColor(), ActionCardShape)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

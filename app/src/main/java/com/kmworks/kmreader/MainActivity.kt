@@ -16,6 +16,7 @@ import com.kmworks.kmreader.ui.components.LocalCardDisplay
 import com.kmworks.kmreader.ui.reader.ReaderVolumeKeyDispatcher
 import com.kmworks.kmreader.ui.settings.SettingsPrefsViewModel
 import com.kmworks.kmreader.ui.theme.KMReaderTheme
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -29,17 +30,21 @@ class MainActivity : FragmentActivity() {
             val prefs: SettingsPrefsViewModel = hiltViewModel()
             val themeMode by prefs.themeMode.collectAsStateWithLifecycle()
             val trueBlack by prefs.trueBlackDark.collectAsStateWithLifecycle()
+            val uiStyle by prefs.uiStyle.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (themeMode) {
                 "light" -> false
                 "dark" -> true
                 else -> systemDark
             }
-            KMReaderTheme(darkTheme = darkTheme, trueBlack = trueBlack) {
+            KMReaderTheme(darkTheme = darkTheme, trueBlack = trueBlack, uiStyle = uiStyle) {
                 // Browse card display options are app-wide UI settings; provide once
                 // at the root so card components consume them directly.
                 val cardDisplay by prefs.cardDisplay.collectAsStateWithLifecycle()
-                CompositionLocalProvider(LocalCardDisplay provides cardDisplay) {
+                CompositionLocalProvider(
+                    LocalAppUiStyle provides uiStyle,
+                    LocalCardDisplay provides cardDisplay,
+                ) {
                     AppRoot()
                 }
             }

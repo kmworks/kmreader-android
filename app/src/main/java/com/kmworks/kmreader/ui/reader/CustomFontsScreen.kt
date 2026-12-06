@@ -51,6 +51,14 @@ import com.kmworks.kmreader.ui.settings.settingsBackIcon
 import com.kmworks.kmreader.ui.settings.SettingsMenuRow
 import com.kmworks.kmreader.ui.settings.SettingsRowDivider
 import com.kmworks.kmreader.ui.settings.SettingsSection
+import com.kmworks.kmreader.ui.settings.SettingsScaffold
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -138,17 +146,9 @@ fun CustomFontsScreen(
         )
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.fonts_title)) },
-                navigationIcon = settingsBackIcon {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-            )
-        },
+    SettingsScaffold(
+        title = stringResource(R.string.fonts_title),
+        onBack = onBack,
     ) { padding ->
         if (viewModel.hasSession) {
             RealFontList(
@@ -176,6 +176,7 @@ private fun RealFontList(
     val families by viewModel.families.collectAsStateWithLifecycle()
     val downloaded by viewModel.downloaded.collectAsStateWithLifecycle()
     val downloading by viewModel.downloading.collectAsStateWithLifecycle()
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -208,13 +209,23 @@ private fun RealFontList(
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.size(10.dp))
-                        Text(
-                            stringResource(R.string.fonts_loading_list),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (miuix) {
+                            MiuixPanelProgress(size = 20.dp)
+                            Spacer(Modifier.size(10.dp))
+                            MiuixText(
+                                stringResource(R.string.fonts_loading_list),
+                                style = MiuixTheme.textStyles.body1,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        } else {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.size(10.dp))
+                            Text(
+                                stringResource(R.string.fonts_loading_list),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                     list.isEmpty() -> Text(
                         text = stringResource(R.string.fonts_empty_server),
@@ -247,61 +258,18 @@ private fun ServerFontRow(
     onDownload: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            Icons.Outlined.TextFields,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                family,
-                style = MaterialTheme.typography.bodyLarge,
-                fontFamily = FontFamily.Monospace,
-            )
-            Text(
-                when {
-                    downloading -> stringResource(R.string.fonts_downloading)
-                    downloaded -> stringResource(R.string.fonts_downloaded_ready)
-                    else -> stringResource(R.string.fonts_not_downloaded)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        when {
-            downloading -> CircularProgressIndicator(modifier = Modifier.size(22.dp))
-            downloaded -> {
-                Icon(
-                    Icons.Filled.CheckCircle,
-                    contentDescription = stringResource(R.string.fonts_downloaded),
-                    tint = Color(0xFF34C759),
-                    modifier = Modifier.size(20.dp),
-                )
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        Icons.Filled.Delete,
-                        contentDescription = stringResource(R.string.common_delete),
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            else -> IconButton(onClick = onDownload) {
-                Icon(
-                    Icons.Filled.Download,
-                    contentDescription = stringResource(R.string.common_download),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
-        }
-    }
+    FontRow(
+        name = family,
+        status = when {
+            downloading -> stringResource(R.string.fonts_downloading)
+            downloaded -> stringResource(R.string.fonts_downloaded_ready)
+            else -> stringResource(R.string.fonts_not_downloaded)
+        },
+        busy = downloading,
+        showDownloadedIcon = downloaded,
+        onDownload = if (downloaded || downloading) null else onDownload,
+        onDelete = if (downloaded && !downloading) onDelete else null,
+    )
 }
 
 /** Demo fallback list (no session): sample fonts plus locally imported fonts. */
@@ -363,74 +331,126 @@ private fun DemoFontList(
 /** Row for a locally imported font (deletable inside the demo list without a session). */
 @Composable
 private fun ImportedFontRow(family: String, onDelete: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            Icons.Outlined.TextFields,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                family,
-                style = MaterialTheme.typography.bodyLarge,
-                fontFamily = FontFamily.Monospace,
-            )
-            Text(
-                stringResource(R.string.fonts_imported_installed),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        IconButton(onClick = onDelete) {
-            Icon(
-                Icons.Filled.Delete,
-                contentDescription = stringResource(R.string.common_delete),
-                tint = MaterialTheme.colorScheme.error,
-            )
-        }
-    }
+    FontRow(
+        name = family,
+        status = stringResource(R.string.fonts_imported_installed),
+        onDelete = onDelete,
+    )
 }
 
 @Composable
 private fun DemoFontRow(font: CustomFont, onDelete: () -> Unit) {
+    FontRow(
+        name = font.name,
+        status = "${font.fileName} · ${font.sizeLabel}",
+        onDelete = onDelete,
+    )
+}
+
+@Composable
+private fun FontRow(
+    name: String,
+    status: String,
+    busy: Boolean = false,
+    showDownloadedIcon: Boolean = false,
+    onDownload: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
+) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(
-            Icons.Outlined.TextFields,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                font.name,
-                style = MaterialTheme.typography.bodyLarge,
-                fontFamily = FontFamily.Monospace,
+        if (miuix) {
+            MiuixIcon(
+                Icons.Outlined.TextFields,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
-            Text(
-                "${font.fileName} · ${font.sizeLabel}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        } else {
+            Icon(
+                Icons.Outlined.TextFields,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        IconButton(onClick = onDelete) {
-            Icon(
-                Icons.Filled.Delete,
-                contentDescription = stringResource(R.string.common_delete),
-                tint = MaterialTheme.colorScheme.error,
-            )
+        Column(modifier = Modifier.weight(1f)) {
+            if (miuix) {
+                MiuixText(name, style = MiuixTheme.textStyles.body1.copy(fontFamily = FontFamily.Monospace))
+                MiuixText(
+                    status,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                Text(name, style = MaterialTheme.typography.bodyLarge, fontFamily = FontFamily.Monospace)
+                Text(
+                    status,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (busy) {
+            if (miuix) MiuixPanelProgress(size = 22.dp) else CircularProgressIndicator(modifier = Modifier.size(22.dp))
+        } else {
+            if (showDownloadedIcon) {
+                if (miuix) {
+                    MiuixIcon(
+                        Icons.Filled.CheckCircle,
+                        contentDescription = stringResource(R.string.fonts_downloaded),
+                        tint = Color(0xFF34C759),
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.CheckCircle,
+                        contentDescription = stringResource(R.string.fonts_downloaded),
+                        tint = Color(0xFF34C759),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            if (onDelete != null) {
+                if (miuix) {
+                    MiuixIconButton(onClick = onDelete) {
+                        MiuixIcon(
+                            Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.common_delete),
+                            tint = MiuixTheme.colorScheme.error,
+                        )
+                    }
+                } else {
+                    IconButton(onClick = onDelete) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = stringResource(R.string.common_delete),
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            } else if (onDownload != null) {
+                if (miuix) {
+                    MiuixIconButton(onClick = onDownload) {
+                        MiuixIcon(
+                            Icons.Filled.Download,
+                            contentDescription = stringResource(R.string.common_download),
+                            tint = MiuixTheme.colorScheme.primary,
+                        )
+                    }
+                } else {
+                    IconButton(onClick = onDownload) {
+                        Icon(
+                            Icons.Filled.Download,
+                            contentDescription = stringResource(R.string.common_download),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
         }
     }
 }

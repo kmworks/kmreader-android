@@ -1,7 +1,11 @@
 package com.kmworks.kmreader.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,6 +53,21 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.network.ServerInstance
+import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.components.MiuixPanelCard
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.RadioButton as MiuixRadioButton
+import top.yukonga.miuix.kmp.basic.TopAppBar as MiuixTopAppBar
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Server edit screen (mirrors iOS ServerEditView): display name, an ordered address list (one
@@ -70,33 +89,74 @@ fun ServerEditScreen(
     LaunchedEffect(state.saved) { if (state.saved) onSaved() }
     var useApiKey by remember(instance.id) { mutableStateOf(instance.useApiKey) }
 
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Scaffold(
+        containerColor = if (miuix) MiuixTheme.colorScheme.surface else MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.server_edit_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-                actions = {
-                    Button(
-                        onClick = viewModel::save,
-                        enabled = state.canSave,
-                        modifier = Modifier.padding(end = 8.dp),
-                    ) {
-                        if (state.saving) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
+            if (miuix) {
+                MiuixTopAppBar(
+                    title = stringResource(R.string.server_edit_title),
+                    navigationIcon = settingsBackIcon {
+                        MiuixIconButton(onClick = onBack) {
+                            MiuixIcon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.common_back),
                             )
-                        } else {
-                            Text(stringResource(R.string.common_save))
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.server_edit_title)) },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
+                        }
+                    },
+                    actions = {
+                        Button(
+                            onClick = viewModel::save,
+                            enabled = state.canSave,
+                            modifier = Modifier.padding(end = 8.dp),
+                        ) {
+                            if (state.saving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                Text(stringResource(R.string.common_save))
+                            }
+                        }
+                    },
+                )
+            }
+        },
+        bottomBar = {
+            if (miuix) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MiuixTheme.colorScheme.background)
+                        .padding(16.dp),
+                ) {
+                    if (state.saving) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            MiuixPanelProgress(size = 18.dp)
                         }
                     }
-                },
-            )
+                    AppPrimaryButton(
+                        text = stringResource(R.string.common_save),
+                        onClick = viewModel::save,
+                        enabled = state.canSave,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
         },
     ) { padding ->
         Column(
@@ -109,151 +169,215 @@ fun ServerEditScreen(
             // Change hint (mirrors iOS: a new active address or credentials must be re-validated before saving;
             // adding or relabelling a backup address does not)
             if (state.requiresVerification && state.verifiedConfig != state.currentConfig) {
-                Text(
-                    stringResource(R.string.server_edit_credentials_changed),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                ServerEditHint(stringResource(R.string.server_edit_credentials_changed), error = true)
                 Spacer(Modifier.height(8.dp))
             }
 
-            OutlinedTextField(
+            AppFormTextField(
                 value = state.name,
                 onValueChange = viewModel::updateName,
-                label = { Text(stringResource(R.string.server_edit_display_name)) },
-                placeholder = { Text(state.activeUrl) },
-                supportingText = { Text(stringResource(R.string.server_edit_display_name_hint)) },
+                label = stringResource(R.string.server_edit_display_name),
+                placeholder = state.activeUrl,
+                supportingText = stringResource(R.string.server_edit_display_name_hint),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(16.dp))
-            Text(
-                stringResource(R.string.server_endpoints_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            ServerEditLabel(stringResource(R.string.server_endpoints_title))
             Spacer(Modifier.height(4.dp))
-            Text(
-                stringResource(R.string.server_endpoints_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            ServerEditHint(stringResource(R.string.server_endpoints_hint))
             Spacer(Modifier.height(8.dp))
 
             val statuses by viewModel.endpointStatuses.collectAsStateWithLifecycle()
             state.endpoints.forEachIndexed { index, endpoint ->
                 val isActive = endpoint.id == state.activeEndpointId
                 val duplicate = endpoint.normalizedUrl.isNotEmpty() && endpoint.normalizedUrl in state.duplicateUrls
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(
-                            selected = isActive,
-                            onClick = { viewModel.selectActive(endpoint.id) },
-                        )
-                        OutlinedTextField(
-                            value = endpoint.name,
-                            onValueChange = { viewModel.updateEndpointName(endpoint.id, it) },
-                            label = { Text(stringResource(R.string.server_endpoint_label)) },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        ServerEndpointStatusText(status = statuses[endpoint.id])
-                    }
-                    OutlinedTextField(
-                        value = endpoint.url,
-                        onValueChange = { viewModel.updateEndpointUrl(endpoint.id, it) },
-                        label = { Text(stringResource(R.string.server_endpoint_url)) },
-                        placeholder = { Text("https://komga.example.com") },
-                        isError = duplicate,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 48.dp),
-                    )
-                    Row(modifier = Modifier.padding(start = 36.dp)) {
-                        TextButton(
-                            onClick = { viewModel.moveEndpoint(endpoint.id, -1) },
-                            enabled = index > 0,
-                        ) { Text(stringResource(R.string.server_endpoint_move_up)) }
-                        TextButton(
-                            onClick = { viewModel.moveEndpoint(endpoint.id, 1) },
-                            enabled = index < state.endpoints.lastIndex,
-                        ) { Text(stringResource(R.string.server_endpoint_move_down)) }
-                        TextButton(
-                            onClick = { viewModel.removeEndpoint(endpoint.id) },
-                            enabled = state.endpoints.size > 1,
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        ) { Text(stringResource(R.string.server_endpoint_remove)) }
-                        Spacer(Modifier.weight(1f))
-                        if (isActive) {
-                            Text(
-                                stringResource(R.string.server_endpoint_active),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF34C759),
+                ServerEditGroupCard {
+                    if (miuix) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            MiuixRadioButton(
+                                selected = isActive,
+                                onClick = { viewModel.selectActive(endpoint.id) },
+                                modifier = Modifier.padding(top = 18.dp),
                             )
+                            Spacer(Modifier.width(8.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AppFormTextField(
+                                    value = endpoint.name,
+                                    onValueChange = { viewModel.updateEndpointName(endpoint.id, it) },
+                                    label = stringResource(R.string.server_endpoint_label),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                AppFormTextField(
+                                    value = endpoint.url,
+                                    onValueChange = { viewModel.updateEndpointUrl(endpoint.id, it) },
+                                    label = stringResource(R.string.server_endpoint_url),
+                                    placeholder = "https://komga.example.com",
+                                    isError = duplicate,
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    AppTextAction(
+                                        text = stringResource(R.string.server_endpoint_move_up),
+                                        onClick = { viewModel.moveEndpoint(endpoint.id, -1) },
+                                        enabled = index > 0,
+                                    )
+                                    AppTextAction(
+                                        text = stringResource(R.string.server_endpoint_move_down),
+                                        onClick = { viewModel.moveEndpoint(endpoint.id, 1) },
+                                        enabled = index < state.endpoints.lastIndex,
+                                    )
+                                    AppTextAction(
+                                        text = stringResource(R.string.server_endpoint_remove),
+                                        onClick = { viewModel.removeEndpoint(endpoint.id) },
+                                        enabled = state.endpoints.size > 1,
+                                        destructive = true,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                modifier = Modifier.padding(top = 18.dp),
+                            ) {
+                                ServerEndpointStatusText(status = statuses[endpoint.id])
+                                if (isActive) {
+                                    MiuixText(
+                                        stringResource(R.string.server_endpoint_active),
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = Color(0xFF34C759),
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(
+                                selected = isActive,
+                                onClick = { viewModel.selectActive(endpoint.id) },
+                            )
+                            AppFormTextField(
+                                value = endpoint.name,
+                                onValueChange = { viewModel.updateEndpointName(endpoint.id, it) },
+                                label = stringResource(R.string.server_endpoint_label),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            ServerEndpointStatusText(status = statuses[endpoint.id])
+                        }
+                        AppFormTextField(
+                            value = endpoint.url,
+                            onValueChange = { viewModel.updateEndpointUrl(endpoint.id, it) },
+                            label = stringResource(R.string.server_endpoint_url),
+                            placeholder = "https://komga.example.com",
+                            isError = duplicate,
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 36.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AppTextAction(
+                                text = stringResource(R.string.server_endpoint_move_up),
+                                onClick = { viewModel.moveEndpoint(endpoint.id, -1) },
+                                enabled = index > 0,
+                            )
+                            AppTextAction(
+                                text = stringResource(R.string.server_endpoint_move_down),
+                                onClick = { viewModel.moveEndpoint(endpoint.id, 1) },
+                                enabled = index < state.endpoints.lastIndex,
+                            )
+                            AppTextAction(
+                                text = stringResource(R.string.server_endpoint_remove),
+                                onClick = { viewModel.removeEndpoint(endpoint.id) },
+                                enabled = state.endpoints.size > 1,
+                                destructive = true,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (isActive) {
+                                Text(
+                                    stringResource(R.string.server_endpoint_active),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF34C759),
+                                )
+                            }
                         }
                     }
                 }
             }
-            TextButton(onClick = viewModel::addEndpoint) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.server_endpoint_add))
+            if (miuix) {
+                AppSecondaryButton(
+                    text = stringResource(R.string.server_endpoint_add),
+                    onClick = viewModel::addEndpoint,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            } else {
+                TextButton(onClick = viewModel::addEndpoint) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.server_endpoint_add))
+                }
             }
             if (state.hasDuplicateEndpoints) {
-                Text(
-                    stringResource(R.string.server_endpoints_duplicate),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                ServerEditHint(stringResource(R.string.server_endpoints_duplicate), error = true)
             }
 
             Spacer(Modifier.height(16.dp))
-            Text(
-                stringResource(R.string.server_edit_auth_method),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            ServerEditLabel(stringResource(R.string.server_edit_auth_method))
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
+                AppChoiceChip(
                     selected = !useApiKey,
                     onClick = { useApiKey = false },
-                    label = { Text(stringResource(R.string.server_auth_username_password)) },
+                    label = stringResource(R.string.server_auth_username_password),
                 )
-                FilterChip(
+                AppChoiceChip(
                     selected = useApiKey,
                     onClick = { useApiKey = true },
-                    label = { Text("API Key") },
+                    label = "API Key",
                 )
             }
             Spacer(Modifier.height(12.dp))
 
             if (!useApiKey) {
-                OutlinedTextField(
+                AppFormTextField(
                     value = state.username,
                     onValueChange = viewModel::updateUsername,
-                    label = { Text(stringResource(R.string.server_username)) },
+                    label = stringResource(R.string.server_username),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
+                AppFormTextField(
                     value = state.password,
                     onValueChange = viewModel::updatePassword,
-                    label = { Text(stringResource(R.string.server_password)) },
+                    label = stringResource(R.string.server_password),
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                OutlinedTextField(
+                AppFormTextField(
                     value = state.apiKey,
                     onValueChange = viewModel::updateApiKey,
-                    label = { Text("API Key") },
+                    label = "API Key",
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -262,15 +386,29 @@ fun ServerEditScreen(
             }
 
             Spacer(Modifier.height(16.dp))
-            OutlinedButton(
-                onClick = viewModel::verify,
-                enabled = state.canVerify,
-            ) {
-                if (state.verifying) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.size(8.dp))
+            if (miuix) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppSecondaryButton(
+                        text = stringResource(R.string.server_validate_connection),
+                        onClick = viewModel::verify,
+                        enabled = state.canVerify,
+                    )
+                    if (state.verifying) {
+                        Spacer(Modifier.width(12.dp))
+                        MiuixPanelProgress(size = 18.dp)
+                    }
                 }
-                Text(stringResource(R.string.server_validate_connection))
+            } else {
+                OutlinedButton(
+                    onClick = viewModel::verify,
+                    enabled = state.canVerify,
+                ) {
+                    if (state.verifying) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.size(8.dp))
+                    }
+                    Text(stringResource(R.string.server_validate_connection))
+                }
             }
 
             // Validation result
@@ -278,34 +416,82 @@ fun ServerEditScreen(
             if (verified) {
                 Spacer(Modifier.height(12.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Filled.CheckCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+                    if (miuix) {
+                        MiuixIcon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MiuixTheme.colorScheme.primary,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Spacer(Modifier.size(8.dp))
-                    Text(
+                    ServerEditHint(
                         stringResource(R.string.server_verified_format, state.verifiedUser?.email.orEmpty()) +
                             if (state.verifiedUser?.roles?.contains("ADMIN") == true) {
                                 " " + stringResource(R.string.server_admin_suffix)
                             } else {
                                 ""
                             },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             state.error?.let { error ->
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    error,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                ServerEditHint(error, error = true)
             }
             Spacer(Modifier.height(24.dp))
         }
     }
+}
+
+@Composable
+private fun ServerEditGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixPanelCard(modifier = Modifier.padding(bottom = 12.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = content,
+            )
+        }
+        return
+    }
+    Column(modifier = Modifier.fillMaxWidth(), content = content)
+}
+
+@Composable
+private fun ServerEditLabel(text: String) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        return
+    }
+    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun ServerEditHint(text: String, error: Boolean = false) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text,
+            style = MiuixTheme.textStyles.body2,
+            color = if (error) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        return
+    }
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }

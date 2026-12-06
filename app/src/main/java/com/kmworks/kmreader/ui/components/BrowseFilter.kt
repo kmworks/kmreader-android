@@ -99,7 +99,12 @@ import com.kmworks.kmreader.data.resetOptionsFor
 import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.data.supportsSortDirection
 import dagger.hilt.android.EntryPointAccessors
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Layout mode (mirrors BrowseLayoutMode: list/grid/largeGrid), cycled. */
 enum class BrowseLayout(@param:StringRes val labelRes: Int) {
@@ -658,11 +663,11 @@ fun BrowseOptionsSheet(
                 // (relevance on the search tab, the type's default field in the catalogues). Keeping the
                 // old sort left a panel that said "nothing is filtering" while still ordering by a field
                 // the user had picked earlier.
-                TextButton(
+                AppTextAction(
+                    text = stringResource(R.string.common_reset),
                     onClick = { onOptionsChange(resetOptionsFor(contentType, sortFields)) },
-                ) {
-                    Text(stringResource(R.string.common_reset), color = MaterialTheme.colorScheme.error)
-                }
+                    destructive = true,
+                )
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
                 }
@@ -844,19 +849,16 @@ fun BrowseOptionsSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
-                FilledTonalButton(
+                AppSecondaryButton(
+                    text = stringResource(R.string.filter_save_preset),
                     onClick = { showSaveDialog = true },
                     modifier = Modifier.weight(1f),
-                    colors = secondaryButtonColors(),
-                ) {
-                    Icon(Icons.Filled.BookmarkAdd, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.filter_save_preset))
-                }
-                Button(
+                )
+                AppPrimaryButton(
+                    text = stringResource(R.string.common_done),
                     onClick = { onConfirm(options); onDismiss() },
                     modifier = Modifier.weight(1f),
-                ) { Text(stringResource(R.string.common_done)) }
+                )
             }
         }
     }
@@ -962,6 +964,18 @@ fun BrowseOptionsSheet(
 /** One labeled group of rows: the iOS inset-grouped Form section on the modal's surface. */
 @Composable
 private fun FilterSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            MiuixText(
+                text = title,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
+            )
+            Card(modifier = Modifier.fillMaxWidth(), content = content)
+        }
+        return
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = title,
@@ -984,6 +998,7 @@ private fun FilterSection(title: String, content: @Composable ColumnScope.() -> 
 /** Inset separator between the rows of a [FilterSection] (iOS keeps the left text gutter). */
 @Composable
 private fun FilterRowDivider() {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) return
     HorizontalDivider(
         modifier = Modifier.padding(start = 16.dp),
         thickness = 1.dp,
@@ -1154,7 +1169,11 @@ private fun FilterStateIcon(state: TriState) {
         },
         tint = when (state) {
             TriState.Off -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-            TriState.Include -> MaterialTheme.colorScheme.onSurface
+            TriState.Include -> if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                MiuixTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
             TriState.Exclude -> MaterialTheme.colorScheme.error
         },
         modifier = Modifier.size(22.dp),
@@ -1236,10 +1255,11 @@ private fun MetadataPickerSheet(
                     .padding(start = 20.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
+                AppTextAction(
+                    text = stringResource(R.string.common_reset),
                     onClick = { onSelectedChange(emptyList()) },
                     enabled = selected.isNotEmpty(),
-                ) { Text(stringResource(R.string.common_reset)) }
+                )
                 Text(
                     title,
                     style = MaterialTheme.typography.titleLarge,
@@ -1269,10 +1289,11 @@ private fun MetadataPickerSheet(
                     ) { Text(stringResource(R.string.filter_match_any)) }
                 }
             }
-            OutlinedTextField(
+            AppFormTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text(stringResource(R.string.filter_search_hint)) },
+                label = "",
+                placeholder = stringResource(R.string.filter_search_hint),
                 leadingIcon = {
                     Icon(
                         Icons.Filled.Search,
@@ -1281,8 +1302,6 @@ private fun MetadataPickerSheet(
                     )
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                textStyle = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -1353,6 +1372,41 @@ private fun MetadataPickerSheet(
 @Composable
 private fun SaveFilterDialog(onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppModalDialog(onDismissRequest = onDismiss) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
+                Text(
+                    stringResource(R.string.filter_save_dialog_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+                AppFormTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = stringResource(R.string.filter_preset_name),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AppSecondaryButton(
+                        text = stringResource(R.string.common_cancel),
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppPrimaryButton(
+                        text = stringResource(R.string.common_save),
+                        onClick = { onSave(name) },
+                        enabled = name.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.filter_save_dialog_title)) },

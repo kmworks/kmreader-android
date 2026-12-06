@@ -7,12 +7,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.ui.components.CardDisplayOptions
+import com.kmworks.kmreader.ui.theme.AppUiStyle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -32,6 +34,10 @@ class SettingsPrefsViewModel @Inject constructor(
 
     val trueBlackDark: StateFlow<Boolean> = appSettings.trueBlackDark
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val uiStyle: StateFlow<AppUiStyle> = appSettings.uiStyle
+        .map(AppUiStyle::fromStoredValue)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppUiStyle.Default)
 
     val divinaDefaultDirection: StateFlow<String> = appSettings.divinaDefaultDirection
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettingsStore.DEFAULT_DIRECTION)
@@ -129,6 +135,10 @@ class SettingsPrefsViewModel @Inject constructor(
 
     fun setTrueBlackDark(enabled: Boolean) {
         viewModelScope.launch { appSettings.setTrueBlackDark(enabled) }
+    }
+
+    fun setUiStyle(style: AppUiStyle) {
+        viewModelScope.launch { appSettings.setUiStyle(style.storedValue) }
     }
 
     fun setDivinaDefaultDirection(direction: String) {

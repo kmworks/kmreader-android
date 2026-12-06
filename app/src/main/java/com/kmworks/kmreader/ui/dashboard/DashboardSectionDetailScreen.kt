@@ -56,7 +56,7 @@ import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
-import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -271,7 +271,7 @@ fun DashboardSectionDetailScreen(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(barHazeState),
+                        .glassBackdropSource(barHazeState),
                     contentPadding = PaddingValues(top = glassTopBarTopPadding() + 8.dp, bottom = 8.dp),
                 ) {
                     items(books, key = { it.id }) { book ->
@@ -295,7 +295,7 @@ fun DashboardSectionDetailScreen(
                     state = gridState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .hazeSource(barHazeState),
+                        .glassBackdropSource(barHazeState),
                     contentPadding = PaddingValues(start = 16.dp, top = glassTopBarTopPadding() + 16.dp, end = 16.dp, bottom = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
