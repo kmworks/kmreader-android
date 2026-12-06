@@ -14,6 +14,10 @@ data class DownloadedBookUi(
     val kind: DownloadKind = DownloadKind.Pages,
     /** Container format of a single-file download (`pdf`/`epub`/`cbz`); `images` for page downloads. */
     val format: String = DownloadSpec.FORMAT_IMAGES,
+    /** Original server media type, or a kind/format fallback for downloads that predate its persistence. */
+    val mediaType: String = "",
+    /** Original Komga flag; required to keep comic EPUBs in DIVINA while WebPub EPUBs use the book reader. */
+    val epubDivinaCompatible: Boolean = false,
     /** Owning series DTO id (recorded at enqueue time when the call site knew it); lets the row open the series detail. */
     val seriesDtoId: String? = null,
     /** Cover saved with the download; shown instead of the active server's thumbnail so a server switch cannot blank it. */

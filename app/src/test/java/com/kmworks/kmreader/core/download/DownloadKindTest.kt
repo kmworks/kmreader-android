@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.core.download
 
+import com.kmworks.kmreader.data.Book
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,6 +60,40 @@ class DownloadKindTest {
     }
 
     @Test
+    fun `legacy download kinds infer safe offline media types`() {
+        assertEquals("application/epub+zip", DownloadSpec.inferredMediaType(DownloadKind.Epub, "epub"))
+        assertEquals("application/pdf", DownloadSpec.inferredMediaType(DownloadKind.Pdf, "pdf"))
+        assertEquals(
+            "application/vnd.comicbook+zip",
+            DownloadSpec.inferredMediaType(DownloadKind.Archive, "cbz"),
+        )
+        assertEquals("application/zip", DownloadSpec.inferredMediaType(DownloadKind.Archive, "zip"))
+        assertEquals("", DownloadSpec.inferredMediaType(DownloadKind.Pages, DownloadSpec.FORMAT_IMAGES))
+    }
+
+    @Test
+    fun `downloaded media metadata preserves offline reader routes`() {
+        assertOfflineReaderRoute(DownloadKind.Epub, "epub", "application/epub+zip", false, "EPUB")
+        assertOfflineReaderRoute(
+            DownloadKind.Pages,
+            DownloadSpec.FORMAT_IMAGES,
+            "application/epub+zip",
+            true,
+            "CBZ",
+        )
+        assertOfflineReaderRoute(DownloadKind.Pdf, "pdf", "application/pdf", false, "PDF")
+        assertOfflineReaderRoute(
+            DownloadKind.Archive,
+            "cbz",
+            "application/vnd.comicbook+zip",
+            false,
+            "CBZ",
+        )
+        assertOfflineReaderRoute(DownloadKind.Archive, "zip", "application/zip", false, "CBZ")
+        assertOfflineReaderRoute(DownloadKind.Pages, DownloadSpec.FORMAT_IMAGES, "", false, "CBZ")
+    }
+
+    @Test
     fun `kind meta values round trip and unknown values are legacy pages`() {
         DownloadKind.entries.forEach { kind ->
             assertEquals(kind, DownloadKind.fromMeta(kind.metaValue))
@@ -112,5 +147,36 @@ class DownloadKindTest {
         File(dir, "book.pdf.${DownloadMeta.PART_SUFFIX}").writeBytes(byteArrayOf(1))
 
         assertFalse(DownloadMeta.read(dir)!!.isComplete(dir))
+    }
+
+    private fun assertOfflineReaderRoute(
+        kind: DownloadKind,
+        format: String,
+        mediaType: String,
+        epubDivinaCompatible: Boolean,
+        expectedRoute: String,
+    ) {
+        val downloaded = DownloadedBookUi(
+            bookDtoId = "book-id",
+            title = "Book",
+            pageCount = 1,
+            sizeBytes = 1,
+            kind = kind,
+            format = format,
+            mediaType = mediaType,
+            epubDivinaCompatible = epubDivinaCompatible,
+        )
+        val offlineBook = Book(
+            id = 1,
+            number = "",
+            title = downloaded.title,
+            seriesTitle = "",
+            hue = 0f,
+            pageCount = downloaded.pageCount,
+            progress = null,
+            mediaType = downloaded.mediaType,
+            epubDivinaCompatible = downloaded.epubDivinaCompatible,
+        )
+        assertEquals(expectedRoute, offlineBook.readerFormat)
     }
 }
