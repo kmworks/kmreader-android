@@ -727,30 +727,32 @@ private fun EpubOverlayPickerRow(
     onSelect: (EpubOverlayItem) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { expanded = true }
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = true }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        // Anchor to the trailing value, not the full-width row: on tablets the latter puts the popup
+        // at the card's left edge, far away from the setting the user just tapped.
+        Box {
             Text(
                 stringResource(epubOverlayItemLabelRes(selected)),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        }
-        KmDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            EpubOverlayItem.entries.forEach { item ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(epubOverlayItemLabelRes(item))) },
-                    onClick = {
-                        onSelect(item)
-                        expanded = false
-                    },
-                )
+            KmDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                EpubOverlayItem.entries.forEach { item ->
+                    DropdownMenuItem(
+                        text = { Text(stringResource(epubOverlayItemLabelRes(item))) },
+                        onClick = {
+                            onSelect(item)
+                            expanded = false
+                        },
+                    )
+                }
             }
         }
     }
