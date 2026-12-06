@@ -42,6 +42,7 @@ import com.kmworks.kmreader.core.data.SmartListShareTargetDto
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.ui.components.AppModalDialog
 import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.MiuixPanelHeader
@@ -224,27 +225,22 @@ fun SmartListShareSheet(
 
                         else -> {
                             MiuixPanelSection(stringResource(R.string.smartlist_share_visibility)) {
-                                FlowRow(
-                                    modifier = Modifier.padding(12.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    AppChoiceChip(
-                                        label = stringResource(R.string.smartlist_visibility_private),
-                                        selected = state.visibility == SmartListVisibilityPrivate,
-                                        onClick = { viewModel.selectVisibility(SmartListVisibilityPrivate) },
-                                    )
-                                    AppChoiceChip(
-                                        label = stringResource(R.string.smartlist_visibility_public),
-                                        selected = state.visibility == SmartListVisibilityPublic,
-                                        onClick = { viewModel.selectVisibility(SmartListVisibilityPublic) },
-                                    )
-                                    AppChoiceChip(
-                                        label = stringResource(R.string.smartlist_visibility_shared),
-                                        selected = state.visibility == SmartListVisibilityShared,
-                                        onClick = { viewModel.selectVisibility(SmartListVisibilityShared) },
-                                    )
-                                }
+                                AppDropdownField(
+                                    selectedLabel = stringResource(
+                                        when (state.visibility) {
+                                            SmartListVisibilityPublic -> R.string.smartlist_visibility_public
+                                            SmartListVisibilityShared -> R.string.smartlist_visibility_shared
+                                            else -> R.string.smartlist_visibility_private
+                                        },
+                                    ),
+                                    options = listOf(
+                                        SmartListVisibilityPrivate to stringResource(R.string.smartlist_visibility_private),
+                                        SmartListVisibilityPublic to stringResource(R.string.smartlist_visibility_public),
+                                        SmartListVisibilityShared to stringResource(R.string.smartlist_visibility_shared),
+                                    ),
+                                    onSelect = viewModel::selectVisibility,
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                )
                             }
                             if (state.visibility == SmartListVisibilityShared) {
                                 MiuixPanelSection(stringResource(R.string.smartlist_share_targets)) {

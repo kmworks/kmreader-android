@@ -1,7 +1,6 @@
 package com.kmworks.kmreader.ui.detail
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,7 +53,7 @@ import com.kmworks.kmreader.data.BookMetadataLocks
 import com.kmworks.kmreader.data.Creator
 import com.kmworks.kmreader.data.NotableEntity
 import com.kmworks.kmreader.ui.components.AppModalDialog
-import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppTabBar
 import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppFormTextField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
@@ -179,21 +178,12 @@ fun OneshotEditSheet(
             }
 
             // Segmented tabs (mirrors the iOS segmented picker)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OneshotEditTab.entries.forEach { entry ->
-                    AppChoiceChip(
-                        selected = tab == entry,
-                        onClick = { tab = entry },
-                        label = stringResource(entry.labelRes),
-                    )
-                }
-            }
+            AppTabBar(
+                labels = OneshotEditTab.entries.map { stringResource(it.labelRes) },
+                selectedIndex = OneshotEditTab.entries.indexOf(tab),
+                onSelect = { tab = OneshotEditTab.entries[it] },
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             // Weighted body: the pinned action row keeps its intrinsic height instead of being measured into the
             // sliver left over by a fixed-height scroll area (see SeriesEditSheet).

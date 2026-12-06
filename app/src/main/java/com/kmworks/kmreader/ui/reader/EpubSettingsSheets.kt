@@ -66,6 +66,7 @@ import com.kmworks.kmreader.data.CustomFont
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.AppChoiceChip
 import com.kmworks.kmreader.ui.components.AppDropdownField
+import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppFormTextField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
@@ -934,11 +935,21 @@ private fun EpubChipRow(
     optionLabel: @Composable (String) -> String = { it },
     onSelect: (String) -> Unit,
 ) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
         if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
             MiuixText(label, style = MiuixTheme.textStyles.body1)
         } else {
             Text(label, style = MaterialTheme.typography.bodyLarge)
+        }
+        if (miuix) {
+            AppDropdownField(
+                selectedLabel = optionLabel(selected),
+                options = options.map { it to optionLabel(it) },
+                onSelect = onSelect,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
+            return
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),

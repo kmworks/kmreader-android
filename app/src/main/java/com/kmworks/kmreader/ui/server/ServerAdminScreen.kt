@@ -100,6 +100,7 @@ import com.kmworks.kmreader.core.server.TaskTypeStatsDto
 import com.kmworks.kmreader.core.sse.TaskQueueStore
 import com.kmworks.kmreader.ui.components.relativeTimeLabel
 import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppTabBar
 import com.kmworks.kmreader.ui.components.AppTextAction
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 import com.kmworks.kmreader.ui.theme.AppUiStyle
@@ -841,20 +842,32 @@ private fun SessionsPage(
 ) {
     val sessions = state.sessions
     Column(Modifier.fillMaxSize()) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AppChoiceChip(
-                selected = sessions.scope == SessionScope.Own,
-                onClick = { onScope(SessionScope.Own) },
-                label = stringResource(R.string.server_admin_sessions_own),
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            AppTabBar(
+                labels = listOf(
+                    stringResource(R.string.server_admin_sessions_own),
+                    stringResource(R.string.server_admin_sessions_all),
+                ),
+                selectedIndex = if (sessions.scope == SessionScope.Own) 0 else 1,
+                onSelect = { onScope(if (it == 0) SessionScope.Own else SessionScope.All) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            AppChoiceChip(
-                selected = sessions.scope == SessionScope.All,
-                onClick = { onScope(SessionScope.All) },
-                label = stringResource(R.string.server_admin_sessions_all),
-            )
+        } else {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppChoiceChip(
+                    selected = sessions.scope == SessionScope.Own,
+                    onClick = { onScope(SessionScope.Own) },
+                    label = stringResource(R.string.server_admin_sessions_own),
+                )
+                AppChoiceChip(
+                    selected = sessions.scope == SessionScope.All,
+                    onClick = { onScope(SessionScope.All) },
+                    label = stringResource(R.string.server_admin_sessions_all),
+                )
+            }
         }
         when {
             sessions.loading && sessions.entries.isEmpty() -> Loading()

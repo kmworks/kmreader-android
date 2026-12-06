@@ -121,18 +121,39 @@ fun NotableEntitiesContent(
 
     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        (NotableEntityKnownKinds + listOf("custom")).forEach { kind ->
-            AppChoiceChip(
-                selected = kindChoice == kind,
-                onClick = { kindChoice = kind },
-                label = when (kind) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppDropdownField(
+            selectedLabel = when (kindChoice) {
+                "character" -> stringResource(R.string.notable_kind_character)
+                "team" -> stringResource(R.string.notable_kind_team)
+                "location" -> stringResource(R.string.notable_kind_location)
+                else -> stringResource(R.string.notable_kind_custom)
+            },
+            options = (NotableEntityKnownKinds + listOf("custom")).map { kind ->
+                kind to when (kind) {
                     "character" -> stringResource(R.string.notable_kind_character)
                     "team" -> stringResource(R.string.notable_kind_team)
                     "location" -> stringResource(R.string.notable_kind_location)
                     else -> stringResource(R.string.notable_kind_custom)
-                },
-            )
+                }
+            },
+            onSelect = { kindChoice = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (NotableEntityKnownKinds + listOf("custom")).forEach { kind ->
+                AppChoiceChip(
+                    selected = kindChoice == kind,
+                    onClick = { kindChoice = kind },
+                    label = when (kind) {
+                        "character" -> stringResource(R.string.notable_kind_character)
+                        "team" -> stringResource(R.string.notable_kind_team)
+                        "location" -> stringResource(R.string.notable_kind_location)
+                        else -> stringResource(R.string.notable_kind_custom)
+                    },
+                )
+            }
         }
     }
     if (kindChoice == "custom") {

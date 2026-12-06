@@ -61,6 +61,7 @@ import com.kmworks.kmreader.core.data.libraryChanges
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.ui.components.mediaStatusDetailLabel
 import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppTabBar
 import com.kmworks.kmreader.ui.components.AppModalDialog
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
@@ -509,6 +510,25 @@ fun MediaManagementScreen(
 
 @Composable
 private fun SectionChips(selected: MediaSection, onSelect: (MediaSection) -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppTabBar(
+            labels = MediaSection.entries.map {
+                stringResource(
+                    when (it) {
+                        MediaSection.Analysis -> R.string.server_admin_media_analysis
+                        MediaSection.MissingPosters -> R.string.server_admin_media_missing_posters
+                        MediaSection.Duplicates -> R.string.server_admin_media_duplicates
+                        MediaSection.Known -> R.string.server_admin_media_known
+                        MediaSection.Unknown -> R.string.server_admin_media_unknown
+                    },
+                )
+            },
+            selectedIndex = MediaSection.entries.indexOf(selected),
+            onSelect = { onSelect(MediaSection.entries[it]) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

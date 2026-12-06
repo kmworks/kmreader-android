@@ -1274,23 +1274,15 @@ private fun MetadataPickerSheet(
             }
             if (logicAnd != null && onToggleLogic != null) {
                 if (miuix) {
-                    Row(
+                    AppTabBar(
+                        labels = listOf(
+                            stringResource(R.string.filter_match_all),
+                            stringResource(R.string.filter_match_any),
+                        ),
+                        selectedIndex = if (logicAnd) 0 else 1,
+                        onSelect = { index -> if ((index == 0) != logicAnd) onToggleLogic() },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        AppChoiceChip(
-                            selected = logicAnd,
-                            onClick = { if (!logicAnd) onToggleLogic() },
-                            label = stringResource(R.string.filter_match_all),
-                            modifier = Modifier.weight(1f),
-                        )
-                        AppChoiceChip(
-                            selected = !logicAnd,
-                            onClick = { if (logicAnd) onToggleLogic() },
-                            label = stringResource(R.string.filter_match_any),
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    )
                 } else {
                     // iOS segmented logic picker (All / Any) instead of two loose chips.
                     SingleChoiceSegmentedButtonRow(

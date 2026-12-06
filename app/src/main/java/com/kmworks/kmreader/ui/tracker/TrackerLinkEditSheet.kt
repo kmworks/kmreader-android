@@ -63,6 +63,7 @@ import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.AppChoiceChip
 import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.AppTextAction
@@ -388,13 +389,22 @@ fun TrackerLinkEditSheet(
             if (selectedId != null) {
                 // Progress Mapping: mode + chapter offset
                 TrackerEditorSection(stringResource(R.string.tracker_progress_mapping)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TrackerMode.entries.forEach { entry ->
-                        AppChoiceChip(
-                            selected = mode == entry,
-                            onClick = { mode = entry },
-                            label = stringResource(entry.labelRes),
-                        )
+                if (miuix) {
+                    AppDropdownField(
+                        selectedLabel = stringResource(mode.labelRes),
+                        options = TrackerMode.entries.map { it to stringResource(it.labelRes) },
+                        onSelect = { mode = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TrackerMode.entries.forEach { entry ->
+                            AppChoiceChip(
+                                selected = mode == entry,
+                                onClick = { mode = entry },
+                                label = stringResource(entry.labelRes),
+                            )
+                        }
                     }
                 }
                 Row(
@@ -487,18 +497,37 @@ fun TrackerLinkEditSheet(
                         )
                     }
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppChoiceChip(
-                        selected = remoteStatus == null,
-                        onClick = { remoteStatus = null },
-                        label = stringResource(R.string.tracker_unchanged),
+                if (miuix) {
+                    AppDropdownField(
+                        selectedLabel = if (remoteStatus == null) {
+                            stringResource(R.string.tracker_unchanged)
+                        } else {
+                            stringResource(remoteStatus!!.labelRes)
+                        },
+                        options = (listOf(null) + TrackerStatus.entries).map {
+                            it to if (it == null) {
+                                stringResource(R.string.tracker_unchanged)
+                            } else {
+                                stringResource(it.labelRes)
+                            }
+                        },
+                        onSelect = { remoteStatus = it },
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    TrackerStatus.entries.forEach { status ->
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppChoiceChip(
-                            selected = remoteStatus == status,
-                            onClick = { remoteStatus = status },
-                            label = stringResource(status.labelRes),
+                            selected = remoteStatus == null,
+                            onClick = { remoteStatus = null },
+                            label = stringResource(R.string.tracker_unchanged),
                         )
+                        TrackerStatus.entries.forEach { status ->
+                            AppChoiceChip(
+                                selected = remoteStatus == status,
+                                onClick = { remoteStatus = status },
+                                label = stringResource(status.labelRes),
+                            )
+                        }
                     }
                 }
                 if (miuix) {

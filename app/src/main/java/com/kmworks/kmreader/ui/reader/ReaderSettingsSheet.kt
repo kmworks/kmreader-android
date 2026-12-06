@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.image.upscale.UpscaleConfig
 import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppSlider
 import com.kmworks.kmreader.ui.components.AppSwitch
 import com.kmworks.kmreader.ui.settings.MiuixSettingsSection
@@ -378,6 +379,15 @@ private fun <T> SettingsChoiceRow(
             MiuixText(label, style = MiuixTheme.textStyles.main)
         } else {
             Text(label, style = MaterialTheme.typography.bodyLarge)
+        }
+        if (miuix) {
+            AppDropdownField(
+                selectedLabel = optionLabel(selected),
+                options = options.map { it to optionLabel(it) },
+                onSelect = onSelect,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            )
+            return
         }
         FlowRow(
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
