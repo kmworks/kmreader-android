@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.ui.components
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -1246,6 +1247,7 @@ private fun MetadataPickerSheet(
     onDismiss: () -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     // A metadata dimension can run long; fill the dialog like the iOS pushed page instead of capping it at a square.
     AppModalDialog(onDismissRequest = onDismiss, fullHeight = true) {
         Column(modifier = Modifier.padding(bottom = 20.dp)) {
@@ -1271,22 +1273,42 @@ private fun MetadataPickerSheet(
                 }
             }
             if (logicAnd != null && onToggleLogic != null) {
-                // iOS segmented logic picker (All / Any) instead of two loose chips.
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                ) {
-                    SegmentedButton(
-                        selected = logicAnd,
-                        onClick = { if (!logicAnd) onToggleLogic() },
-                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    ) { Text(stringResource(R.string.filter_match_all)) }
-                    SegmentedButton(
-                        selected = !logicAnd,
-                        onClick = { if (logicAnd) onToggleLogic() },
-                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    ) { Text(stringResource(R.string.filter_match_any)) }
+                if (miuix) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AppChoiceChip(
+                            selected = logicAnd,
+                            onClick = { if (!logicAnd) onToggleLogic() },
+                            label = stringResource(R.string.filter_match_all),
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppChoiceChip(
+                            selected = !logicAnd,
+                            onClick = { if (logicAnd) onToggleLogic() },
+                            label = stringResource(R.string.filter_match_any),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else {
+                    // iOS segmented logic picker (All / Any) instead of two loose chips.
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                    ) {
+                        SegmentedButton(
+                            selected = logicAnd,
+                            onClick = { if (!logicAnd) onToggleLogic() },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        ) { Text(stringResource(R.string.filter_match_all)) }
+                        SegmentedButton(
+                            selected = !logicAnd,
+                            onClick = { if (logicAnd) onToggleLogic() },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        ) { Text(stringResource(R.string.filter_match_any)) }
+                    }
                 }
             }
             AppFormTextField(
@@ -1324,7 +1346,11 @@ private fun MetadataPickerSheet(
                 // Grouped list card, matching the form cards of the filter panel and the iOS grouped List.
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    color = if (miuix) {
+                        MiuixTheme.colorScheme.background
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -1337,6 +1363,13 @@ private fun MetadataPickerSheet(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .background(
+                                        if (miuix && isSelected) {
+                                            MiuixTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                    )
                                     .clickable {
                                         onSelectedChange(
                                             if (isSelected) selected - item else selected + item,
@@ -1346,16 +1379,33 @@ private fun MetadataPickerSheet(
                                     .heightIn(min = 24.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    displayLabel?.invoke(item) ?: item,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                if (miuix) {
+                                    MiuixText(
+                                        displayLabel?.invoke(item) ?: item,
+                                        style = MiuixTheme.textStyles.body1,
+                                        color = if (isSelected) {
+                                            MiuixTheme.colorScheme.primary
+                                        } else {
+                                            MiuixTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                } else {
+                                    Text(
+                                        displayLabel?.invoke(item) ?: item,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                                 if (isSelected) {
                                     Icon(
                                         Icons.Filled.CheckCircle,
                                         contentDescription = stringResource(R.string.filter_selected),
-                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        tint = if (miuix) {
+                                            MiuixTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
                                         modifier = Modifier.size(22.dp),
                                     )
                                 }
