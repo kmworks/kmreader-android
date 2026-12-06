@@ -240,11 +240,11 @@ fun AppTabBar(
                 selectedBackgroundColor = MiuixTheme.colorScheme.secondaryContainer,
                 selectedContentColor = MiuixTheme.colorScheme.primary,
             ),
-            minWidth = 60.dp,
-            maxWidth = 84.dp,
-            height = 36.dp,
-            cornerRadius = 10.dp,
-            itemSpacing = 4.dp,
+            minWidth = 52.dp,
+            maxWidth = 72.dp,
+            height = 32.dp,
+            cornerRadius = 8.dp,
+            itemSpacing = 3.dp,
         )
         return
     }
