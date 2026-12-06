@@ -195,6 +195,7 @@ class DownloadViewModel @Inject constructor(
             pageCount = item.pageCount,
             progress = null,
             mediaType = item.mediaType,
+            epubDivinaCompatible = item.epubDivinaCompatible,
         )
     }
 

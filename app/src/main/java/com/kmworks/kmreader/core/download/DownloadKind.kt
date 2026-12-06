@@ -69,6 +69,22 @@ internal data class DownloadSpec(
             }
         }
 
+        /**
+         * Best-effort media type for downloads enqueued before the original media metadata was
+         * persisted. Pages stays unknown because it covers both comic EPUBs and other containers;
+         * either way its offline reader is DIVINA.
+         */
+        fun inferredMediaType(kind: DownloadKind, format: String): String = when (kind) {
+            DownloadKind.Epub -> "application/epub+zip"
+            DownloadKind.Pdf -> "application/pdf"
+            DownloadKind.Archive -> if (format.equals("cbz", ignoreCase = true)) {
+                "application/vnd.comicbook+zip"
+            } else {
+                "application/zip"
+            }
+            DownloadKind.Pages -> ""
+        }
+
         /** True for zip containers we can open with java.util.zip at read time. */
         fun isZipComicArchive(mediaType: String): Boolean {
             val type = mediaType.trim().lowercase()

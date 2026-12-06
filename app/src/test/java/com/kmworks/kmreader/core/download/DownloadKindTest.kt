@@ -60,12 +60,37 @@ class DownloadKindTest {
     }
 
     @Test
-    fun `downloaded media types preserve offline reader routes`() {
-        assertOfflineReaderRoute(DownloadKind.Epub, "epub", "application/epub+zip", "EPUB")
-        assertOfflineReaderRoute(DownloadKind.Pdf, "pdf", "application/pdf", "PDF")
-        assertOfflineReaderRoute(DownloadKind.Archive, "cbz", "application/vnd.comicbook+zip", "CBZ")
-        assertOfflineReaderRoute(DownloadKind.Archive, "zip", "application/zip", "CBZ")
-        assertOfflineReaderRoute(DownloadKind.Pages, DownloadSpec.FORMAT_IMAGES, "", "CBZ")
+    fun `legacy download kinds infer safe offline media types`() {
+        assertEquals("application/epub+zip", DownloadSpec.inferredMediaType(DownloadKind.Epub, "epub"))
+        assertEquals("application/pdf", DownloadSpec.inferredMediaType(DownloadKind.Pdf, "pdf"))
+        assertEquals(
+            "application/vnd.comicbook+zip",
+            DownloadSpec.inferredMediaType(DownloadKind.Archive, "cbz"),
+        )
+        assertEquals("application/zip", DownloadSpec.inferredMediaType(DownloadKind.Archive, "zip"))
+        assertEquals("", DownloadSpec.inferredMediaType(DownloadKind.Pages, DownloadSpec.FORMAT_IMAGES))
+    }
+
+    @Test
+    fun `downloaded media metadata preserves offline reader routes`() {
+        assertOfflineReaderRoute(DownloadKind.Epub, "epub", "application/epub+zip", false, "EPUB")
+        assertOfflineReaderRoute(
+            DownloadKind.Pages,
+            DownloadSpec.FORMAT_IMAGES,
+            "application/epub+zip",
+            true,
+            "CBZ",
+        )
+        assertOfflineReaderRoute(DownloadKind.Pdf, "pdf", "application/pdf", false, "PDF")
+        assertOfflineReaderRoute(
+            DownloadKind.Archive,
+            "cbz",
+            "application/vnd.comicbook+zip",
+            false,
+            "CBZ",
+        )
+        assertOfflineReaderRoute(DownloadKind.Archive, "zip", "application/zip", false, "CBZ")
+        assertOfflineReaderRoute(DownloadKind.Pages, DownloadSpec.FORMAT_IMAGES, "", false, "CBZ")
     }
 
     @Test
@@ -127,7 +152,8 @@ class DownloadKindTest {
     private fun assertOfflineReaderRoute(
         kind: DownloadKind,
         format: String,
-        expectedMediaType: String,
+        mediaType: String,
+        epubDivinaCompatible: Boolean,
         expectedRoute: String,
     ) {
         val downloaded = DownloadedBookUi(
@@ -137,9 +163,9 @@ class DownloadKindTest {
             sizeBytes = 1,
             kind = kind,
             format = format,
+            mediaType = mediaType,
+            epubDivinaCompatible = epubDivinaCompatible,
         )
-        assertEquals(expectedMediaType, downloaded.mediaType)
-
         val offlineBook = Book(
             id = 1,
             number = "",
@@ -149,6 +175,7 @@ class DownloadKindTest {
             pageCount = downloaded.pageCount,
             progress = null,
             mediaType = downloaded.mediaType,
+            epubDivinaCompatible = downloaded.epubDivinaCompatible,
         )
         assertEquals(expectedRoute, offlineBook.readerFormat)
     }

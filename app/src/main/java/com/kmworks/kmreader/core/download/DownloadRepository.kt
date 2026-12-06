@@ -242,6 +242,8 @@ class DownloadRepository @Inject constructor(
             libraryId,
             seriesDtoId,
             seriesBookCount,
+            mediaType,
+            epubDivinaCompatible,
         )
     }
 
@@ -268,12 +270,19 @@ class DownloadRepository @Inject constructor(
         libraryId: String?,
         seriesDtoId: String? = null,
         seriesBookCount: Int? = null,
+        mediaType: String? = null,
+        epubDivinaCompatible: Boolean? = null,
     ) {
         enqueueMeta.edit {
             putString(bookDtoId, title)
             putInt("$bookDtoId#pages", pageCount)
             putString("$bookDtoId#kind", spec.kind.metaValue)
             putString("$bookDtoId#format", spec.format)
+            // Retry leaves these null so the original reader route survives without another DTO fetch.
+            if (mediaType != null) putString("$bookDtoId#mediaType", mediaType)
+            if (epubDivinaCompatible != null) {
+                putBoolean("$bookDtoId#epubDivinaCompatible", epubDivinaCompatible)
+            }
             if (libraryId != null) putString("$bookDtoId#library", libraryId)
             if (seriesDtoId != null) putString("$bookDtoId#series", seriesDtoId)
             if (seriesBookCount != null && seriesBookCount > 0) {
@@ -413,6 +422,9 @@ class DownloadRepository @Inject constructor(
                 libraryId = enqueueMeta.getString("${dir.name}#library", null),
                 kind = meta.kind,
                 format = meta.fileFormat,
+                mediaType = enqueueMeta.getString("${dir.name}#mediaType", null)
+                    ?: DownloadSpec.inferredMediaType(meta.kind, meta.fileFormat),
+                epubDivinaCompatible = enqueueMeta.getBoolean("${dir.name}#epubDivinaCompatible", false),
                 seriesDtoId = enqueueMeta.getString("${dir.name}#series", null),
                 coverFile = meta.coverFile(dir),
             )
@@ -481,6 +493,8 @@ class DownloadRepository @Inject constructor(
             remove("$bookDtoId#library")
             remove("$bookDtoId#kind")
             remove("$bookDtoId#format")
+            remove("$bookDtoId#mediaType")
+            remove("$bookDtoId#epubDivinaCompatible")
             remove("$bookDtoId#series")
             remove("$bookDtoId#seriesCount")
         }
