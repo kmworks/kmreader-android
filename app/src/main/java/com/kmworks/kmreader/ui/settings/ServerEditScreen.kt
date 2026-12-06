@@ -55,6 +55,7 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.network.ServerInstance
 import com.kmworks.kmreader.ui.components.AppChoiceChip
 import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.AppTextAction
@@ -341,17 +342,29 @@ fun ServerEditScreen(
             Spacer(Modifier.height(16.dp))
             ServerEditLabel(stringResource(R.string.server_edit_auth_method))
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppChoiceChip(
-                    selected = !useApiKey,
-                    onClick = { useApiKey = false },
-                    label = stringResource(R.string.server_auth_username_password),
+            if (miuix) {
+                AppDropdownField(
+                    selectedLabel = if (useApiKey) "API Key" else stringResource(R.string.server_auth_username_password),
+                    options = listOf(
+                        false to stringResource(R.string.server_auth_username_password),
+                        true to "API Key",
+                    ),
+                    onSelect = { useApiKey = it },
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                AppChoiceChip(
-                    selected = useApiKey,
-                    onClick = { useApiKey = true },
-                    label = "API Key",
-                )
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppChoiceChip(
+                        selected = !useApiKey,
+                        onClick = { useApiKey = false },
+                        label = stringResource(R.string.server_auth_username_password),
+                    )
+                    AppChoiceChip(
+                        selected = useApiKey,
+                        onClick = { useApiKey = true },
+                        label = "API Key",
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
 

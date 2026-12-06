@@ -58,6 +58,7 @@ import com.kmworks.kmreader.ui.components.AppModalDialog
 import com.kmworks.kmreader.ui.components.AppCheckbox
 import com.kmworks.kmreader.ui.components.AppChoiceChip
 import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.AppTextAction
@@ -230,20 +231,34 @@ fun SmartListEditSheet(
             }
 
             SmartListSection(stringResource(R.string.smartlist_target_type)) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SmartListTarget.entries.forEach { option ->
-                    // Target is immutable after creation (mirrors the original: locked in edit mode)
-                    AppChoiceChip(
-                        selected = target == option,
-                        onClick = { if (!isEdit) target = option },
-                        label = stringResource(
-                            if (option == SmartListTarget.Book) R.string.common_book else R.string.common_series,
-                        ),
-                        enabled = !isEdit,
-                    )
+            if (miuix) {
+                AppDropdownField(
+                    selectedLabel = stringResource(
+                        if (target == SmartListTarget.Book) R.string.common_book else R.string.common_series,
+                    ),
+                    options = SmartListTarget.entries.map {
+                        it to stringResource(if (it == SmartListTarget.Book) R.string.common_book else R.string.common_series)
+                    },
+                    onSelect = { target = it },
+                    enabled = !isEdit,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SmartListTarget.entries.forEach { option ->
+                        // Target is immutable after creation (mirrors the original: locked in edit mode)
+                        AppChoiceChip(
+                            selected = target == option,
+                            onClick = { if (!isEdit) target = option },
+                            label = stringResource(
+                                if (option == SmartListTarget.Book) R.string.common_book else R.string.common_series,
+                            ),
+                            enabled = !isEdit,
+                        )
+                    }
                 }
             }
             }
@@ -354,16 +369,25 @@ fun SmartListEditSheet(
             // Admins only (mirrors iOS: regular users never see or send the sharing fields).
             if (isAdmin) {
                 SmartListSection(stringResource(R.string.smartlist_share_visibility)) {
-                FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                    VisibilityOptions.forEach { option ->
-                        AppChoiceChip(
-                            selected = visibility == option,
-                            onClick = { visibility = option },
-                            label = stringResource(visibilityLabel(option)),
-                        )
+                if (miuix) {
+                    AppDropdownField(
+                        selectedLabel = stringResource(visibilityLabel(visibility)),
+                        options = VisibilityOptions.map { it to stringResource(visibilityLabel(it)) },
+                        onSelect = { visibility = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        VisibilityOptions.forEach { option ->
+                            AppChoiceChip(
+                                selected = visibility == option,
+                                onClick = { visibility = option },
+                                label = stringResource(visibilityLabel(option)),
+                            )
+                        }
                     }
                 }
                 if (visibility == SmartListVisibilityShared) {

@@ -39,8 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kmworks.kmreader.R
-import com.kmworks.kmreader.ui.components.AppChoiceChip
 import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.MiuixPanelCard
 import com.kmworks.kmreader.ui.components.MiuixPanelProgress
@@ -129,20 +129,13 @@ fun LoginScreen(
                 )
                 Spacer(Modifier.height(12.dp))
                 if (miuix) {
-                    Row(
+                    AppDropdownField(
+                        selectedLabel = stringResource(state.authMode.labelRes),
+                        options = AuthMode.entries.map { it to stringResource(it.labelRes) },
+                        onSelect = viewModel::updateAuthMode,
+                        enabled = !state.loading,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        AuthMode.entries.forEach { mode ->
-                            AppChoiceChip(
-                                selected = state.authMode == mode,
-                                onClick = { viewModel.updateAuthMode(mode) },
-                                label = stringResource(mode.labelRes),
-                                enabled = !state.loading,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
+                    )
                 } else {
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         AuthMode.entries.forEachIndexed { index, mode ->

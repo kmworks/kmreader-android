@@ -203,6 +203,18 @@ internal fun LockableChoiceRow(
     onSelect: (String) -> Unit,
 ) {
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    if (miuix) {
+        LockableDropdownRow(
+            label = label,
+            options = options,
+            selected = selected,
+            optionLabel = optionLabel,
+            locked = locked,
+            onToggleLock = onToggleLock,
+            onSelect = onSelect,
+        )
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

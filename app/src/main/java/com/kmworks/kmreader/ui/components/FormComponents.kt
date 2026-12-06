@@ -1,6 +1,8 @@
 package com.kmworks.kmreader.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -63,6 +66,7 @@ import top.yukonga.miuix.kmp.basic.Button as MiuixButton
 import top.yukonga.miuix.kmp.basic.ButtonDefaults as MiuixButtonDefaults
 import top.yukonga.miuix.kmp.basic.TextButton as MiuixTextButton
 import top.yukonga.miuix.kmp.basic.Switch as MiuixSwitch
+import top.yukonga.miuix.kmp.basic.TabRow as MiuixTabRow
 import top.yukonga.miuix.kmp.basic.Slider as MiuixSlider
 import top.yukonga.miuix.kmp.basic.SliderDefaults as MiuixSliderDefaults
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -214,6 +218,36 @@ fun AppChoiceChip(
         modifier = modifier,
         enabled = enabled,
     )
+}
+
+@Composable
+fun AppTabBar(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixTabRow(
+            tabs = labels,
+            selectedTabIndex = selectedIndex,
+            onTabSelected = onSelect,
+            modifier = modifier,
+        )
+        return
+    }
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        labels.forEachIndexed { index, label ->
+            AppChoiceChip(
+                selected = selectedIndex == index,
+                onClick = { onSelect(index) },
+                label = label,
+            )
+        }
+    }
 }
 
 @Composable
@@ -502,12 +536,14 @@ fun <T> AppDropdownField(
     options: List<Pair<T, String>>,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
     if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
         Box(modifier = modifier) {
             MiuixButton(
                 onClick = { expanded = true },
+                enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
                 colors = MiuixButtonDefaults.buttonColors(
                     color = MiuixTheme.colorScheme.secondaryContainer,
@@ -516,7 +552,11 @@ fun <T> AppDropdownField(
             ) {
                 MiuixText(
                     selectedLabel,
-                    color = MiuixTheme.colorScheme.onSurface,
+                    color = if (enabled) {
+                        MiuixTheme.colorScheme.onSurface
+                    } else {
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    },
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -557,7 +597,11 @@ fun <T> AppDropdownField(
         return
     }
     Box(modifier = modifier) {
-        OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Text(
                 selectedLabel,
                 maxLines = 1,

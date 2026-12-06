@@ -2,7 +2,6 @@ package com.kmworks.kmreader.ui.detail
 
 import android.content.Context
 import androidx.annotation.StringRes
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -48,7 +47,7 @@ import com.kmworks.kmreader.core.data.toPatchJson
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SeriesStatus
 import com.kmworks.kmreader.ui.components.AppModalDialog
-import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppTabBar
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.LockableChoiceRow
@@ -268,21 +267,12 @@ fun SeriesEditSheet(
                 }
             }
             // Segmented tabs (mirrors the segmented picker)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                EditTab.entries.forEach { entry ->
-                    AppChoiceChip(
-                        selected = tab == entry,
-                        onClick = { tab = entry },
-                        label = stringResource(entry.labelRes),
-                    )
-                }
-            }
+            AppTabBar(
+                labels = EditTab.entries.map { stringResource(it.labelRes) },
+                selectedIndex = EditTab.entries.indexOf(tab),
+                onSelect = { tab = EditTab.entries[it] },
+                modifier = Modifier.fillMaxWidth(),
+            )
             // The body takes whatever height the pinned action row below leaves it: with a fixed height the column
             // overflowed the dialog and the unweighted action row was measured into the leftover sliver, squeezing the
             // Cancel/Save buttons. weight(fill = false) keeps the card content-sized when the tab is short.
