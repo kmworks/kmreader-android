@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
@@ -1472,10 +1473,23 @@ private fun RealEpubReader(
     val pageContent = if (pageBackground.luminance() > 0.5f) Color.Black else Color.White
     val readerGlassBackdrop = rememberReaderGlassBackdrop(pageBackground)
     var readerGlassSnapshot by remember { mutableStateOf<ImageBitmap?>(null) }
-    var readerGlassCaptureInFlight by remember { mutableStateOf(false) }
+    var readerGlassSnapshotGeneration by remember { mutableIntStateOf(0) }
     val activeReaderGlassBackdrop = if (readerGlassSnapshot == null) null else readerGlassBackdrop
-    LaunchedEffect(loadToken, currentPage, lastFraction, chromeVisible) {
-        if (!chromeVisible) readerGlassSnapshot = null
+    LaunchedEffect(loadToken, currentPage, lastFraction, chromeVisible, restorePositioned, pageBackground) {
+        val generation = ++readerGlassSnapshotGeneration
+        // Moving to another position invalidates the old blur immediately. The controls stay visible
+        // with their solid tint while the current page settles; no Chromium frame is recorded live.
+        readerGlassSnapshot = null
+        if (!chromeVisible || !restorePositioned) return@LaunchedEffect
+        delay(200)
+        val target = webView ?: return@LaunchedEffect
+        target.runAfterDraws(2) {
+            if (generation != readerGlassSnapshotGeneration || !chromeVisible) return@runAfterDraws
+            val snapshot = target.takeBlurSnapshot()
+            if (generation == readerGlassSnapshotGeneration && chromeVisible) {
+                readerGlassSnapshot = snapshot
+            }
+        }
     }
 
     // Chapter seams (mirrors the iOS goToNextPage/goToPreviousPage): past the last page of the
@@ -1484,19 +1498,7 @@ private fun RealEpubReader(
     // Centre-tap chrome toggle (mirrors the iOS toggleControls): hiding the chrome always folds
     // the quick-actions panel with it
     fun toggleChrome() {
-        if (!chromeVisible && readerGlassBackdrop != null) {
-            if (readerGlassCaptureInFlight) return
-            readerGlassCaptureInFlight = true
-            scope.launch {
-                // Capture before chrome becomes visible: the bitmap is only the page, never the
-                // buttons. Blur then samples this static image instead of recording Chromium frames.
-                readerGlassSnapshot = if (restorePositioned) webView?.takeSnapshot() else null
-                chromeVisible = true
-                readerGlassCaptureInFlight = false
-            }
-        } else {
-            chromeVisible = !chromeVisible
-        }
+        chromeVisible = !chromeVisible
         if (!chromeVisible) quickActionsExpanded = false
     }
 
@@ -2648,6 +2650,21 @@ private fun RealEpubReader(
             onBrowseFilter = onBrowseFilter,
         )
     }
+}
+
+/**
+ * A page-only bitmap for blur sampling. Unlike the Window PixelCopy used for chapter transitions,
+ * this excludes Compose controls and never gets presented as the reading page itself, so Chromium's
+ * software-layout differences cannot create a visible page jump. Quarter size is sufficient for blur.
+ */
+private fun EpubScrollWebView.takeBlurSnapshot(): ImageBitmap? {
+    if (width <= 0 || height <= 0) return null
+    return runCatching {
+        val bitmap = createBitmap((width / 4).coerceAtLeast(1), (height / 4).coerceAtLeast(1))
+        val canvas = Canvas(bitmap).apply { scale(0.25f, 0.25f) }
+        draw(canvas)
+        bitmap.asImageBitmap()
+    }.getOrNull()
 }
 
 /**
