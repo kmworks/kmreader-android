@@ -1111,8 +1111,8 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
                 alpha = if (navBackdrop != null) 0.62f else 0.94f,
             )
         },
-        tonalElevation = 3.dp,
-        shadowElevation = if (navBackdrop != null) 4.dp else 10.dp,
+        tonalElevation = if (navBackdrop != null) 0.dp else 3.dp,
+        shadowElevation = if (navBackdrop != null) 0.dp else 10.dp,
         border = BorderStroke(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
