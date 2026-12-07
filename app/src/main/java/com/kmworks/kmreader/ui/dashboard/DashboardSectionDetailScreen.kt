@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -52,6 +53,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.kmworks.kmreader.ui.components.GlassActionButton
+import com.kmworks.kmreader.ui.components.libraryScopeIcon
 import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
@@ -172,10 +175,11 @@ fun DashboardSectionDetailScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .zIndex(2f),
-                sheetVisible = listState.hasScrolled() || gridState.hasScrolled(),
+                sheetVisible = false,
                 hazeState = barHazeState,
+                showTitle = false,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    GlassActionButton(onClick = onBack, hazeState = barHazeState) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.common_back),
@@ -184,7 +188,7 @@ fun DashboardSectionDetailScreen(
                 },
                 actions = {
                     // three-way layout cycle (list/grid/largeGrid)
-                    IconButton(onClick = { setLayout(layout.next) }) {
+                    GlassActionButton(onClick = { setLayout(layout.next) }, hazeState = barHazeState) {
                         Icon(
                             Icons.Filled.GridView,
                             contentDescription = stringResource(
@@ -195,11 +199,13 @@ fun DashboardSectionDetailScreen(
                     }
                     // library scope menu (aligned with LibraryScopeMenu)
                     Box {
-                        IconButton(onClick = { scopeMenuOpen = true }) {
-                            Icon(
-                                Icons.Outlined.Checklist,
-                                contentDescription = stringResource(R.string.dashboard_library_scope),
-                            )
+                        GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = barHazeState) {
+                            Crossfade(
+                                targetState = libraryScopeIcon(detail.libraryScope, detail.pinnedIds, detail.libraries.size),
+                                label = "dashboardSectionScopeIcon",
+                            ) { icon ->
+                                Icon(icon, contentDescription = stringResource(R.string.dashboard_library_scope))
+                            }
                         }
                         KmDropdownMenu(
                             expanded = scopeMenuOpen,

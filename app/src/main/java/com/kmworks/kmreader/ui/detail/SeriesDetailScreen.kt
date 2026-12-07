@@ -47,7 +47,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MonitorHeart
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -115,6 +115,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.kmworks.kmreader.ui.components.CoverShadowStyle
+import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
@@ -413,18 +414,19 @@ fun SeriesDetailScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .zIndex(2f),
-                sheetVisible = railScrollState.hasScrolled() || narrowScrollState.hasScrolled() || booksListState.hasScrolled(),
+                sheetVisible = false,
                 hazeState = barHazeState,
+                showTitle = false,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    GlassActionButton(onClick = onBack, hazeState = barHazeState) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
                 actions = {
                     // Mirrors the original detail toolbar's single more menu (edit/komf/reset are admin-only)
                     Box {
-                        IconButton(onClick = { moreOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.common_more))
+                        GlassActionButton(onClick = { moreOpen = true }, hazeState = barHazeState) {
+                            Icon(Icons.Filled.MoreHoriz, contentDescription = stringResource(R.string.common_more))
                         }
                         KmDropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
                             AppMenuItem(

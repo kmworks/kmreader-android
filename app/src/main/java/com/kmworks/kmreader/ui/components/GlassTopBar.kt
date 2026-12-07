@@ -4,8 +4,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
@@ -18,9 +20,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +37,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -111,6 +116,48 @@ internal fun Modifier.glassBackdropSource(hazeState: HazeState): Modifier {
         onDispose { registry.unregister(hazeState, backdrop) }
     }
     return layerBackdrop(backdrop)
+}
+
+/**
+ * A 40dp frosted circular visual with a full 48dp touch target. The glass samples the same page-owned
+ * backdrop as [GlassTopBar], so pushed pages and wide two-pane layouts keep the correct pixels behind it.
+ */
+@Composable
+fun GlassActionButton(
+    onClick: () -> Unit,
+    hazeState: HazeState?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val backdrop = hazeState?.let { state ->
+        LocalMiuixBackdropRegistry.current?.backdrops?.get(state)
+    }
+    val surface = glassSurfaceColor()
+    val blurStyle = rememberGlassBlurStyle()
+    Box(modifier = modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .then(
+                    when {
+                        backdrop != null -> Modifier.textureBlur(
+                            backdrop = backdrop,
+                            shape = CircleShape,
+                            blurRadius = 32f,
+                            noiseCoefficient = 0f,
+                            colors = BlurDefaults.blurColors(saturation = 1.4f),
+                        )
+                        hazeState != null -> Modifier.hazeEffect(hazeState, blurStyle)
+                        else -> Modifier
+                    },
+                )
+                .clip(CircleShape)
+                .background(surface.copy(alpha = if (backdrop != null || hazeState != null) 0.62f else 0.92f))
+                .border(0.5.dp, LocalContentColor.current.copy(alpha = 0.12f), CircleShape),
+        )
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp), content = content)
+    }
 }
 
 /** Status bar inset the bar paints under on edge-to-edge screens. */
@@ -246,6 +293,8 @@ fun GlassTopBar(
     modifier: Modifier = Modifier,
     sheetVisible: Boolean = true,
     hazeState: HazeState? = null,
+    showTitle: Boolean = true,
+    largeTitle: Boolean = false,
     navigationIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -280,16 +329,20 @@ fun GlassTopBar(
                 if (navigationIcon != null) {
                     navigationIcon()
                 }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = if (navigationIcon == null) 16.dp else 0.dp, end = 4.dp),
-                )
+                if (showTitle) {
+                    Text(
+                        text = title,
+                        style = if (largeTitle) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                        color = contentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = if (navigationIcon == null) 16.dp else 0.dp, end = 4.dp),
+                    )
+                } else {
+                    Box(modifier = Modifier.weight(1f))
+                }
                 actions()
             }
         }

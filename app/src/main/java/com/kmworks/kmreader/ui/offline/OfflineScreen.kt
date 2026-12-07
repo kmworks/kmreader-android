@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -73,7 +74,10 @@ import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
+import com.kmworks.kmreader.core.settings.AppSettingsStore
+import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
+import com.kmworks.kmreader.ui.components.libraryScopeIcon
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
@@ -145,24 +149,22 @@ fun OfflineScreen(
         GlassTopBar(
             title = stringResource(R.string.offline_title),
             modifier = Modifier.zIndex(1f),
-            sheetVisible = sheetVisible,
+            sheetVisible = false,
             hazeState = hazeState,
+            largeTitle = true,
             actions = {
                 // Library scope (mirrors LibraryScopeMenu): real library list filtering queue and downloads
                 Box {
-                    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
-                        MiuixIconButton(onClick = { scopeMenuOpen = true }) {
-                            MiuixIcon(
-                                Icons.Outlined.Checklist,
-                                contentDescription = stringResource(R.string.offline_library_scope),
-                            )
-                        }
-                    } else {
-                        IconButton(onClick = { scopeMenuOpen = true }) {
-                            Icon(
-                                Icons.Outlined.Checklist,
-                                contentDescription = stringResource(R.string.offline_library_scope),
-                            )
+                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
+                        Crossfade(
+                            targetState = libraryScopeIcon(
+                                libraryScope ?: AppSettingsStore.SCOPE_ALL,
+                                emptySet(),
+                                libraries.size,
+                            ),
+                            label = "offlineScopeIcon",
+                        ) { icon ->
+                            Icon(icon, contentDescription = stringResource(R.string.offline_library_scope))
                         }
                     }
                     KmDropdownMenu(

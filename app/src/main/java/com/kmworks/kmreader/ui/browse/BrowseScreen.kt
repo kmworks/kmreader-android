@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -99,7 +100,11 @@ import com.kmworks.kmreader.ui.components.BookListRow
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.ContextMenuItem
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
+import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
+import com.kmworks.kmreader.ui.components.libraryScopeIcon
+import com.kmworks.kmreader.ui.components.glassBackdropSource
+import dev.chrisbanes.haze.rememberHazeState
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.LibraryPinSheet
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
@@ -161,10 +166,12 @@ fun BrowseScreen(
     // Same floating frosted bar as the other tab roots (dashboard / library / lists): a stock M3 TopAppBar
     // painted its own surface-coloured strip above the page, which read as a separate band instead of
     // belonging to the content.
+    val hazeState = rememberHazeState()
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .glassBackdropSource(hazeState)
                 // The glass bar draws over the page instead of reserving layout space, so the search field
                 // has to start below it explicitly.
                 .padding(top = glassTopBarTopPadding() + 4.dp),
@@ -265,18 +272,19 @@ fun BrowseScreen(
             // bar: there would be nothing to frost, so this page keeps the bare title floating over the
             // page background.
             sheetVisible = false,
+            hazeState = hazeState,
+            largeTitle = true,
             modifier = Modifier.zIndex(1f),
             actions = {
                 // Same visibility-scope switch as the library/list pages: text button + dropdown
                 Box {
-                    TextButton(onClick = { scopeMenuOpen = true }) {
-                        Icon(
-                            Icons.Filled.Checklist,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(libraryScopeLabel(state.libraryScope, state.libraries))
+                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
+                        Crossfade(
+                            targetState = libraryScopeIcon(state.libraryScope, state.pinnedIds, state.libraries.size),
+                            label = "browseScopeIcon",
+                        ) { icon ->
+                            Icon(icon, contentDescription = libraryScopeLabel(state.libraryScope, state.libraries))
+                        }
                     }
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,

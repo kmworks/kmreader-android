@@ -34,7 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Brush
@@ -94,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.kmworks.kmreader.ui.components.CoverShadowStyle
+import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.GlassTopBarContentHeight
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
@@ -267,7 +268,7 @@ internal fun BookDetailBody(
     val barSheetVisible = railScrollState.hasScrolled() || detailScrollState.hasScrolled() || narrowScrollState.hasScrolled()
     // Bar content shared by the floating glass bar (full page) and the fixed sheet header (modal).
     val barNavigationIcon: @Composable () -> Unit = {
-        IconButton(onClick = onBack) {
+        GlassActionButton(onClick = onBack, hazeState = barHazeState) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = stringResource(R.string.common_back),
@@ -276,9 +277,9 @@ internal fun BookDetailBody(
     }
     val barActions: @Composable RowScope.() -> Unit = {
         Box {
-            IconButton(onClick = { menuOpen = true }) {
+            GlassActionButton(onClick = { menuOpen = true }, hazeState = barHazeState) {
                 Icon(
-                    Icons.Filled.MoreVert,
+                    Icons.Filled.MoreHoriz,
                     contentDescription = stringResource(R.string.common_more),
                 )
             }
@@ -458,8 +459,9 @@ internal fun BookDetailBody(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .zIndex(2f),
-                    sheetVisible = barSheetVisible,
+                    sheetVisible = false,
                     hazeState = barHazeState,
+                    showTitle = false,
                     navigationIcon = barNavigationIcon,
                     actions = barActions,
                 )

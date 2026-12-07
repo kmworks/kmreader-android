@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -69,7 +70,9 @@ import com.kmworks.kmreader.ui.components.SeriesGridCard
 import com.kmworks.kmreader.ui.components.bookContextMenuItems
 import com.kmworks.kmreader.ui.components.libraryScopeLabel
 import com.kmworks.kmreader.ui.components.seriesContextMenuItems
+import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
+import com.kmworks.kmreader.ui.components.libraryScopeIcon
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
@@ -145,19 +148,19 @@ fun DashboardScreen(
         GlassTopBar(
             title = stringResource(R.string.dashboard_title),
             modifier = Modifier.zIndex(1f),
-            sheetVisible = pageListState.hasScrolled(),
+            sheetVisible = false,
             hazeState = hazeState,
+            largeTitle = true,
             actions = {
                 // Visibility-scope switch matching the library/list pages: text button + dropdown
                 Box {
-                    TextButton(onClick = { scopeMenuOpen = true }) {
-                        Icon(
-                            Icons.Filled.Checklist,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(libraryScopeLabel(state.libraryScope, state.libraries))
+                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
+                        Crossfade(
+                            targetState = libraryScopeIcon(state.libraryScope, state.pinnedIds, state.libraries.size),
+                            label = "dashboardScopeIcon",
+                        ) { icon ->
+                            Icon(icon, contentDescription = libraryScopeLabel(state.libraryScope, state.libraries))
+                        }
                     }
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,
@@ -208,7 +211,7 @@ fun DashboardScreen(
                         )
                     }
                 }
-                IconButton(onClick = onOpenSettings) {
+                GlassActionButton(onClick = onOpenSettings, hazeState = hazeState) {
                     Icon(Icons.Filled.Settings, contentDescription = stringResource(R.string.dashboard_action_settings))
                 }
             },
