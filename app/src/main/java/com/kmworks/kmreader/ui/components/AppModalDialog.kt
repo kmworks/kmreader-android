@@ -15,11 +15,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor as MaterialLocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -28,6 +31,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.theme.LocalContentColor as MiuixLocalContentColor
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowDialog
 
 /**
  * The app's single modal container: a centered card.
@@ -56,8 +64,41 @@ import androidx.compose.ui.window.DialogProperties
 fun AppModalDialog(
     onDismissRequest: () -> Unit,
     fullHeight: Boolean = false,
+    maxHeightFraction: Float = 1f,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        // WindowDialog owns the Miuix motion, predictive-back dismissal and IME/system-bar insets.
+        // It deliberately needs no Scaffold, so forms hosted by legacy Material pages work unchanged.
+        WindowDialog(
+            show = true,
+            onDismissRequest = onDismissRequest,
+            maxWidth = 640.dp,
+        ) {
+            // Re-provide the app-local style at the window boundary. Style-aware form controls must
+            // not silently fall back to their Material branch when hosted by Miuix's Dialog window.
+            CompositionLocalProvider(
+                LocalAppUiStyle provides AppUiStyle.Miuix,
+                MaterialLocalContentColor provides MaterialTheme.colorScheme.onSurface,
+                MiuixLocalContentColor provides MiuixTheme.colorScheme.onSurface,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 560.dp)
+                        .fillMaxWidth()
+                        .then(
+                            when {
+                                fullHeight -> Modifier.fillMaxHeight()
+                                maxHeightFraction < 1f -> Modifier.fillMaxHeight(maxHeightFraction.coerceIn(0f, 1f))
+                                else -> Modifier
+                            },
+                        ),
+                    content = content,
+                )
+            }
+        }
+        return
+    }
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
@@ -109,7 +150,7 @@ fun AppModalDialog(
                                 Modifier.fillMaxHeight()
                             } else {
                                 // Height follows the content, capped only by the available height.
-                                Modifier.heightIn(max = maxHeight)
+                                Modifier.heightIn(max = maxHeight * maxHeightFraction.coerceIn(0f, 1f))
                             },
                         )
                         // Swallow presses on the card so they cannot fall through to the dismiss scrim

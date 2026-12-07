@@ -83,6 +83,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.ui.components.AppSlider
+import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.kmworks.kmreader.core.data.ImageCachePaths
 import com.kmworks.kmreader.core.data.ImageCacheStore
 import com.kmworks.kmreader.core.logging.AppLog
@@ -254,25 +261,12 @@ fun CacheSettingsScreen(
             request.allServers -> R.string.settings_cache_clear_cover_all_message
             else -> R.string.settings_cache_clear_cover_current_message
         }
-        AlertDialog(
-            onDismissRequest = { pendingClear = null },
-            title = { Text(stringResource(titleRes)) },
-            text = { Text(stringResource(messageRes)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingClear = null
-                        viewModel.clear(request.kind, request.allServers)
-                    },
-                ) {
-                    Text(stringResource(R.string.settings_cache_clear_action))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingClear = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
+        ConfirmDeleteDialog(
+            title = stringResource(titleRes),
+            message = stringResource(messageRes),
+            confirmText = stringResource(R.string.settings_cache_clear_action),
+            onConfirm = { viewModel.clear(request.kind, request.allServers) },
+            onDismiss = { pendingClear = null },
         )
     }
 }
@@ -909,6 +903,7 @@ fun OpenSourceLicensesScreen(onBack: () -> Unit) {
     val licenses = listOf(
         "Jetpack Compose" to "Apache-2.0",
         "Material Icons Extended" to "Apache-2.0",
+        "Miuix" to "Apache-2.0",
         "Kotlin Coroutines" to "Apache-2.0",
         stringResource(R.string.settings_license_readium) to "BSD-3-Clause",
     )
@@ -956,26 +951,13 @@ fun OpenSourceLicensesScreen(onBack: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SystemScaffold(
     title: String,
     onBack: () -> Unit,
     content: @Composable (PaddingValues) -> Unit,
 ) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = settingsBackIcon {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-            )
-        },
-        content = content,
-    )
+    SettingsScaffold(title = title, onBack = onBack, content = content)
 }
 
 @Composable
@@ -991,22 +973,40 @@ private fun SystemSliderRow(
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                    MiuixIcon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Spacer(Modifier.width(12.dp))
             }
-            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Text(
-                display,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                MiuixText(label, style = MiuixTheme.textStyles.body1, modifier = Modifier.weight(1f))
+                MiuixText(
+                    display,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(
+                    display,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        Slider(
+        AppSlider(
             value = value,
             onValueChange = onValueChange,
             onValueChangeFinished = onValueChangeFinished,

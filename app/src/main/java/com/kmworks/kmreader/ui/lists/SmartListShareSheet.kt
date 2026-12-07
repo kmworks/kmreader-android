@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,6 +41,17 @@ import com.kmworks.kmreader.core.data.SmartListRepository
 import com.kmworks.kmreader.core.data.SmartListShareTargetDto
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppDropdownField
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.components.MiuixPanelSection
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.preference.CheckboxPreference as MiuixCheckboxPreference
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -165,7 +178,124 @@ fun SmartListShareSheet(
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(stableId) { viewModel.load(stableId) }
 
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     AppModalDialog(onDismissRequest = onDismiss) {
+        if (miuix) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally)
+                    .heightIn(max = 560.dp)
+                    .padding(bottom = 20.dp),
+            ) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.smartlist_share_title),
+                    onDismiss = onDismiss,
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                ) {
+                    when {
+                        state.loading -> Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            MiuixPanelProgress()
+                        }
+
+                        state.unsupported -> MiuixText(
+                            text = stringResource(R.string.smartlist_share_unavailable),
+                            style = MiuixTheme.textStyles.body1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+
+                        !state.isAdmin -> MiuixText(
+                            text = stringResource(R.string.smartlist_share_admin_only),
+                            style = MiuixTheme.textStyles.body1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+
+                        else -> {
+                            MiuixPanelSection(stringResource(R.string.smartlist_share_visibility)) {
+                                AppDropdownField(
+                                    selectedLabel = stringResource(
+                                        when (state.visibility) {
+                                            SmartListVisibilityPublic -> R.string.smartlist_visibility_public
+                                            SmartListVisibilityShared -> R.string.smartlist_visibility_shared
+                                            else -> R.string.smartlist_visibility_private
+                                        },
+                                    ),
+                                    options = listOf(
+                                        SmartListVisibilityPrivate to stringResource(R.string.smartlist_visibility_private),
+                                        SmartListVisibilityPublic to stringResource(R.string.smartlist_visibility_public),
+                                        SmartListVisibilityShared to stringResource(R.string.smartlist_visibility_shared),
+                                    ),
+                                    onSelect = viewModel::selectVisibility,
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                )
+                            }
+                            if (state.visibility == SmartListVisibilityShared) {
+                                MiuixPanelSection(stringResource(R.string.smartlist_share_targets)) {
+                                    if (state.targets.isEmpty()) {
+                                        MiuixText(
+                                            text = stringResource(R.string.smartlist_share_no_targets),
+                                            style = MiuixTheme.textStyles.body2,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.padding(16.dp),
+                                        )
+                                    } else {
+                                        state.targets.forEach { target ->
+                                            MiuixCheckboxPreference(
+                                                title = target.email.ifBlank { target.id },
+                                                checked = target.id in state.selected,
+                                                onCheckedChange = { viewModel.toggleTarget(target.id) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (state.failed) {
+                                MiuixText(
+                                    text = stringResource(R.string.smartlist_save_failed),
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.error,
+                                    modifier = Modifier.padding(start = 4.dp, top = 12.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!state.loading && !state.unsupported && state.isAdmin) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AppSecondaryButton(
+                            text = stringResource(R.string.common_cancel),
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppPrimaryButton(
+                            text = stringResource(R.string.common_save),
+                            onClick = { viewModel.save { ok -> if (ok) onSaved() } },
+                            enabled = state.canSave,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        } else {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
@@ -284,6 +414,7 @@ fun SmartListShareSheet(
                     }
                 }
             }
+        }
         }
     }
 }

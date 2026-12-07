@@ -53,6 +53,12 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.AuthenticationActivityDto
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.ui.settings.SettingsRowDivider
+import com.kmworks.kmreader.ui.settings.SettingsScaffold
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -126,36 +132,19 @@ fun AuthenticationActivityScreen(
 
     BackHandler(onBack = onBack)
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.server_admin_auth_activity)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
-                },
-            )
-        },
+    SettingsScaffold(
+        title = stringResource(R.string.server_admin_auth_activity),
+        onBack = onBack,
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
             when {
-                state.loading && state.entries.isEmpty() -> CircularProgressIndicator(
+                state.loading && state.entries.isEmpty() -> AdminLoading(
                     modifier = Modifier.align(Alignment.Center),
                 )
                 state.failed -> CenteredMessage(R.string.server_admin_admin_required)
                 state.entries.isEmpty() -> CenteredMessage(R.string.server_admin_auth_activity_empty)
-                else -> Surface(
+                else -> AdminListCard(
                     modifier = Modifier.fillMaxSize(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                    ),
                 ) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -181,45 +170,62 @@ fun AuthenticationActivityScreen(
 
 @Composable
 private fun AuthenticationActivityRow(entry: AuthenticationActivityDto) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Icon(
-            imageVector = if (entry.success) Icons.Filled.CheckCircle else Icons.Filled.Error,
-            contentDescription = null,
-            tint = if (entry.success) {
-                Color(0xFF43A047)
-            } else {
-                MaterialTheme.colorScheme.error
-            },
-            modifier = Modifier.size(20.dp),
-        )
+        val statusIcon = if (entry.success) Icons.Filled.CheckCircle else Icons.Filled.Error
+        val statusColor = if (entry.success) Color(0xFF43A047) else {
+            if (miuix) MiuixTheme.colorScheme.error else MaterialTheme.colorScheme.error
+        }
+        if (miuix) {
+            MiuixIcon(statusIcon, contentDescription = null, tint = statusColor, modifier = Modifier.size(20.dp))
+        } else {
+            Icon(statusIcon, contentDescription = null, tint = statusColor, modifier = Modifier.size(20.dp))
+        }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // The source names the sign-in client; otherwise the success/failure text stands in (iOS row).
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = entry.source?.takeIf { it.isNotBlank() } ?: stringResource(
-                        if (entry.success) {
-                            R.string.server_admin_auth_activity_success
-                        } else {
-                            R.string.server_admin_auth_activity_failure
-                        },
-                    ),
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                val title = entry.source?.takeIf { it.isNotBlank() } ?: stringResource(
+                    if (entry.success) R.string.server_admin_auth_activity_success
+                    else R.string.server_admin_auth_activity_failure,
                 )
+                if (miuix) {
+                    MiuixText(
+                        title,
+                        style = MiuixTheme.textStyles.body1,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 parseIsoMs(entry.dateTime)?.let { date ->
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = dateTimeLabel(date),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (miuix) {
+                        MiuixText(
+                            dateTimeLabel(date),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    } else {
+                        Text(
+                            text = dateTimeLabel(date),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             entry.apiKeyComment?.takeIf { it.isNotBlank() }?.let {
@@ -243,19 +249,32 @@ private fun AuthenticationActivityRow(entry: AuthenticationActivityDto) {
 
 @Composable
 private fun AuthActivityDetail(icon: ImageVector, value: String, error: Boolean = false) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    val color = when {
+        error && miuix -> MiuixTheme.colorScheme.error
+        error -> MaterialTheme.colorScheme.error
+        miuix -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.size(14.dp),
-            tint = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (miuix) {
+            MiuixIcon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = color)
+            MiuixText(
+                value,
+                style = MiuixTheme.textStyles.body2,
+                color = color,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = color)
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                color = color,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

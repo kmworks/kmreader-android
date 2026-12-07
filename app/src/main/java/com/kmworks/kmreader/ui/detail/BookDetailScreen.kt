@@ -59,7 +59,6 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TextFormat
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -100,7 +99,7 @@ import com.kmworks.kmreader.ui.components.GlassTopBarContentHeight
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
-import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -139,8 +138,12 @@ import com.kmworks.kmreader.ui.components.notableEntityIcon
 import com.kmworks.kmreader.ui.components.MetaChip
 import com.kmworks.kmreader.ui.components.DetailAlternateTitles
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.AppMenuItem
 import com.kmworks.kmreader.ui.lists.AddToListSheet
 import com.kmworks.kmreader.ui.lists.ListSelection
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val WideLayoutBreakpoint = 960.dp
 private val HeroCoverWidth = 168.dp
@@ -283,8 +286,8 @@ internal fun BookDetailBody(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
             ) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.common_share)) },
+                AppMenuItem(
+                    text = stringResource(R.string.common_share),
                     leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
                     onClick = {
                         menuOpen = false
@@ -304,8 +307,8 @@ internal fun BookDetailBody(
                     },
                 )
                 if (state.isAdmin) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.menu_edit_metadata)) },
+                    AppMenuItem(
+                        text = stringResource(R.string.menu_edit_metadata),
                         leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
                         onClick = {
                             menuOpen = false
@@ -313,8 +316,8 @@ internal fun BookDetailBody(
                             onMenuAction(BookMenuAction.Edit)
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.book_analyze)) },
+                    AppMenuItem(
+                        text = stringResource(R.string.book_analyze),
                         leadingIcon = { Icon(Icons.Outlined.Analytics, contentDescription = null) },
                         onClick = {
                             menuOpen = false
@@ -322,8 +325,8 @@ internal fun BookDetailBody(
                             onMenuAction(BookMenuAction.Analyze)
                         },
                     )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.book_refresh_metadata)) },
+                    AppMenuItem(
+                        text = stringResource(R.string.book_refresh_metadata),
                         leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
                         onClick = {
                             menuOpen = false
@@ -333,8 +336,8 @@ internal fun BookDetailBody(
                     )
                 }
                 if (state.isAdmin) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.book_add_to_readlist)) },
+                    AppMenuItem(
+                        text = stringResource(R.string.book_add_to_readlist),
                         leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, contentDescription = null) },
                         onClick = {
                             menuOpen = false
@@ -347,8 +350,8 @@ internal fun BookDetailBody(
                 val completed = displayed.progress == 1f
                 val hasStarted = displayed.progress != null
                 if (!completed) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.book_mark_read)) },
+                    AppMenuItem(
+                        text = stringResource(R.string.book_mark_read),
                         leadingIcon = { Icon(Icons.Outlined.CheckCircle, contentDescription = null) },
                         onClick = {
                             menuOpen = false
@@ -360,8 +363,8 @@ internal fun BookDetailBody(
                     )
                 }
                 if (hasStarted) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.book_mark_unread)) },
+                    AppMenuItem(
+                        text = stringResource(R.string.book_mark_unread),
                         leadingIcon = {
                             Icon(Icons.Outlined.RadioButtonUnchecked, contentDescription = null)
                         },
@@ -375,13 +378,9 @@ internal fun BookDetailBody(
                     )
                 }
                 if (state.isAdmin) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                stringResource(R.string.common_delete),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        },
+                    AppMenuItem(
+                        text = stringResource(R.string.common_delete),
+                        destructive = true,
                         leadingIcon = {
                             Icon(
                                 Icons.Outlined.Delete,
@@ -421,7 +420,11 @@ internal fun BookDetailBody(
                 // divider that fades in once content scrolls under it (the boundary the glass
                 // plate provides on the full page).
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                        MiuixTheme.colorScheme.background
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .zIndex(2f),
@@ -467,7 +470,7 @@ internal fun BookDetailBody(
                 // One haze source over the whole split instead of one per pane: the bar's backdrop has to
                 // be the full width of the page, and a scroller that is only as tall as its own pane
                 // leaves the strip behind the bar empty whenever the other pane is the one scrolling.
-                Row(modifier = Modifier.fillMaxSize().hazeSource(barHazeState)) {
+                Row(modifier = Modifier.fillMaxSize().glassBackdropSource(barHazeState)) {
                     Column(
                         modifier = Modifier
                             .width(maxOf(this@BoxWithConstraints.maxWidth * 0.382f, 340.dp))
@@ -547,7 +550,7 @@ internal fun BookDetailBody(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(narrowScrollState)
-                        .hazeSource(barHazeState)
+                        .glassBackdropSource(barHazeState)
                         .padding(top = glassTopBarTopPadding() + 16.dp, bottom = 16.dp),
                 ) {
                     Column(
@@ -900,14 +903,10 @@ internal fun BookActionCard(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = ActionCardMaxWidth)
+                .fillMaxWidth()
                 .background(
-                    if (inModal) {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
+                    detailActionCardContainerColor(inModal = inModal),
                     ActionCardShape,
                 )
                 .padding(12.dp),

@@ -19,6 +19,7 @@ retrofit = "3.0.0"
 okhttp = "5.5.1"
 coil = "3.6.3"
 haze = "1.7.3"
+miuix = "0.9.4"
 jsoup = "1.18.3"
 kotlinxCoroutines = "1.11.0"
 kotlinxSerialization = "1.12.0"
@@ -64,6 +65,9 @@ okhttp-logging = { group = "com.squareup.okhttp3", name = "logging-interceptor",
 okhttp-sse = { group = "com.squareup.okhttp3", name = "okhttp-sse", version.ref = "okhttp" }
 # Haze: real backdrop blur behind the frosted top bars
 haze = { group = "dev.chrisbanes.haze", name = "haze", version.ref = "haze" }
+miuix-ui = { group = "top.yukonga.miuix.kmp", name = "miuix-ui-android", version.ref = "miuix" }
+miuix-preference = { group = "top.yukonga.miuix.kmp", name = "miuix-preference-android", version.ref = "miuix" }
+miuix-blur = { group = "top.yukonga.miuix.kmp", name = "miuix-blur-android", version.ref = "miuix" }
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }

@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.ui.theme
 
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ColorScheme
@@ -8,9 +9,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import com.kmworks.kmreader.ui.components.GlassBackdropRegistry
+import com.kmworks.kmreader.ui.components.LocalMiuixBackdropRegistry
+import com.kmworks.kmreader.ui.components.ShadowFriendlyMiuixOverscrollFactory
+import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColorScheme
 
 // KMReader accent colors from the original: pure black in light mode / pure white in dark mode (monochrome scheme), with no brand color and no gradients.
 private val LightColors = lightColorScheme(
@@ -96,6 +106,7 @@ val ColorScheme.cardBackground: Color
 fun KMReaderTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     trueBlack: Boolean = true,
+    uiStyle: AppUiStyle = AppUiStyle.Default,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = when {
@@ -103,6 +114,8 @@ fun KMReaderTheme(
         trueBlack -> DarkColors
         else -> DarkSoftColors
     }
+    // Keep KMReader's Material palette stable in both UI styles. Miuix controls read their own theme;
+    // shared Material controls (including the series read capsule) must not change color on a style switch.
     MaterialTheme(colorScheme = colorScheme) {
         // Material3 only derives LocalContentColor from a Surface/Scaffold. This app paints the window background
         // itself (edge-to-edge root + pages that own no Scaffold), so any Text without an explicit color used to
@@ -113,7 +126,37 @@ fun KMReaderTheme(
             modifier = Modifier.fillMaxSize(),
             color = colorScheme.background,
             contentColor = colorScheme.onBackground,
-            content = content,
-        )
+        ) {
+            val backdropRegistry = if (isRuntimeShaderSupported()) {
+                remember { GlassBackdropRegistry() }
+            } else {
+                null
+            }
+            CompositionLocalProvider(LocalMiuixBackdropRegistry provides backdropRegistry) {
+            // Keep MaterialTheme available in both modes: shared content and screens not yet migrated
+            // still use it, while the Miuix branch replaces only the style-aware controls underneath.
+            when (uiStyle) {
+                AppUiStyle.Material -> content()
+                AppUiStyle.Miuix -> MiuixTheme(
+                    // Miuix and Material assign opposite visual weight to background/surface: Miuix
+                    // paints cards with background and the page/Scaffold with surface. Keep its native
+                    // palette (including the blue action color) instead of mapping Material roles by name.
+                    colors = if (darkTheme) {
+                        miuixDarkColorScheme(
+                            surface = if (trueBlack) Color.Black else Color(0xFF141416),
+                        )
+                    } else {
+                        miuixLightColorScheme()
+                    },
+                ) {
+                    CompositionLocalProvider(
+                        LocalOverscrollFactory provides ShadowFriendlyMiuixOverscrollFactory,
+                    ) {
+                        content()
+                    }
+                }
+            }
+            }
+        }
     }
 }

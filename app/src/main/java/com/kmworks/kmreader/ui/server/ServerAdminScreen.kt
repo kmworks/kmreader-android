@@ -99,6 +99,16 @@ import com.kmworks.kmreader.core.server.SessionScope
 import com.kmworks.kmreader.core.server.TaskTypeStatsDto
 import com.kmworks.kmreader.core.sse.TaskQueueStore
 import com.kmworks.kmreader.ui.components.relativeTimeLabel
+import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppTabBar
+import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.kmworks.kmreader.ui.settings.settingsBackIcon
 import com.kmworks.kmreader.ui.settings.SettingsDangerRow
 import com.kmworks.kmreader.ui.settings.SettingsMenuRow
@@ -170,34 +180,39 @@ fun ServerAdminScreen(
     }
 
     Scaffold(
+        containerColor = if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            MiuixTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.background
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(pageTitleRes(state.page))) },
-                // Only the Info page is the root of the split's pane; pages opened from it keep their arrow
-                // so they can return to Info.
-                navigationIcon = settingsBackIcon(paneRoot = state.page == ServerAdminPage.Info) {
-                    IconButton(onClick = {
-                        if (state.page == ServerAdminPage.Info) onBack()
-                        else viewModel.open(ServerAdminPage.Info)
-                    }) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
+            AdminTopAppBar(
+                title = stringResource(pageTitleRes(state.page)),
+                paneRoot = state.page == ServerAdminPage.Info,
+                onBack = {
+                    if (state.page == ServerAdminPage.Info) onBack()
+                    else viewModel.open(ServerAdminPage.Info)
                 },
                 actions = {
-                    // Both the hub and its info sub-page show the same snapshot, so both can refresh it.
                     if (
                         (state.page == ServerAdminPage.Info || state.page == ServerAdminPage.ServerInfo) &&
                         state.isAdmin
                     ) {
-                        IconButton(onClick = { viewModel.open(state.page) }) {
-                            Icon(
-                                Icons.Filled.Refresh,
-                                contentDescription = stringResource(R.string.server_admin_refresh),
-                            )
+                        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                            MiuixIconButton(onClick = { viewModel.open(state.page) }) {
+                                MiuixIcon(
+                                    Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.server_admin_refresh),
+                                )
+                            }
+                        } else {
+                            IconButton(onClick = { viewModel.open(state.page) }) {
+                                Icon(
+                                    Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.server_admin_refresh),
+                                )
+                            }
                         }
                     }
                 },
@@ -244,40 +259,22 @@ fun ServerAdminScreen(
     }
 
     if (confirmShutdown) {
-        AlertDialog(
-            onDismissRequest = { confirmShutdown = false },
-            title = { Text(stringResource(R.string.server_admin_shutdown)) },
-            text = { Text(stringResource(R.string.server_admin_shutdown_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmShutdown = false
-                    viewModel.shutdown()
-                }) { Text(stringResource(R.string.server_admin_shutdown)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmShutdown = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.server_admin_shutdown),
+            message = stringResource(R.string.server_admin_shutdown_confirm),
+            confirmText = stringResource(R.string.server_admin_shutdown),
+            onConfirm = viewModel::shutdown,
+            onDismiss = { confirmShutdown = false },
         )
     }
 
     if (confirmCancelAll) {
-        AlertDialog(
-            onDismissRequest = { confirmCancelAll = false },
-            title = { Text(stringResource(R.string.server_admin_tasks_cancel_all)) },
-            text = { Text(stringResource(R.string.server_admin_tasks_cancel_all_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmCancelAll = false
-                    viewModel.cancelAllTasks()
-                }) { Text(stringResource(R.string.server_admin_tasks_cancel_all)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmCancelAll = false }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.server_admin_tasks_cancel_all),
+            message = stringResource(R.string.server_admin_tasks_cancel_all_confirm),
+            confirmText = stringResource(R.string.server_admin_tasks_cancel_all),
+            onConfirm = viewModel::cancelAllTasks,
+            onDismiss = { confirmCancelAll = false },
         )
     }
 }
@@ -845,37 +842,43 @@ private fun SessionsPage(
 ) {
     val sessions = state.sessions
     Column(Modifier.fillMaxSize()) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilterChip(
-                selected = sessions.scope == SessionScope.Own,
-                onClick = { onScope(SessionScope.Own) },
-                label = { Text(stringResource(R.string.server_admin_sessions_own)) },
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            AppTabBar(
+                labels = listOf(
+                    stringResource(R.string.server_admin_sessions_own),
+                    stringResource(R.string.server_admin_sessions_all),
+                ),
+                selectedIndex = if (sessions.scope == SessionScope.Own) 0 else 1,
+                onSelect = { onScope(if (it == 0) SessionScope.Own else SessionScope.All) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            FilterChip(
-                selected = sessions.scope == SessionScope.All,
-                onClick = { onScope(SessionScope.All) },
-                label = { Text(stringResource(R.string.server_admin_sessions_all)) },
-            )
+        } else {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppChoiceChip(
+                    selected = sessions.scope == SessionScope.Own,
+                    onClick = { onScope(SessionScope.Own) },
+                    label = stringResource(R.string.server_admin_sessions_own),
+                )
+                AppChoiceChip(
+                    selected = sessions.scope == SessionScope.All,
+                    onClick = { onScope(SessionScope.All) },
+                    label = stringResource(R.string.server_admin_sessions_all),
+                )
+            }
         }
         when {
             sessions.loading && sessions.entries.isEmpty() -> Loading()
             sessions.entries.isEmpty() && !sessions.supported ->
                 CenteredMessage(R.string.server_admin_sessions_unavailable)
             sessions.entries.isEmpty() -> CenteredMessage(R.string.server_admin_sessions_empty)
-            else -> Surface(
+            else -> AdminListCard(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                ),
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -1052,16 +1055,10 @@ private fun HistoryPage(state: ServerAdminUiState, onLoadMore: () -> Unit) {
     when {
         history.loading && history.events.isEmpty() -> Loading()
         history.events.isEmpty() -> CenteredMessage(R.string.server_admin_history_empty)
-        else -> Surface(
+        else -> AdminListCard(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp, vertical = 16.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-            ),
         ) {
             LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
                 itemsIndexed(history.events, key = { _, event -> event.id }) { index, event ->
@@ -1219,17 +1216,11 @@ private fun FilesPage(state: ServerAdminUiState, onOpen: (String?) -> Unit) {
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             )
-            Surface(
+            AdminListCard(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                ),
             ) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
@@ -1284,15 +1275,7 @@ private fun LogPage(state: ServerAdminUiState) {
                 .fillMaxSize()
                 .padding(16.dp),
         ) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                ),
-            ) {
+            AdminListCard(modifier = Modifier.fillMaxSize()) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -1301,11 +1284,18 @@ private fun LogPage(state: ServerAdminUiState) {
                 ) {
                     // Selection mirrors the iOS share sheet: the log can be copied out as text.
                     SelectionContainer {
-                        Text(
-                            text = log,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                        )
+                        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                            MiuixText(
+                                log,
+                                style = MiuixTheme.textStyles.body2.copy(fontFamily = FontFamily.Monospace),
+                            )
+                        } else {
+                            Text(
+                                text = log,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
                     }
                 }
             }
@@ -1364,25 +1354,34 @@ private fun InfoRow(
 @Composable
 private fun Loading() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator()
+        AdminLoading()
     }
 }
 
 @Composable
 internal fun LoadingRow() {
     Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+        AdminLoading(modifier = Modifier.size(24.dp))
     }
 }
 
 @Composable
 internal fun CenteredMessage(messageRes: Int) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text(
-            text = stringResource(messageRes),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            MiuixText(
+                stringResource(messageRes),
+                style = MiuixTheme.textStyles.body1,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            Text(
+                text = stringResource(messageRes),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

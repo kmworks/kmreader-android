@@ -24,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.Book
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 
 /** Height of the floating read capsule. One step up from the 40dp minimum so it stays reachable with
  *  a thumb while the page scrolls under it. */
@@ -85,6 +88,14 @@ internal fun SeriesReadFab(
         book.number,
         book.title,
     )
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppPrimaryButton(
+            text = label,
+            onClick = onRead,
+            modifier = modifier.height(SeriesReadFabHeight).semantics { contentDescription = description },
+        )
+        return
+    }
     Button(
         onClick = onRead,
         modifier = modifier

@@ -19,15 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -41,12 +34,20 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 
 /** Theme options (stored value to display label resource). */
 private val ThemeOptions = listOf(
     "system" to R.string.appearance_theme_system,
     "light" to R.string.appearance_theme_light,
     "dark" to R.string.appearance_theme_dark,
+)
+
+/** The existing Material implementation remains the default and the safe fallback for unknown stored values. */
+private val UiStyleOptions = listOf(
+    AppUiStyle.Material to R.string.appearance_ui_style_material,
+    AppUiStyle.Miuix to R.string.appearance_ui_style_miuix,
 )
 
 /** App icon options (stored value to display label resource; mirrors iOS AppIconOption). */
@@ -57,7 +58,6 @@ private val AppIconOptions = listOf(
 )
 
 /** Appearance settings (mirrors SettingsAppearanceView + AppIconOption). */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppearanceSettingsScreen(
     onBack: () -> Unit,
@@ -66,31 +66,44 @@ fun AppearanceSettingsScreen(
     // Theme/true black/app icon are persisted via AppSettingsStore (theme and true black get client-settings cloud sync automatically)
     val themeMode by prefsViewModel.themeMode.collectAsStateWithLifecycle()
     val trueBlack by prefsViewModel.trueBlackDark.collectAsStateWithLifecycle()
+    val uiStyle by prefsViewModel.uiStyle.collectAsStateWithLifecycle()
     val appIcon by prefsViewModel.appIcon.collectAsStateWithLifecycle()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.appearance_title)) },
-                navigationIcon = settingsBackIcon {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-            )
-        },
+    SettingsScaffold(
+        title = stringResource(R.string.appearance_title),
+        onBack = onBack,
     ) { padding ->
+        val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            contentPadding = PaddingValues(
+                horizontal = if (miuix) 12.dp else 16.dp,
+                vertical = 16.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (miuix) 12.dp else 20.dp),
         ) {
             item {
                 SettingsSection(
-                    title = stringResource(R.string.appearance_theme),
-                    footer = stringResource(R.string.appearance_theme_footer),
+                    title = if (miuix) null else stringResource(R.string.appearance_ui_style),
+                    footer = if (miuix) null else stringResource(R.string.appearance_ui_style_footer),
+                ) {
+                    SettingsPickerRow(
+                        title = stringResource(R.string.appearance_ui_style),
+                        selectedLabel = stringResource(
+                            UiStyleOptions.firstOrNull { it.first == uiStyle }?.second
+                                ?: R.string.appearance_ui_style_material,
+                        ),
+                        options = UiStyleOptions.map { (value, label) -> value to stringResource(label) },
+                        onSelect = prefsViewModel::setUiStyle,
+                    )
+                }
+            }
+            item {
+                SettingsSection(
+                    title = if (miuix) null else stringResource(R.string.appearance_theme),
+                    footer = if (miuix) null else stringResource(R.string.appearance_theme_footer),
                 ) {
                     SettingsPickerRow(
                         title = stringResource(R.string.appearance_color_scheme),
@@ -112,8 +125,8 @@ fun AppearanceSettingsScreen(
             }
             item {
                 SettingsSection(
-                    title = stringResource(R.string.appearance_app_icon),
-                    footer = stringResource(R.string.appearance_app_icon_footer),
+                    title = if (miuix) null else stringResource(R.string.appearance_app_icon),
+                    footer = if (miuix) null else stringResource(R.string.appearance_app_icon_footer),
                 ) {
                     Row(
                         modifier = Modifier

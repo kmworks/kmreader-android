@@ -81,7 +81,7 @@ import com.kmworks.kmreader.ui.detail.SeriesEditSheet
 import com.kmworks.kmreader.ui.lists.AddToListSheet
 import com.kmworks.kmreader.ui.lists.ListSelection
 import com.kmworks.kmreader.ui.util.shareText
-import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.launch
 
@@ -221,7 +221,7 @@ fun DashboardScreen(
         ) {
             LazyColumn(
                 state = pageListState,
-                modifier = Modifier.fillMaxSize().hazeSource(hazeState),
+                modifier = Modifier.fillMaxSize().glassBackdropSource(hazeState),
                 // The floating capsule navigation overlays content; reserve bottom space so the last row can
                 // scroll above it. The signed-out state keeps its small inset so it stays centred in the viewport.
                 contentPadding = PaddingValues(

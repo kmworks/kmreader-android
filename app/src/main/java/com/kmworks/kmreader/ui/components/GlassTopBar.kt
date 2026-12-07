@@ -25,7 +25,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +41,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -45,6 +51,14 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
 
 /**
  * Content height of the frosted tab-root bar, excluding the status bar inset.
@@ -53,6 +67,51 @@ import dev.chrisbanes.haze.hazeEffect
  * content-first tab pages get a few extra rows of usable height.
  */
 val GlassTopBarContentHeight: Dp = 52.dp
+
+/** One Miuix backdrop per page's HazeState, so pushed pages cannot overwrite the page below. */
+internal class GlassBackdropRegistry {
+    val backdrops = mutableStateMapOf<HazeState, LayerBackdrop>()
+    private val activeOrder = mutableStateListOf<HazeState>()
+
+    fun register(state: HazeState, backdrop: LayerBackdrop) {
+        activeOrder.remove(state)
+        activeOrder.add(state)
+        backdrops[state] = backdrop
+    }
+
+    fun unregister(state: HazeState, backdrop: LayerBackdrop) {
+        if (backdrops[state] === backdrop) backdrops.remove(state)
+        activeOrder.remove(state)
+    }
+
+    fun activeBackdrop(): LayerBackdrop? = activeOrder.lastOrNull()?.let(backdrops::get)
+}
+
+/** Non-null when either UI style can use the API 33+ RuntimeShader blur path. */
+internal val LocalMiuixBackdropRegistry = compositionLocalOf<GlassBackdropRegistry?> { null }
+
+/**
+ * Capture a scrolling page with the active blur backend. Both styles prefer a page-owned Miuix
+ * LayerBackdrop on API 33+; older Android releases keep the existing Haze source unchanged.
+ */
+@Composable
+internal fun Modifier.glassBackdropSource(hazeState: HazeState): Modifier {
+    val registry = LocalMiuixBackdropRegistry.current ?: return hazeSource(hazeState)
+    val backdropBackground = if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val backdrop = top.yukonga.miuix.kmp.blur.rememberLayerBackdrop {
+        drawRect(backdropBackground)
+        drawContent()
+    }
+    DisposableEffect(registry, hazeState, backdrop) {
+        registry.register(hazeState, backdrop)
+        onDispose { registry.unregister(hazeState, backdrop) }
+    }
+    return layerBackdrop(backdrop)
+}
 
 /** Status bar inset the bar paints under on edge-to-edge screens. */
 @Composable
@@ -190,7 +249,11 @@ fun GlassTopBar(
     navigationIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val colors = MaterialTheme.colorScheme
+    val contentColor = if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
     val sheetAlpha by animateFloatAsState(
         targetValue = if (sheetVisible) 1f else 0f,
         animationSpec = tween(durationMillis = GlassSheetFadeMillis),
@@ -206,7 +269,7 @@ fun GlassTopBar(
         // The bar floats over the page instead of a Material Surface, so nothing provides a content
         // color here: without this the action icons (IconButton defaults to LocalContentColor) would
         // keep the black default and disappear on a dark bar.
-        CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -220,7 +283,7 @@ fun GlassTopBar(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
-                    color = colors.onSurface,
+                    color = contentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -266,11 +329,36 @@ private fun BoxScope.GlassPlate(
     hazeState: HazeState?,
     blurStyle: HazeStyle,
 ) {
-    val colors = MaterialTheme.colorScheme
+    val surface = glassSurfaceColor()
     val plateModifier = Modifier
         .align(Alignment.TopCenter)
         .fillMaxWidth()
         .height(glassTopBarStatusInset() + GlassTopBarContentHeight)
+    val miuixBackdrop = hazeState?.let { state ->
+        LocalMiuixBackdropRegistry.current?.backdrops?.get(state)
+    }
+    if (miuixBackdrop != null) {
+        val colors = BlurDefaults.blurColors(saturation = GlassSaturation)
+        Box(
+            modifier = plateModifier
+                .graphicsLayer { alpha = sheetAlpha.coerceIn(0f, 1f) }
+                .textureBlur(
+                    backdrop = miuixBackdrop,
+                    shape = RectangleShape,
+                    blurRadius = GlassBlurRadius.value,
+                    noiseCoefficient = 0f,
+                    colors = colors,
+                    enabled = sheetAlpha > 0f,
+                ),
+        )
+        // textureBlur takes solid BlurColors; keep the existing vertical tint as a separate layer.
+        Box(
+            modifier = plateModifier
+                .graphicsLayer { alpha = sheetAlpha.coerceIn(0f, 1f) }
+                .background(glassTintBrush(surface)),
+        )
+        return
+    }
     if (hazeState != null) {
         val colorFilter = rememberGlassColorFilter()
         val filterPaint = remember(colorFilter) { Paint().apply { this.colorFilter = colorFilter } }
@@ -288,7 +376,7 @@ private fun BoxScope.GlassPlate(
     } else {
         Box(
             modifier = plateModifier.background(
-                colors.surface.copy(alpha = GlassFallbackTintAlpha * sheetAlpha),
+                surface.copy(alpha = GlassFallbackTintAlpha * sheetAlpha),
             ),
         )
     }
@@ -304,10 +392,17 @@ private fun glassTintBrush(surface: Color): Brush = Brush.verticalGradient(
     1f to surface.copy(alpha = GlassBlurTintAlphaBottom),
 )
 
+@Composable
+private fun glassSurfaceColor(): Color = if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+    MiuixTheme.colorScheme.surface
+} else {
+    MaterialTheme.colorScheme.surface
+}
+
 /** The blur style is pure theme data, so it is shared by every glass surface. */
 @Composable
 private fun rememberGlassBlurStyle(): HazeStyle {
-    val surface = MaterialTheme.colorScheme.surface
+    val surface = glassSurfaceColor()
     return remember(surface) {
         HazeStyle(
             backgroundColor = Color.Transparent,

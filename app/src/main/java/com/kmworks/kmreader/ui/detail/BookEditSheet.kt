@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,7 +38,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.core.api.model.AuthorUpdateDto
 import com.kmworks.kmreader.core.api.model.BookMetadataUpdateDto
@@ -52,8 +50,18 @@ import com.kmworks.kmreader.data.BookMetadataLocks
 import com.kmworks.kmreader.data.Creator
 import com.kmworks.kmreader.data.NotableEntity
 import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppDialogHeader
+import com.kmworks.kmreader.ui.components.AppTabBar
+import com.kmworks.kmreader.ui.components.AppDropdownField
+import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.LockToggle
 import com.kmworks.kmreader.ui.components.LockableTextField
+import com.kmworks.kmreader.ui.components.MetadataEditCard
+import com.kmworks.kmreader.ui.components.MetadataDeleteButton
+import com.kmworks.kmreader.ui.components.MetadataEntryText
+import com.kmworks.kmreader.ui.components.MetadataSectionTitle
 import com.kmworks.kmreader.ui.components.NotableEntitiesContent
 import com.kmworks.kmreader.ui.components.lockUpdate
 import com.kmworks.kmreader.ui.components.rememberLockedField
@@ -265,29 +273,22 @@ fun BookEditSheet(
         mutableStateListOf<NotableEntity>().apply { addAll(resolvedMeta?.notableEntities.orEmpty()) }
     }
     var notableEntitiesLocked by remember(resolvedMeta) { mutableStateOf(locks.notableEntitiesLock) }
+    val contentScrollState = rememberScrollState()
+    LaunchedEffect(tab) { contentScrollState.scrollTo(0) }
 
     AppModalDialog(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.book_edit_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
-                }
-            }
+            AppDialogHeader(
+                title = stringResource(R.string.book_edit_title),
+                onDismiss = onDismiss,
+            )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BookEditTab.entries.forEach { entry ->
-                    FilterChip(
-                        selected = tab == entry,
-                        onClick = { tab = entry },
-                        label = { Text(stringResource(entry.labelRes)) },
-                    )
-                }
-            }
+            AppTabBar(
+                labels = BookEditTab.entries.map { stringResource(it.labelRes) },
+                selectedIndex = BookEditTab.entries.indexOf(tab),
+                onSelect = { tab = BookEditTab.entries[it] },
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             // Weighted body: the pinned action row keeps its intrinsic height instead of being measured into the
             // sliver left over by a fixed-height scroll area (see SeriesEditSheet).
@@ -296,9 +297,8 @@ fun BookEditSheet(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(top = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .verticalScroll(contentScrollState),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when {
                     loadingMeta -> {
@@ -321,6 +321,7 @@ fun BookEditSheet(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+                MetadataEditCard {
                 when (tab) {
                     BookEditTab.General -> GeneralTab(
                         title = title,
@@ -371,6 +372,7 @@ fun BookEditSheet(
                         },
                     )
                 }
+                }
             }
 
             Row(
@@ -379,13 +381,14 @@ fun BookEditSheet(
                     .padding(top = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                FilledTonalButton(
+                AppSecondaryButton(
+                    text = stringResource(R.string.common_cancel),
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                     enabled = !saving,
-                    colors = secondaryButtonColors(),
-                ) { Text(stringResource(R.string.common_cancel)) }
-                Button(
+                )
+                AppPrimaryButton(
+                    text = stringResource(if (saving) R.string.common_loading else R.string.common_save),
                     onClick = {
                         onSave(
                             BookMetadataDraft(
@@ -414,16 +417,7 @@ fun BookEditSheet(
                     },
                     modifier = Modifier.weight(1f),
                     enabled = !saving && !loadingMeta && !metaLoadFailed && !releaseDateInvalid,
-                ) {
-                    if (saving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Text(stringResource(R.string.common_save))
-                    }
-                }
+                )
             }
         }
     }
@@ -436,10 +430,8 @@ private fun LockableTabHeader(title: String, locked: Boolean, onToggleLock: () -
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
+        MetadataSectionTitle(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
         LockToggle(locked = locked, onToggle = onToggleLock)
@@ -485,7 +477,6 @@ private fun AuthorsTab(
     var name by rememberSaveable { mutableStateOf("") }
     var role by rememberSaveable { mutableStateOf(AuthorRole.Writer) }
     var customRole by rememberSaveable { mutableStateOf("") }
-    var roleMenuOpen by remember { mutableStateOf(false) }
 
     LockableTabHeader(stringResource(R.string.detail_section_authors), locked, onToggleLock)
     if (authors.isEmpty()) {
@@ -498,61 +489,43 @@ private fun AuthorsTab(
     authors.forEachIndexed { index, creator ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = creator.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = creator.roleLabelText(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                MetadataEntryText(text = creator.name)
+                MetadataEntryText(text = creator.roleLabelText(), secondary = true)
             }
-            IconButton(onClick = { onRemove(index) }) {
-                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.detail_remove_author))
-            }
+            MetadataDeleteButton(
+                contentDescription = stringResource(R.string.detail_remove_author),
+                onClick = { onRemove(index) },
+            )
         }
     }
 
     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-    OutlinedTextField(
+    AppFormTextField(
         value = name,
         onValueChange = { name = it },
-        label = { Text(stringResource(R.string.detail_author_name)) },
+        label = stringResource(R.string.detail_author_name),
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    Box {
-        OutlinedButton(
-            onClick = { roleMenuOpen = true },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(stringResource(R.string.detail_role_format, stringResource(role.labelRes))) }
-        KmDropdownMenu(expanded = roleMenuOpen, onDismissRequest = { roleMenuOpen = false }) {
-            (AuthorRole.predefined + AuthorRole.Custom).forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(option.labelRes)) },
-                    onClick = {
-                        role = option
-                        roleMenuOpen = false
-                    },
-                )
-            }
-        }
-    }
+    AppDropdownField(
+        selectedLabel = stringResource(R.string.detail_role_format, stringResource(role.labelRes)),
+        options = (AuthorRole.predefined + AuthorRole.Custom).map { it to stringResource(it.labelRes) },
+        onSelect = { role = it },
+        modifier = Modifier.fillMaxWidth(),
+    )
     if (role == AuthorRole.Custom) {
-        OutlinedTextField(
+        AppFormTextField(
             value = customRole,
             onValueChange = { customRole = it },
-            label = { Text(stringResource(R.string.detail_custom_role)) },
+            label = stringResource(R.string.detail_custom_role),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
     }
     val pending = name.isNotBlank()
-    Button(
+    AppSecondaryButton(
+        text = stringResource(R.string.detail_add_author),
         onClick = {
             onAdd(
                 name.trim(),
@@ -564,7 +537,7 @@ private fun AuthorsTab(
         },
         enabled = pending,
         modifier = Modifier.fillMaxWidth(),
-    ) { Text(stringResource(R.string.detail_add_author)) }
+    )
 }
 
 @Composable
@@ -587,26 +560,24 @@ private fun TagsTab(
     }
     tags.forEachIndexed { index, tag ->
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
+            MetadataEntryText(
                 text = tag,
-                style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
-            IconButton(onClick = { onRemove(index) }) {
-                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.detail_remove_tag))
-            }
+            MetadataDeleteButton(
+                contentDescription = stringResource(R.string.detail_remove_tag),
+                onClick = { onRemove(index) },
+            )
         }
     }
 
     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
+        AppFormTextField(
             value = newTag,
             onValueChange = { newTag = it },
-            label = { Text(stringResource(R.string.detail_section_tags)) },
+            label = stringResource(R.string.detail_section_tags),
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
@@ -642,43 +613,34 @@ private fun LinksTab(
     links.forEachIndexed { index, (linkLabel, linkUrl) ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = linkLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = linkUrl,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                MetadataEntryText(text = linkLabel)
+                MetadataEntryText(text = linkUrl, secondary = true)
             }
-            IconButton(onClick = { onRemove(index) }) {
-                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.detail_remove_link))
-            }
+            MetadataDeleteButton(
+                contentDescription = stringResource(R.string.detail_remove_link),
+                onClick = { onRemove(index) },
+            )
         }
     }
 
     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-    OutlinedTextField(
+    AppFormTextField(
         value = label,
         onValueChange = { label = it },
-        label = { Text(stringResource(R.string.detail_field_link_name)) },
+        label = stringResource(R.string.detail_field_link_name),
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
+    AppFormTextField(
         value = url,
         onValueChange = { url = it },
-        label = { Text(stringResource(R.string.detail_field_link_url)) },
+        label = stringResource(R.string.detail_field_link_url),
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    Button(
+    AppSecondaryButton(
+        text = stringResource(R.string.detail_add_link),
         onClick = {
             onAdd(label.trim(), url.trim())
             label = ""
@@ -686,7 +648,7 @@ private fun LinksTab(
         },
         enabled = label.isNotBlank() && url.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
-    ) { Text(stringResource(R.string.detail_add_link)) }
+    )
 }
 
 /** Notable entities tab (mirrors iOS NotableEntitiesEditor; content shared via NotableEntitiesContent). */

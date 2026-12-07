@@ -60,6 +60,19 @@ import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
 import com.kmworks.kmreader.core.data.libraryChanges
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.ui.components.mediaStatusDetailLabel
+import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppTabBar
+import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -441,16 +454,9 @@ fun MediaManagementScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.server_admin_media)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
-                },
+            AdminTopAppBar(
+                title = stringResource(R.string.server_admin_media),
+                onBack = onBack,
             )
         },
     ) { padding ->
@@ -464,7 +470,7 @@ fun MediaManagementScreen(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Box(Modifier.fillMaxSize()) {
                 when {
-                    state.loading -> CircularProgressIndicator(
+                    state.loading -> AdminLoading(
                         modifier = Modifier.align(Alignment.Center),
                     )
                     else -> MediaList(state, viewModel)
@@ -484,51 +490,45 @@ fun MediaManagementScreen(
     }
 
     state.pendingDeleteMatches?.let { entry ->
-        AlertDialog(
-            onDismissRequest = viewModel::cancelDeleteMatches,
-            title = { Text(stringResource(R.string.server_admin_media_delete_matches_confirm)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.server_admin_media_delete_matches_message,
-                        entry.matchCount,
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = viewModel::confirmDeleteMatches) {
-                    Text(stringResource(R.string.common_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelDeleteMatches) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.server_admin_media_delete_matches_confirm),
+            message = stringResource(R.string.server_admin_media_delete_matches_message, entry.matchCount),
+            onConfirm = viewModel::confirmDeleteMatches,
+            onDismiss = viewModel::cancelDeleteMatches,
         )
     }
 
-    state.pendingAutoDelete?.let { entry ->
-        AlertDialog(
-            onDismissRequest = viewModel::cancelAutoDelete,
-            title = { Text(stringResource(R.string.server_admin_media_auto_delete_confirm)) },
-            text = { Text(stringResource(R.string.server_admin_media_auto_delete_message)) },
-            confirmButton = {
-                TextButton(onClick = viewModel::confirmAutoDelete) {
-                    Text(stringResource(R.string.common_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelAutoDelete) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            },
+    state.pendingAutoDelete?.let {
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.server_admin_media_auto_delete_confirm),
+            message = stringResource(R.string.server_admin_media_auto_delete_message),
+            onConfirm = viewModel::confirmAutoDelete,
+            onDismiss = viewModel::cancelAutoDelete,
         )
     }
 }
 
 @Composable
 private fun SectionChips(selected: MediaSection, onSelect: (MediaSection) -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppTabBar(
+            labels = MediaSection.entries.map {
+                stringResource(
+                    when (it) {
+                        MediaSection.Analysis -> R.string.server_admin_media_analysis
+                        MediaSection.MissingPosters -> R.string.server_admin_media_missing_posters
+                        MediaSection.Duplicates -> R.string.server_admin_media_duplicates
+                        MediaSection.Known -> R.string.server_admin_media_known
+                        MediaSection.Unknown -> R.string.server_admin_media_unknown
+                    },
+                )
+            },
+            selectedIndex = MediaSection.entries.indexOf(selected),
+            onSelect = { onSelect(MediaSection.entries[it]) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -566,7 +566,7 @@ private fun SectionChips(selected: MediaSection, onSelect: (MediaSection) -> Uni
 
 @Composable
 private fun SectionChip(labelRes: Int, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(selected = selected, onClick = onClick, label = { Text(stringResource(labelRes)) })
+    AppChoiceChip(selected = selected, onClick = onClick, label = stringResource(labelRes))
 }
 
 @Composable
@@ -605,10 +605,10 @@ private fun MediaFilterBar(state: MediaUiState, viewModel: MediaManagementViewMo
                     onClick = viewModel::clearLibraries,
                 )
                 state.libraries.forEach { library ->
-                    FilterChip(
+                    AppChoiceChip(
                         selected = library.id in state.selectedLibraryIds,
                         onClick = { viewModel.toggleLibrary(library.id) },
-                        label = { Text(library.name) },
+                        label = library.name,
                     )
                 }
             }
@@ -622,10 +622,10 @@ private fun MediaFilterBar(state: MediaUiState, viewModel: MediaManagementViewMo
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PageHashAction.entries.forEach { action ->
-                    FilterChip(
+                    AppChoiceChip(
                         selected = action in state.filterActions,
                         onClick = { viewModel.toggleAction(action) },
-                        label = { Text(stringResource(action.labelRes())) },
+                        label = stringResource(action.labelRes()),
                     )
                 }
             }
@@ -989,19 +989,13 @@ private fun MatchesDialog(
     val coverLoader by entryPoint.imageCacheStore().coverLoader.collectAsStateWithLifecycle()
     val loader = pageLoader ?: coverLoader
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.server_admin_media_matches_title)) },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
-        },
-        text = {
+    val content: @Composable () -> Unit = {
             when {
                 loading -> Box(
                     modifier = Modifier.fillMaxWidth().padding(24.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator()
+                    AdminLoading()
                 }
                 matches.isEmpty() -> Text(stringResource(R.string.server_admin_media_no_matches))
                 else -> LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
@@ -1016,7 +1010,33 @@ private fun MatchesDialog(
                     }
                 }
             }
+    }
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppModalDialog(onDismissRequest = onDismiss) {
+            Column(modifier = Modifier.heightIn(max = 560.dp).padding(bottom = 20.dp)) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.server_admin_media_matches_title),
+                    onDismiss = onDismiss,
+                )
+                Box(modifier = Modifier.weight(1f, fill = false).padding(horizontal = 16.dp)) {
+                    content()
+                }
+                AppSecondaryButton(
+                    text = stringResource(R.string.common_close),
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp),
+                )
+            }
+        }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.server_admin_media_matches_title)) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
         },
+        text = { content() },
     )
 }
 
@@ -1027,6 +1047,7 @@ private fun MatchRow(
     loader: coil3.ImageLoader?,
     onDelete: () -> Unit,
 ) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1052,30 +1073,57 @@ private fun MatchRow(
             }
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = match.fileName,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = listOfNotNull(
-                    stringResource(R.string.server_admin_media_page, match.pageNumber),
-                    match.mediaType,
-                    formatBytes(match.fileSize),
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val meta = listOfNotNull(
+                stringResource(R.string.server_admin_media_page, match.pageNumber),
+                match.mediaType,
+                formatBytes(match.fileSize),
+            ).joinToString(" · ")
+            if (miuix) {
+                MiuixText(
+                    match.fileName,
+                    style = MiuixTheme.textStyles.body1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                MiuixText(
+                    meta,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Text(
+                    text = match.fileName,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
-        IconButton(onClick = onDelete) {
-            Icon(
-                Icons.Filled.Delete,
-                contentDescription = stringResource(R.string.server_admin_media_delete_match),
-                tint = MaterialTheme.colorScheme.error,
-            )
+        if (miuix) {
+            MiuixIconButton(onClick = onDelete) {
+                MiuixIcon(
+                    Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.server_admin_media_delete_match),
+                    tint = MiuixTheme.colorScheme.error,
+                )
+            }
+        } else {
+            IconButton(onClick = onDelete) {
+                Icon(
+                    Icons.Filled.Delete,
+                    contentDescription = stringResource(R.string.server_admin_media_delete_match),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }

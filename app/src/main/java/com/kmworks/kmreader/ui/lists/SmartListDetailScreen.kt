@@ -55,7 +55,7 @@ import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
-import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.kmworks.kmreader.R
@@ -229,7 +229,7 @@ fun SmartListDetailScreen(
                 // One haze source over the whole split instead of one per pane: the bar's backdrop has to
                 // be the full width of the page, and a scroller that is only as tall as its own pane
                 // leaves the strip behind the bar empty whenever the other pane is the one scrolling.
-                Row(modifier = Modifier.fillMaxSize().hazeSource(barHazeState)) {
+                Row(modifier = Modifier.fillMaxSize().glassBackdropSource(barHazeState)) {
                     Column(
                         modifier = Modifier
                             .width(maxOf(this@BoxWithConstraints.maxWidth * 0.382f, 340.dp))
@@ -292,7 +292,7 @@ fun SmartListDetailScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(narrowListScrollState)
-                        .hazeSource(barHazeState)
+                        .glassBackdropSource(barHazeState)
                         .padding(top = glassTopBarTopPadding() + 16.dp, bottom = 16.dp),
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {

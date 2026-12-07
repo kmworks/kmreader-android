@@ -53,6 +53,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -81,6 +82,7 @@ import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.browse.BrowseScreen
 import com.kmworks.kmreader.ui.components.AppTab
 import com.kmworks.kmreader.ui.components.LocalDownloadedIndex
+import com.kmworks.kmreader.ui.components.LocalMiuixBackdropRegistry
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
 import com.kmworks.kmreader.ui.components.OfflineIndicator
 import com.kmworks.kmreader.ui.dashboard.DashboardScreen
@@ -123,7 +125,12 @@ import com.kmworks.kmreader.ui.server.ServerAdminScreen
 import com.kmworks.kmreader.ui.tracker.TrackerSettingsScreen
 import com.kmworks.kmreader.ui.update.AppUpdateViewModel
 import com.kmworks.kmreader.ui.update.UpdateAvailableDialog
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import kotlin.math.roundToInt
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.textureBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -1075,18 +1082,51 @@ private fun LayerSlot(
 
 /**
  * Bottom floating capsule nav bar, used on every form factor (referencing mainstream tablet apps: compact
- * item height, a capsule indicator behind the selected icon, a translucent floating container). Unlike the
- * standard NavigationBar: item height is ~50dp instead of 80dp, it overlays the page content instead of
+ * item height, a rounded background behind the whole selected item, a translucent floating container). Unlike
+ * the standard NavigationBar: it is substantially shorter than 80dp, overlays the page content instead of
  * insetting it, and the width is capped at 400dp on wide screens.
  */
 @Composable
 private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    // Match Miuix's secondaryContainer capsule exactly; only the accent foreground differs.
+    val materialSelectedContainer = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+        Color(0xFF434343)
+    } else {
+        Color(0xFFF0F0F0)
+    }
+    val navBackdrop = LocalMiuixBackdropRegistry.current?.activeBackdrop()
+    val navBlurColors = if (navBackdrop != null) {
+        BlurDefaults.blurColors(saturation = 1.4f)
+    } else {
+        null
+    }
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        color = if (miuix) {
+            MiuixTheme.colorScheme.background.copy(alpha = if (navBackdrop != null) 0.82f else 0.96f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                alpha = if (navBackdrop != null) 0.82f else 0.94f,
+            )
+        },
         tonalElevation = 3.dp,
         shadowElevation = 10.dp,
-        modifier = Modifier.widthIn(max = 400.dp),
+        modifier = Modifier
+            .widthIn(max = 400.dp)
+            .then(
+                if (navBackdrop != null && navBlurColors != null) {
+                    Modifier.textureBlur(
+                        backdrop = navBackdrop,
+                        shape = CircleShape,
+                        blurRadius = 32f,
+                        noiseCoefficient = 0f,
+                        colors = navBlurColors,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -1095,10 +1135,11 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
             AppTab.entries.forEach { item ->
                 val isSelected = selected == item
                 val contentColor by animateColorAsState(
-                    targetValue = if (isSelected) {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                    targetValue = when {
+                        isSelected && miuix -> MiuixTheme.colorScheme.primary
+                        isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                        miuix -> MiuixTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
                     label = "navItemColor",
                 )
@@ -1106,35 +1147,40 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            if (isSelected) {
+                                if (miuix) {
+                                    MiuixTheme.colorScheme.secondaryContainer
+                                } else {
+                                    // Stronger monochrome equivalent of Miuix's tinted selection:
+                                    // a clearly lighter capsule with its matching high-contrast foreground.
+                                    materialSelectedContainer
+                                }
+                            } else {
+                                Color.Transparent
+                            },
+                        )
                         .clickable { onSelect(item) }
-                        .padding(vertical = 2.dp),
+                        .padding(vertical = 6.dp),
                 ) {
-                    // Selected state: capsule indicator behind the icon (M3 active indicator)
+                    // Material follows the Miuix geometry: the whole item is selected, with no
+                    // second indicator around the icon. Only the two themes' colors differ.
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (isSelected) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    Color.Transparent
-                                },
-                            )
-                            .padding(horizontal = 14.dp, vertical = 2.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
                     ) {
                         Icon(
                             imageVector = item.icon,
                             contentDescription = stringResource(item.labelRes),
                             tint = contentColor,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                     Text(
                         text = stringResource(item.labelRes),
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
                         color = contentColor,
                         maxLines = 1,
                         modifier = Modifier.padding(top = 1.dp),

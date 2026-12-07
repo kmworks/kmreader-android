@@ -29,7 +29,7 @@ fun ReaderDetailSheet(
 ) {
     // Full page content (hero + tabs + scrolling body): the card takes the whole available height,
     // which is the default now that a card grows with its content instead of being square-capped.
-    AppModalDialog(onDismissRequest = onDismiss) {
+    AppModalDialog(onDismissRequest = onDismiss, maxHeightFraction = 0.85f) {
         BookDetailBody(
             book = book,
             seriesTitle = if (book.oneshot) null else book.seriesTitle,

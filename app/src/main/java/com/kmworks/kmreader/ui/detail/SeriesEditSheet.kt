@@ -2,7 +2,6 @@ package com.kmworks.kmreader.ui.detail
 
 import android.content.Context
 import androidx.annotation.StringRes
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,13 +14,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.FilledTonalButton
@@ -48,10 +44,15 @@ import com.kmworks.kmreader.core.data.toPatchJson
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SeriesStatus
 import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppDialogHeader
+import com.kmworks.kmreader.ui.components.AppTabBar
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.LockableChoiceRow
 import com.kmworks.kmreader.ui.components.LockableDropdownRow
 import com.kmworks.kmreader.ui.components.LockableListSection
 import com.kmworks.kmreader.ui.components.LockableTextField
+import com.kmworks.kmreader.ui.components.MetadataEditCard
 import com.kmworks.kmreader.ui.components.languageDisplayName
 import com.kmworks.kmreader.ui.components.languagePickerOptions
 import com.kmworks.kmreader.ui.components.lockUpdate
@@ -244,6 +245,8 @@ fun SeriesEditSheet(
     var linksLocked by remember(initial) { mutableStateOf(initialLocks.linksLock) }
     val sharingLabels = remember(initial) { initial.sharingLabels.toMutableStateList() }
     var sharingLabelsLocked by remember(initial) { mutableStateOf(initialLocks.sharingLabelsLock) }
+    val contentScrollState = rememberScrollState()
+    LaunchedEffect(tab) { contentScrollState.scrollTo(0) }
 
     AppModalDialog(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(
@@ -251,32 +254,18 @@ fun SeriesEditSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    stringResource(R.string.series_edit_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onDismiss, enabled = !saving) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
-                }
-            }
+            AppDialogHeader(
+                title = stringResource(R.string.series_edit_title),
+                onDismiss = onDismiss,
+                enabled = !saving,
+            )
             // Segmented tabs (mirrors the segmented picker)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                EditTab.entries.forEach { entry ->
-                    FilterChip(
-                        selected = tab == entry,
-                        onClick = { tab = entry },
-                        label = { Text(stringResource(entry.labelRes)) },
-                    )
-                }
-            }
+            AppTabBar(
+                labels = EditTab.entries.map { stringResource(it.labelRes) },
+                selectedIndex = EditTab.entries.indexOf(tab),
+                onSelect = { tab = EditTab.entries[it] },
+                modifier = Modifier.fillMaxWidth(),
+            )
             // The body takes whatever height the pinned action row below leaves it: with a fixed height the column
             // overflowed the dialog and the unweighted action row was measured into the leftover sliver, squeezing the
             // Cancel/Save buttons. weight(fill = false) keeps the card content-sized when the tab is short.
@@ -284,7 +273,7 @@ fun SeriesEditSheet(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(contentScrollState),
             ) {
                 if (loadingValues) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -299,6 +288,7 @@ fun SeriesEditSheet(
                         )
                     }
                 }
+                MetadataEditCard {
                 when (tab) {
                     EditTab.General -> {
                         LockableTextField(stringResource(R.string.book_summary), summary, singleLine = false)
@@ -407,18 +397,19 @@ fun SeriesEditSheet(
                         )
                     }
                 }
+                }
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(
+                AppSecondaryButton(
+                    text = stringResource(R.string.common_cancel),
                     onClick = onDismiss,
                     enabled = !saving,
                     modifier = Modifier.weight(1f),
-                    colors = secondaryButtonColors(),
-                ) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-                Button(                    onClick = {
+                )
+                AppPrimaryButton(
+                    text = stringResource(if (saving) R.string.common_loading else R.string.common_save),
+                    onClick = {
                         onSave(
                             buildSeriesPatchBody(
                                 initial = initial,
@@ -455,17 +446,7 @@ fun SeriesEditSheet(
                     },
                     enabled = !saving && !loadingValues,
                     modifier = Modifier.weight(1f),
-                ) {
-                    if (saving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                    } else {
-                        Text(stringResource(R.string.common_save))
-                    }
-                }
+                )
             }
         }
     }

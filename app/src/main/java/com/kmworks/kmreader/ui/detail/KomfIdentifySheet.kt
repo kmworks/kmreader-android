@@ -1,9 +1,11 @@
 package com.kmworks.kmreader.ui.detail
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -20,17 +22,15 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.kmworks.kmreader.ui.components.AppModalDialog
-import androidx.compose.material3.OutlinedTextField
+import com.kmworks.kmreader.ui.components.AppFormTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +49,15 @@ import com.kmworks.kmreader.core.komf.parseKomfProviderLinks
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.CoverArt
+import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Identify with komf (mirrors KomfIdentifySheet):
@@ -110,6 +119,7 @@ fun KomfIdentifySheet(
         )
     }
 
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     AppModalDialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -119,17 +129,24 @@ fun KomfIdentifySheet(
                 .padding(bottom = 20.dp),
         ) {
             // Fixed header (mirrors iOS SheetView: the title does not scroll with the content)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 20.dp, end = 8.dp),
-            ) {
-                Text(
-                    stringResource(R.string.komf_identify_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
+            if (miuix) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.komf_identify_title),
+                    onDismiss = onDismiss,
                 )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 20.dp, end = 8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.komf_identify_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
+                    }
                 }
             }
 
@@ -139,17 +156,26 @@ fun KomfIdentifySheet(
                     .widthIn(max = 560.dp)
                     .fillMaxWidth()
                     .align(Alignment.CenterHorizontally)
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = if (miuix) 16.dp else 20.dp),
             ) {
                 item {
-                    OutlinedTextField(
+                    AppFormTextField(
                         value = query,
                         onValueChange = { query = it },
-                        placeholder = { Text(stringResource(R.string.komf_search_placeholder)) },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        label = "",
+                        placeholder = stringResource(R.string.komf_search_placeholder),
+                        leadingIcon = {
+                            if (miuix) {
+                                MiuixIcon(
+                                    Icons.Filled.Search,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            } else {
+                                Icon(Icons.Filled.Search, contentDescription = null)
+                            }
+                        },
                         singleLine = true,
-                        // Rounded search bar mirroring iOS .searchable
-                        shape = RoundedCornerShape(28.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 8.dp),
@@ -158,12 +184,21 @@ fun KomfIdentifySheet(
 
                 if (submitFailed) {
                     item {
-                        Text(
-                            stringResource(R.string.komf_submit_failed),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(vertical = 4.dp),
-                        )
+                        if (miuix) {
+                            MiuixText(
+                                stringResource(R.string.komf_submit_failed),
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.error,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        } else {
+                            Text(
+                                stringResource(R.string.komf_submit_failed),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(vertical = 4.dp),
+                            )
+                        }
                     }
                 }
 
@@ -177,7 +212,11 @@ fun KomfIdentifySheet(
                                 val first = providerLinks.first()
                                 KomfProviderRow(
                                     icon = {
-                                        Icon(Icons.Filled.CloudSync, contentDescription = null)
+                                        if (miuix) {
+                                            MiuixIcon(Icons.Filled.CloudSync, contentDescription = null)
+                                        } else {
+                                            Icon(Icons.Filled.CloudSync, contentDescription = null)
+                                        }
                                     },
                                     title = stringResource(R.string.komf_aggregate_providers),
                                     subtitle = stringResource(
@@ -192,7 +231,11 @@ fun KomfIdentifySheet(
                             providerLinks.forEach { link ->
                                 KomfProviderRow(
                                     icon = {
-                                        Icon(Icons.Filled.Link, contentDescription = null)
+                                        if (miuix) {
+                                            MiuixIcon(Icons.Filled.Link, contentDescription = null)
+                                        } else {
+                                            Icon(Icons.Filled.Link, contentDescription = null)
+                                        }
                                     },
                                     title = link.displayName,
                                     subtitle = link.providerSeriesId,
@@ -217,7 +260,11 @@ fun KomfIdentifySheet(
                                         .padding(vertical = 16.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    if (miuix) {
+                                        MiuixPanelProgress(size = 20.dp)
+                                    } else {
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    }
                                 }
                             }
                             searchFailed -> {
@@ -228,23 +275,41 @@ fun KomfIdentifySheet(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text(
-                                        stringResource(R.string.komf_search_failed),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    TextButton(onClick = { onSearch(query) }) {
-                                        Text(stringResource(R.string.common_retry))
+                                    if (miuix) {
+                                        MiuixText(
+                                            stringResource(R.string.komf_search_failed),
+                                            style = MiuixTheme.textStyles.body1,
+                                            color = komfSecondaryContentColor(),
+                                        )
+                                    } else {
+                                        Text(
+                                            stringResource(R.string.komf_search_failed),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = komfSecondaryContentColor(),
+                                        )
                                     }
+                                    AppTextAction(
+                                        text = stringResource(R.string.common_retry),
+                                        onClick = { onSearch(query) },
+                                    )
                                 }
                             }
                             query.isNotBlank() && results.isEmpty() && !searching -> {
-                                Text(
-                                    stringResource(R.string.komf_no_results),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 10.dp),
-                                )
+                                if (miuix) {
+                                    MiuixText(
+                                        stringResource(R.string.komf_no_results),
+                                        style = MiuixTheme.textStyles.body1,
+                                        color = komfSecondaryContentColor(),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        stringResource(R.string.komf_no_results),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = komfSecondaryContentColor(),
+                                        modifier = Modifier.padding(vertical = 10.dp),
+                                    )
+                                }
                             }
                             else -> {
                                 results.forEach { result ->
@@ -273,6 +338,16 @@ fun KomfIdentifySheet(
  *  surface), otherwise the card is invisible. */
 @Composable
 private fun KomfGroupCard(content: @Composable () -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            insideMargin = PaddingValues(0.dp),
+        ) {
+            content()
+        }
+        return
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -295,6 +370,59 @@ private fun KomfResultRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CoverArt(
+                title = title,
+                hue = fallbackHue,
+                imageUrl = imageUrl,
+                modifier = Modifier
+                    .width(40.dp)
+                    .height(60.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                MiuixText(
+                    title,
+                    style = MiuixTheme.textStyles.body1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (metaText.isNotEmpty()) {
+                    MiuixText(
+                        metaText,
+                        style = MiuixTheme.textStyles.body2,
+                        color = komfSecondaryContentColor(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (pending) {
+                MiuixPanelProgress(size = 16.dp)
+            } else {
+                Box(
+                    modifier = Modifier.background(
+                        MiuixTheme.colorScheme.secondaryContainer,
+                        RoundedCornerShape(50),
+                    ),
+                ) {
+                    MiuixText(
+                        provider,
+                        style = MiuixTheme.textStyles.body2,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -329,7 +457,7 @@ private fun KomfResultRow(
                     Text(
                         metaText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = komfSecondaryContentColor(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -354,11 +482,29 @@ private fun KomfResultRow(
 }
 
 @Composable
+private fun komfSecondaryContentColor(): Color =
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        // 80% white in Miuix dark mode, rather than the dim summary/action roles.
+        MiuixTheme.colorScheme.onSurfaceSecondary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+@Composable
 private fun KomfSectionTitle(title: String) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            title,
+            style = MiuixTheme.textStyles.body2,
+            color = komfSecondaryContentColor(),
+            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
+        )
+        return
+    }
     Text(
         title,
         style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = komfSecondaryContentColor(),
         modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
     )
 }
@@ -372,6 +518,37 @@ private fun KomfProviderRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(MiuixTheme.colorScheme.secondaryContainer, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                icon()
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                MiuixText(title, style = MiuixTheme.textStyles.body1)
+                MiuixText(
+                    subtitle,
+                    style = MiuixTheme.textStyles.body2,
+                    color = komfSecondaryContentColor(),
+                )
+            }
+            if (pending) {
+                MiuixPanelProgress(size = 16.dp)
+            }
+        }
+        return
+    }
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -396,7 +573,7 @@ private fun KomfProviderRow(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = komfSecondaryContentColor(),
                 )
             }
             if (pending) {

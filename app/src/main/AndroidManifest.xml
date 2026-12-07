@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- miuix-blur declares minSdk 33. The app still supports API 28: every blur path is gated by
+         isRuntimeShaderSupported(), and older devices use the existing Haze backend instead. -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Saving a page image into the gallery: Android 10+ writes through scoped MediaStore, which

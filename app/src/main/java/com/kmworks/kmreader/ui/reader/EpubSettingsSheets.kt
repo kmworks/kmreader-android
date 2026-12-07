@@ -6,11 +6,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -62,6 +64,20 @@ import com.kmworks.kmreader.core.reader.EpubThemePreset
 import com.kmworks.kmreader.core.reader.EpubThemePresetStore
 import com.kmworks.kmreader.data.CustomFont
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppDropdownField
+import com.kmworks.kmreader.ui.components.AppDropdownField
+import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.AppSlider
+import com.kmworks.kmreader.ui.components.AppSwitch
+import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.components.MiuixPanelCard
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelSection
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -69,6 +85,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** EPUB reader prefs (mirrors EpubReaderSettingsView / EpubOverlayPreferences). */
 data class EpubReaderSettings(
@@ -261,9 +281,10 @@ fun EpubSettingsContent(
     overlay: EpubOverlayPreferences,
     onOverlayChange: (EpubOverlayPreferences) -> Unit,
     modifier: Modifier = Modifier,
+    useSectionCards: Boolean = true,
 ) {
     Column(modifier = modifier) {
-        EpubSectionTitle(stringResource(R.string.epub_section_theme))
+        EpubSettingsSection(stringResource(R.string.epub_section_theme), useSectionCards) {
         // 2-col theme grid (mirrors themePicker)
         EpubThemeChoices.chunked(2).forEach { rowChoices ->
             Row(
@@ -287,8 +308,9 @@ fun EpubSettingsContent(
             subtitle = stringResource(R.string.epub_theme_presets_subtitle),
             onClick = onOpenPresets,
         )
+        }
 
-        EpubSectionTitle(stringResource(R.string.epub_section_font))
+        EpubSettingsSection(stringResource(R.string.epub_section_font), useSectionCards) {
         EpubSliderRow(
             label = stringResource(R.string.epub_font_size),
             value = settings.fontSizeSp,
@@ -318,14 +340,26 @@ fun EpubSettingsContent(
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(faceLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                if (normalizeEpubTypeface(settings.typeface) == face) {
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = stringResource(R.string.epub_current_font),
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                    MiuixText(faceLabel, style = MiuixTheme.textStyles.body1, modifier = Modifier.weight(1f))
+                    if (normalizeEpubTypeface(settings.typeface) == face) {
+                        MiuixIcon(
+                            Icons.Filled.Check,
+                            contentDescription = stringResource(R.string.epub_current_font),
+                            modifier = Modifier.size(18.dp),
+                            tint = MiuixTheme.colorScheme.primary,
+                        )
+                    }
+                } else {
+                    Text(faceLabel, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    if (normalizeEpubTypeface(settings.typeface) == face) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = stringResource(R.string.epub_current_font),
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -334,8 +368,9 @@ fun EpubSettingsContent(
             subtitle = stringResource(R.string.fonts_installed_count, customFonts.size),
             onClick = onOpenCustomFonts,
         )
+        }
 
-        EpubSectionTitle(stringResource(R.string.epub_section_layout))
+        EpubSettingsSection(stringResource(R.string.epub_section_layout), useSectionCards) {
         EpubSliderRow(
             label = stringResource(R.string.epub_page_margins),
             value = settings.margins,
@@ -359,8 +394,9 @@ fun EpubSettingsContent(
             checked = settings.publisherStyles,
             onCheckedChange = { onSettingsChange(settings.copy(publisherStyles = it)) },
         )
+        }
 
-        EpubSectionTitle(stringResource(R.string.reader_group_page_turn))
+        EpubSettingsSection(stringResource(R.string.reader_group_page_turn), useSectionCards) {
         EpubChipRow(
             label = stringResource(R.string.epub_flow_style),
             options = listOf(EPUB_FLOW_PAGED, EPUB_FLOW_SCROLLED),
@@ -380,9 +416,10 @@ fun EpubSettingsContent(
             checked = settings.animatePageTurns,
             onCheckedChange = { onSettingsChange(settings.copy(animatePageTurns = it)) },
         )
+        }
 
         // Margin notes (mirrors the iOS EpubOverlayPreferencesEditor "Reading" section).
-        EpubSectionTitle(stringResource(R.string.epub_section_overlay))
+        EpubSettingsSection(stringResource(R.string.epub_section_overlay), useSectionCards) {
         EpubOverlayPickerRow(
             label = stringResource(R.string.epub_overlay_header_leading),
             selected = overlay.readerHeaderLeading,
@@ -418,9 +455,10 @@ fun EpubSettingsContent(
             checked = overlay.showsReaderProgressBar,
             onCheckedChange = { onOverlayChange(overlay.copy(showsReaderProgressBar = it)) },
         )
+        }
 
         // Slots shown while the reader chrome is visible (mirrors the iOS "Controls" section).
-        EpubSectionTitle(stringResource(R.string.epub_section_overlay_controls))
+        EpubSettingsSection(stringResource(R.string.epub_section_overlay_controls), useSectionCards) {
         EpubOverlayPickerRow(
             label = stringResource(R.string.epub_overlay_controls_header_center),
             selected = overlay.controlsHeaderCenter,
@@ -431,6 +469,7 @@ fun EpubSettingsContent(
             selected = overlay.controlsFooterCenter,
             onSelect = { onOverlayChange(overlay.copy(controlsFooterCenter = it)) },
         )
+        }
     }
 }
 
@@ -457,18 +496,37 @@ fun EpubSettingsSheet(
 ) {
     var showPresets by remember { mutableStateOf(false) }
     val hasDisplayCutout = rememberReaderWindowInsetsCss().hasCutout
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     AppModalDialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .then(if (miuix) Modifier.heightIn(max = 640.dp) else Modifier)
+                .then(if (!miuix) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(bottom = if (miuix) 20.dp else 28.dp),
         ) {
-            Text(
-                stringResource(R.string.epub_settings_title),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
+            if (miuix) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.epub_settings_title),
+                    onDismiss = onDismiss,
+                )
+            } else {
+                Text(
+                    stringResource(R.string.epub_settings_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .then(
+                        if (miuix) {
+                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = if (miuix) 16.dp else 20.dp),
+            ) {
             EpubSettingsContent(
                 settings = settings,
                 onSettingsChange = onSettingsChange,
@@ -480,7 +538,7 @@ fun EpubSettingsSheet(
             )
             // Reader-wide behavior, mirrored from (and back into) the DIVINA settings object so
             // the same switch toggled in any reader stays in step everywhere.
-            EpubSectionTitle(stringResource(R.string.reader_behavior_section))
+            EpubSettingsSection(stringResource(R.string.reader_behavior_section), useSectionCards = true) {
             EpubSwitchRow(
                 label = stringResource(R.string.reader_keep_screen_awake),
                 checked = common.keepScreenAwake,
@@ -499,6 +557,8 @@ fun EpubSettingsSheet(
                 enabled = hasDisplayCutout,
                 onCheckedChange = { value -> onCommonUpdate { it.copy(drawUnderCutout = value) } },
             )
+            }
+            }
         }
     }
     if (showPresets) {
@@ -525,35 +585,58 @@ fun EpubThemePresetsSheet(
     val presets by viewModel.presets.collectAsStateWithLifecycle()
     var renameTarget by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    val newPresetBase = stringResource(R.string.epub_new_preset)
+    val savePreset = {
+        var candidate = newPresetBase
+        var index = 2
+        while (presets.any { it.name == candidate }) {
+            candidate = "$newPresetBase $index"
+            index += 1
+        }
+        viewModel.save(currentSettings.toPreset(candidate))
+    }
 
     AppModalDialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .then(if (miuix) Modifier.heightIn(max = 560.dp) else Modifier)
+                .then(if (!miuix) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(bottom = if (miuix) 20.dp else 28.dp),
         ) {
-            Text(
-                stringResource(R.string.epub_theme_presets),
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
-            val newPresetBase = stringResource(R.string.epub_new_preset)
-            OutlinedButton(
-                onClick = {
-                    var candidate = newPresetBase
-                    var index = 2
-                    while (presets.any { it.name == candidate }) {
-                        candidate = "$newPresetBase $index"
-                        index += 1
-                    }
-                    viewModel.save(currentSettings.toPreset(candidate))
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(R.string.epub_save_as_preset))
+            if (miuix) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.epub_theme_presets),
+                    onDismiss = onDismiss,
+                )
+            } else {
+                Text(
+                    stringResource(R.string.epub_theme_presets),
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
+                )
             }
-            Spacer(Modifier.height(12.dp))
+            Column(
+                modifier = Modifier
+                    .then(
+                        if (miuix) {
+                            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = if (miuix) 16.dp else 20.dp),
+            ) {
+            if (!miuix) {
+                OutlinedButton(
+                    onClick = savePreset,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.epub_save_as_preset))
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            val presetContent: @Composable ColumnScope.() -> Unit = {
             if (presets.isEmpty()) {
                 Column(
                     modifier = Modifier
@@ -561,62 +644,166 @@ fun EpubThemePresetsSheet(
                         .padding(vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Icon(
-                        Icons.Filled.BookmarkBorder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        stringResource(R.string.epub_no_theme_presets),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (miuix) {
+                        MiuixIcon(
+                            Icons.Filled.BookmarkBorder,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                        MiuixText(
+                            stringResource(R.string.epub_no_theme_presets),
+                            style = MiuixTheme.textStyles.body1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    } else {
+                        Icon(
+                            Icons.Filled.BookmarkBorder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            stringResource(R.string.epub_no_theme_presets),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             presets.forEach { preset ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(
+                            horizontal = if (miuix) 12.dp else 0.dp,
+                            vertical = if (miuix) 8.dp else 4.dp,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(preset.name, style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            presetUpdatedLabel(preset.updatedAt),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (miuix) {
+                            MiuixText(preset.name, style = MiuixTheme.textStyles.body1)
+                            MiuixText(
+                                presetUpdatedLabel(preset.updatedAt),
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        } else {
+                            Text(preset.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                presetUpdatedLabel(preset.updatedAt),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    TextButton(onClick = { onApply(preset.toSettings()) }) {
-                        Text(stringResource(R.string.epub_apply))
-                    }
-                    IconButton(onClick = {
+                    AppTextAction(
+                        text = stringResource(R.string.epub_apply),
+                        onClick = { onApply(preset.toSettings()) },
+                    )
+                    val editPreset = {
                         renameTarget = preset.name
                         renameText = preset.name
-                    }) {
-                        Icon(
-                            Icons.Filled.Edit,
-                            contentDescription = stringResource(R.string.epub_rename),
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
-                    IconButton(onClick = { viewModel.delete(preset.name) }) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = stringResource(R.string.common_delete),
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    if (miuix) {
+                        MiuixIconButton(onClick = editPreset) {
+                            MiuixIcon(
+                                Icons.Filled.Edit,
+                                contentDescription = stringResource(R.string.epub_rename),
+                                modifier = Modifier.size(18.dp),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = editPreset) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = stringResource(R.string.epub_rename),
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (miuix) {
+                        MiuixIconButton(onClick = { viewModel.delete(preset.name) }) {
+                            MiuixIcon(
+                                Icons.Filled.Delete,
+                                contentDescription = stringResource(R.string.common_delete),
+                                modifier = Modifier.size(18.dp),
+                                tint = MiuixTheme.colorScheme.error,
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = { viewModel.delete(preset.name) }) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = stringResource(R.string.common_delete),
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
-                HorizontalDivider()
+                if (!miuix) HorizontalDivider()
+            }
+            }
+            if (miuix) {
+                MiuixPanelCard { presetContent() }
+            } else {
+                Column(content = presetContent)
+            }
+            }
+            if (miuix) {
+                AppSecondaryButton(
+                    text = stringResource(R.string.epub_save_as_preset),
+                    onClick = savePreset,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 12.dp),
+                )
             }
         }
     }
 
     renameTarget?.let { target ->
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            AppModalDialog(onDismissRequest = { renameTarget = null }) {
+                Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                    MiuixPanelHeader(
+                        title = stringResource(R.string.epub_rename_preset),
+                        onDismiss = { renameTarget = null },
+                    )
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                    AppFormTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        label = "",
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AppSecondaryButton(
+                            text = stringResource(R.string.common_cancel),
+                            onClick = { renameTarget = null },
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppPrimaryButton(
+                            text = stringResource(R.string.common_confirm),
+                            onClick = {
+                                if (renameText.isNotBlank()) viewModel.rename(target, renameText)
+                                renameTarget = null
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    }
+                }
+            }
+            return@let
+        }
         AlertDialog(
             onDismissRequest = { renameTarget = null },
             title = { Text(stringResource(R.string.epub_rename_preset)) },
@@ -650,6 +837,7 @@ private fun EpubThemeCell(
     modifier: Modifier = Modifier,
 ) {
     val (light, dark) = themeSwatch(choice)
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Column(modifier = modifier.clickable(onClick = onClick)) {
         Row(
             modifier = Modifier
@@ -658,9 +846,17 @@ private fun EpubThemeCell(
                 .clip(RoundedCornerShape(10.dp))
                 .then(
                     if (selected) {
-                        Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
+                        Modifier.border(
+                            2.dp,
+                            if (miuix) MiuixTheme.colorScheme.primary else MaterialTheme.colorScheme.primary,
+                            RoundedCornerShape(10.dp),
+                        )
                     } else {
-                        Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
+                        Modifier.border(
+                            1.dp,
+                            if (miuix) MiuixTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.outlineVariant,
+                            RoundedCornerShape(10.dp),
+                        )
                     },
                 ),
         ) {
@@ -677,16 +873,52 @@ private fun EpubThemeCell(
                     .background(dark),
             )
         }
-        Text(
-            stringResource(epubThemeLabelRes(choice)),
-            style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(top = 6.dp),
-        )
+        if (miuix) {
+            MiuixText(
+                stringResource(epubThemeLabelRes(choice)),
+                style = MiuixTheme.textStyles.body2,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        } else {
+            Text(
+                stringResource(epubThemeLabelRes(choice)),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
     }
 }
 
 @Composable
+private fun EpubSettingsSection(
+    title: String,
+    useSectionCards: Boolean,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (useSectionCards && LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixPanelSection(title) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                content = content,
+            )
+        }
+        return
+    }
+    EpubSectionTitle(title)
+    Column(content = content)
+}
+
+@Composable
 private fun EpubSectionTitle(title: String) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            title,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+        )
+        return
+    }
     Text(
         title,
         style = MaterialTheme.typography.titleSmall,
@@ -703,17 +935,31 @@ private fun EpubChipRow(
     optionLabel: @Composable (String) -> String = { it },
     onSelect: (String) -> Unit,
 ) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyLarge)
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            MiuixText(label, style = MiuixTheme.textStyles.body1)
+        } else {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+        }
+        if (miuix) {
+            AppDropdownField(
+                selectedLabel = optionLabel(selected),
+                options = options.map { it to optionLabel(it) },
+                onSelect = onSelect,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
+            return
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(top = 4.dp),
         ) {
             options.forEach { option ->
-                FilterChip(
+                AppChoiceChip(
                     selected = selected == option,
                     onClick = { onSelect(option) },
-                    label = { Text(optionLabel(option), style = MaterialTheme.typography.labelMedium) },
+                    label = optionLabel(option),
                 )
             }
         }
@@ -726,6 +972,18 @@ private fun EpubOverlayPickerRow(
     selected: EpubOverlayItem,
     onSelect: (EpubOverlayItem) -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            MiuixText(label, style = MiuixTheme.textStyles.body1)
+            AppDropdownField(
+                selectedLabel = stringResource(epubOverlayItemLabelRes(selected)),
+                options = EpubOverlayItem.entries.map { it to stringResource(epubOverlayItemLabelRes(it)) },
+                onSelect = onSelect,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
+        }
+        return
+    }
     var expanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
@@ -766,6 +1024,35 @@ private fun EpubSwitchRow(
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                MiuixText(
+                    label,
+                    style = MiuixTheme.textStyles.body1,
+                    color = if (enabled) {
+                        MiuixTheme.colorScheme.onSurface
+                    } else {
+                        MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                    },
+                )
+                if (subtitle != null) {
+                    MiuixText(
+                        subtitle,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                }
+            }
+            AppSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        }
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -786,7 +1073,7 @@ private fun EpubSwitchRow(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        AppSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 
@@ -800,20 +1087,30 @@ private fun EpubSliderRow(
 ) {
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
         Row {
-            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Text(
-                display,
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                MiuixText(label, style = MiuixTheme.textStyles.body1, modifier = Modifier.weight(1f))
+                MiuixText(
+                    display,
+                    style = MiuixTheme.textStyles.body2.copy(fontFamily = FontFamily.Monospace),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text(
+                    display,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        Slider(value = value, onValueChange = onValueChange, valueRange = valueRange)
+        AppSlider(value = value, onValueChange = onValueChange, valueRange = valueRange)
     }
 }
 
 @Composable
 private fun EpubNavRow(title: String, subtitle: String, onClick: () -> Unit) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -822,17 +1119,34 @@ private fun EpubNavRow(title: String, subtitle: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (miuix) {
+                MiuixText(title, style = MiuixTheme.textStyles.body1)
+                MiuixText(
+                    subtitle,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            } else {
+                Text(title, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (miuix) {
+            MiuixIcon(
+                Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        } else {
+            Icon(
+                Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Icon(
-            Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

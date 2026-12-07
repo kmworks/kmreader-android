@@ -9,14 +9,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -39,7 +31,6 @@ import com.kmworks.kmreader.ui.components.SeriesGridCard
  * all persisted to [com.kmworks.kmreader.core.settings.AppSettingsStore]; card components pick up
  * changes live via [LocalCardDisplay].
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BrowseSettingsScreen(
     onBack: () -> Unit,
@@ -47,17 +38,9 @@ fun BrowseSettingsScreen(
 ) {
     val display by viewModel.cardDisplay.collectAsStateWithLifecycle()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.browse_settings_title)) },
-                navigationIcon = settingsBackIcon {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-            )
-        },
+    SettingsScaffold(
+        title = stringResource(R.string.browse_settings_title),
+        onBack = onBack,
     ) { padding ->
         LazyColumn(
             modifier = Modifier

@@ -2,8 +2,11 @@ package com.kmworks.kmreader.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -35,6 +38,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Per-field lock components for metadata editing (mirrors iOS SeriesEditSheet/BookEditSheet semantics):
@@ -71,6 +80,18 @@ internal fun lockUpdate(current: Boolean, initial: Boolean): Boolean? =
 /** Lock toggle icon (filled = locked, outlined translucent = unlocked). */
 @Composable
 internal fun LockToggle(locked: Boolean, onToggle: () -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixIconButton(onClick = onToggle) {
+            MiuixIcon(
+                if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                contentDescription = stringResource(if (locked) R.string.lock_locked else R.string.lock_unlocked),
+                tint = if (locked) MiuixTheme.colorScheme.primary
+                else MiuixTheme.colorScheme.onSurfaceSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        return
+    }
     IconButton(onClick = onToggle) {
         Icon(
             if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
@@ -79,6 +100,100 @@ internal fun LockToggle(locked: Boolean, onToggle: () -> Unit) {
             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
             modifier = Modifier.size(18.dp),
         )
+    }
+}
+
+@Composable
+internal fun MetadataDeleteButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixIconButton(onClick = onClick) {
+            MiuixIcon(
+                Icons.Filled.Delete,
+                contentDescription = contentDescription,
+                tint = MiuixTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        return
+    }
+    IconButton(onClick = onClick) {
+        Icon(
+            Icons.Filled.Delete,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+internal fun MetadataEntryText(
+    text: String,
+    modifier: Modifier = Modifier,
+    secondary: Boolean = false,
+    maxLines: Int = 1,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text = text,
+            style = if (secondary) MiuixTheme.textStyles.body2 else MiuixTheme.textStyles.body1,
+            color = if (secondary) {
+                MiuixTheme.colorScheme.onSurfaceVariantSummary
+            } else {
+                MiuixTheme.colorScheme.onSurface
+            },
+            modifier = modifier,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
+    Text(
+        text = text,
+        style = if (secondary) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+        color = if (secondary) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        modifier = modifier,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+internal fun MetadataSectionTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text = text,
+            style = MiuixTheme.textStyles.main,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = modifier,
+        )
+        return
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
+/** A single Miuix form card; Material keeps the original flat field flow. */
+@Composable
+internal fun MetadataEditCard(content: @Composable ColumnScope.() -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixPanelCard {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content,
+            )
+        }
+    } else {
+        Column(content = content)
     }
 }
 
@@ -95,21 +210,25 @@ internal fun LockableTextField(
     isError: Boolean = false,
     supportingText: String? = null,
 ) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(
+                horizontal = if (miuix) 16.dp else 0.dp,
+                vertical = if (miuix) 8.dp else 4.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedTextField(
+        AppFormTextField(
             value = field.value,
             onValueChange = { field.edit(it) },
-            label = { Text(label) },
-            placeholder = placeholder.takeIf { it.isNotBlank() }?.let { { Text(it) } },
+            label = label,
+            placeholder = placeholder.takeIf { it.isNotBlank() },
             singleLine = singleLine,
             minLines = if (singleLine) 1 else 3,
             isError = isError,
-            supportingText = supportingText?.let { text -> { Text(text) } },
+            supportingText = supportingText,
             modifier = Modifier.weight(1f),
         )
         LockToggle(locked = field.locked, onToggle = { field.locked = !field.locked })
@@ -132,29 +251,59 @@ internal fun LockableChoiceRow(
     onToggleLock: () -> Unit,
     onSelect: (String) -> Unit,
 ) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    if (miuix) {
+        LockableDropdownRow(
+            label = label,
+            options = options,
+            selected = selected,
+            optionLabel = optionLabel,
+            locked = locked,
+            onToggleLock = onToggleLock,
+            onSelect = onSelect,
+        )
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 12.dp),
+            .padding(
+                start = if (miuix) 16.dp else 0.dp,
+                end = if (miuix) 16.dp else 0.dp,
+                top = 12.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
+        if (miuix) {
+            MiuixText(
+                label,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+        }
         LockToggle(locked = locked, onToggle = onToggleLock)
     }
     FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (miuix) 16.dp else 0.dp)
+            .padding(bottom = if (miuix) 10.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         options.forEach { option ->
-            FilterChip(
+            AppChoiceChip(
                 selected = selected == option,
                 onClick = { onSelect(option) },
-                label = { Text(optionLabel(option)) },
+                label = optionLabel(option),
             )
         }
     }
@@ -174,54 +323,47 @@ internal fun LockableDropdownRow(
     onToggleLock: () -> Unit,
     onSelect: (String) -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 12.dp),
+            .padding(
+                start = if (miuix) 16.dp else 0.dp,
+                end = if (miuix) 16.dp else 0.dp,
+                top = 12.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (miuix) {
+            MiuixText(
+                label,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (miuix) 16.dp else 0.dp)
+            .padding(bottom = if (miuix) 10.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AppDropdownField(
+            selectedLabel = optionLabel(selected),
+            options = options.map { option -> option to optionLabel(option) },
+            onSelect = { option -> if (option != selected) onSelect(option) },
             modifier = Modifier.weight(1f),
         )
         LockToggle(locked = locked, onToggle = onToggleLock)
-    }
-    Box(modifier = Modifier.fillMaxWidth()) {
-        OutlinedButton(
-            onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                optionLabel(selected),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
-        }
-        KmDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.heightIn(max = 400.dp),
-        ) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(optionLabel(option)) },
-                    onClick = {
-                        if (option != selected) onSelect(option)
-                        expanded = false
-                    },
-                    trailingIcon = if (option == selected) {
-                        { Icon(Icons.Filled.Check, contentDescription = null) }
-                    } else {
-                        null
-                    },
-                )
-            }
-        }
     }
 }
 
@@ -247,73 +389,133 @@ internal fun LockableListSection(
     var secondary by remember { mutableStateOf("") }
     val needsValue = primaryLabel != null
     val canAdd = primary.isNotBlank() && (!needsValue || secondary.isNotBlank())
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = if (miuix) 16.dp else 0.dp)
             .padding(top = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
+        if (miuix) {
+            MiuixText(
+                title,
+                style = MiuixTheme.textStyles.main,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+        }
         LockToggle(locked = locked, onToggle = onToggleLock)
     }
     entries.forEachIndexed { index, entry ->
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (miuix) 16.dp else 0.dp)
+                .padding(vertical = if (miuix) 4.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                entry,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = { onRemove(index) }) {
-                Icon(
-                    Icons.Filled.Delete,
-                    contentDescription = stringResource(R.string.common_delete),
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(18.dp),
+            if (miuix) {
+                MiuixText(
+                    entry,
+                    style = MiuixTheme.textStyles.body1,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+            } else {
+                Text(
+                    entry,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (miuix) {
+                MiuixIconButton(onClick = { onRemove(index) }) {
+                    MiuixIcon(
+                        Icons.Filled.Delete,
+                        contentDescription = stringResource(R.string.common_delete),
+                        tint = MiuixTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            } else {
+                IconButton(onClick = { onRemove(index) }) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = stringResource(R.string.common_delete),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }
     if (primaryLabel == null) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (miuix) 16.dp else 0.dp)
+                .padding(vertical = if (miuix) 4.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
+            AppFormTextField(
                 value = primary,
                 onValueChange = { primary = it },
-                label = { Text(title) },
+                label = title,
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
         }
     } else {
-        OutlinedTextField(
+        AppFormTextField(
             value = primary,
             onValueChange = { primary = it },
-            label = { Text(primaryLabel) },
-            placeholder = primaryPlaceholder.takeIf { it.isNotBlank() }?.let { { Text(it) } },
+            label = primaryLabel,
+            placeholder = primaryPlaceholder.takeIf { it.isNotBlank() },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (miuix) 16.dp else 0.dp),
         )
-        OutlinedTextField(
+        AppFormTextField(
             value = secondary,
             onValueChange = { secondary = it },
-            label = { Text(secondaryLabel ?: "") },
-            placeholder = secondaryPlaceholder.takeIf { it.isNotBlank() }?.let { { Text(it) } },
+            label = secondaryLabel ?: "",
+            placeholder = secondaryPlaceholder.takeIf { it.isNotBlank() },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (miuix) 16.dp else 0.dp),
         )
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    if (miuix) {
+        AppSecondaryButton(
+            text = addLabel,
+            onClick = {
+                onAdd(primary.trim(), secondary.trim())
+                primary = ""
+                secondary = ""
+            },
+            enabled = canAdd,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 0.dp, bottom = 10.dp),
+        )
+        return
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Text(
             addLabel,
             style = MaterialTheme.typography.bodyMedium,

@@ -2,6 +2,7 @@ package com.kmworks.kmreader.ui.tracker
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -68,6 +69,19 @@ import com.kmworks.kmreader.ui.settings.SettingsMenuRow
 import com.kmworks.kmreader.ui.settings.SettingsPickerRow
 import com.kmworks.kmreader.ui.settings.SettingsRowDivider
 import com.kmworks.kmreader.ui.settings.SettingsSection
+import com.kmworks.kmreader.ui.settings.SettingsScaffold
+import com.kmworks.kmreader.ui.components.AppChoiceChip
+import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.components.MiuixPanelCard
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import java.time.ZoneId
@@ -133,18 +147,11 @@ fun TrackerSettingsScreen(
     } else {
         demoDefaultTracker
     }
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.tracker_trackers_title)) },
-                navigationIcon = settingsBackIcon {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
-                    }
-                },
-            )
-        },
+    SettingsScaffold(
+        title = stringResource(R.string.tracker_trackers_title),
+        onBack = onBack,
     ) { padding ->
         Column(
             modifier = Modifier
@@ -178,33 +185,50 @@ fun TrackerSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         ProviderLogo(account.provider)
-                        Text(
-                            text = account.provider.displayName,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (account.connectedUser != null) {
-                            Text(
-                                text = account.connectedUser,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 120.dp),
+                        if (miuix) {
+                            MiuixText(
+                                text = account.provider.displayName,
+                                style = MiuixTheme.textStyles.body1,
+                                modifier = Modifier.weight(1f),
                             )
-                            TextButton(
-                                onClick = {
-                                    if (realMode) pendingDisconnect = account.provider
-                                },
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = MaterialTheme.colorScheme.error,
-                                ),
-                            ) { Text(stringResource(R.string.tracker_disconnect)) }
                         } else {
-                            TextButton(
+                            Text(
+                                text = account.provider.displayName,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (account.connectedUser != null) {
+                            if (miuix) {
+                                MiuixText(
+                                    text = account.connectedUser,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 120.dp),
+                                )
+                            } else {
+                                Text(
+                                    text = account.connectedUser,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 120.dp),
+                                )
+                            }
+                            AppTextAction(
+                                text = stringResource(R.string.tracker_disconnect),
+                                onClick = { if (realMode) pendingDisconnect = account.provider },
+                                destructive = true,
+                            )
+                        } else {
+                            AppTextAction(
+                                text = stringResource(R.string.tracker_connect_on_web),
                                 onClick = { authorizationUrl?.let(uriHandler::openUri) },
                                 enabled = realMode && authorizationUrl != null,
-                            ) { Text(stringResource(R.string.tracker_connect_on_web)) }
+                            )
                         }
                     }
                 }
@@ -223,25 +247,29 @@ fun TrackerSettingsScreen(
                 )
                 SettingsRowDivider()
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(
-                        text = stringResource(R.string.tracker_libraries),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+                    if (miuix) {
+                        MiuixText(stringResource(R.string.tracker_libraries), style = MiuixTheme.textStyles.body1)
+                    } else {
+                        Text(
+                            text = stringResource(R.string.tracker_libraries),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(top = 4.dp),
                     ) {
                         if (realMode) {
                             libraries.forEach { (libraryId, name) ->
-                                FilterChip(
+                                AppChoiceChip(
                                     selected = libraryId in preferences?.libraries.orEmpty(),
                                     onClick = { viewModel.toggleLibrary(libraryId) },
-                                    label = { Text(name) },
+                                    label = name,
                                 )
                             }
                         } else {
                             demoLibraries.forEach { library ->
-                                FilterChip(
+                                AppChoiceChip(
                                     selected = library in demoSelectedLibraries,
                                     onClick = {
                                         demoSelectedLibraries =
@@ -251,17 +279,26 @@ fun TrackerSettingsScreen(
                                                 demoSelectedLibraries + library
                                             }
                                     },
-                                    label = { Text(library) },
+                                    label = library,
                                 )
                             }
                         }
                     }
-                    Text(
-                        text = stringResource(R.string.tracker_libraries_footer),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
+                    if (miuix) {
+                        MiuixText(
+                            stringResource(R.string.tracker_libraries_footer),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.tracker_libraries_footer),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
                 }
             }
 
@@ -311,21 +348,15 @@ fun TrackerSettingsScreen(
     }
 
     pendingDisconnect?.let { provider ->
-        AlertDialog(
-            onDismissRequest = { pendingDisconnect = null },
-            title = { Text(stringResource(R.string.tracker_disconnect_tracker)) },
-            text = {
-                Text(stringResource(R.string.tracker_disconnect_message, provider.displayName))
+        TrackerConfirmDialog(
+            title = stringResource(R.string.tracker_disconnect_tracker),
+            message = stringResource(R.string.tracker_disconnect_message, provider.displayName),
+            confirmText = stringResource(R.string.tracker_disconnect),
+            onConfirm = {
+                pendingDisconnect = null
+                viewModel.logoutProvider(provider)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingDisconnect = null
-                    viewModel.logoutProvider(provider)
-                }) { Text(stringResource(R.string.tracker_disconnect)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDisconnect = null }) { Text(stringResource(R.string.common_cancel)) }
-            },
+            onDismiss = { pendingDisconnect = null },
         )
     }
 
@@ -349,21 +380,63 @@ fun TrackerSettingsScreen(
     }
 
     pendingUnlink?.let { link ->
-        AlertDialog(
-            onDismissRequest = { pendingUnlink = null },
-            title = { Text(stringResource(R.string.tracker_unlink_tracker)) },
-            text = { Text(stringResource(R.string.tracker_unlink_message)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingUnlink = null
-                    viewModel.deleteBinding(link)
-                }) { Text(stringResource(R.string.tracker_unlink)) }
+        TrackerConfirmDialog(
+            title = stringResource(R.string.tracker_unlink_tracker),
+            message = stringResource(R.string.tracker_unlink_message),
+            confirmText = stringResource(R.string.tracker_unlink),
+            onConfirm = {
+                pendingUnlink = null
+                viewModel.deleteBinding(link)
             },
-            dismissButton = {
-                TextButton(onClick = { pendingUnlink = null }) { Text(stringResource(R.string.common_cancel)) }
-            },
+            onDismiss = { pendingUnlink = null },
         )
     }
+}
+
+@Composable
+private fun TrackerConfirmDialog(
+    title: String,
+    message: String,
+    confirmText: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppModalDialog(onDismissRequest = onDismiss) {
+            Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                MiuixPanelHeader(title = title, onDismiss = onDismiss)
+                MiuixText(
+                    message,
+                    style = MiuixTheme.textStyles.body1,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AppSecondaryButton(
+                        text = stringResource(R.string.common_cancel),
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppPrimaryButton(
+                        text = confirmText,
+                        onClick = onConfirm,
+                        destructive = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(confirmText) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
+    )
 }
 
 @Composable
@@ -380,40 +453,34 @@ private fun TrackerBindingsDialog(
     onUnlink: (TrackerLinkDto) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.tracker_linked_series)) },
-        text = {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    val content: @Composable ColumnScope.() -> Unit = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(bottom = 4.dp),
+                ) {
+                    AppChoiceChip(
                         selected = provider == null,
                         onClick = { onProviderSelected(null) },
-                        label = {
-                            Text(
-                                counts?.series?.let {
-                                    stringResource(R.string.tracker_all_with_count, it)
-                                } ?: stringResource(R.string.common_all)
-                            )
-                        },
+                        label = counts?.series?.let {
+                            stringResource(R.string.tracker_all_with_count, it)
+                        } ?: stringResource(R.string.common_all),
                     )
                     TrackerProvider.entries.forEach { item ->
-                        FilterChip(
+                        AppChoiceChip(
                             selected = provider == item,
                             onClick = { onProviderSelected(item) },
-                            label = {
-                                Text(
-                                    counts?.providers?.get(item.apiName)
-                                        ?.let {
-                                            stringResource(
-                                                R.string.tracker_provider_with_count,
-                                                item.displayName,
-                                                it,
-                                            )
-                                        }
-                                        ?: item.displayName,
-                                )
-                            },
+                            label = counts?.providers?.get(item.apiName)
+                                ?.let {
+                                    stringResource(
+                                        R.string.tracker_provider_with_count,
+                                        item.displayName,
+                                        it,
+                                    )
+                                }
+                                ?: item.displayName,
                         )
                     }
                 }
@@ -447,26 +514,70 @@ private fun TrackerBindingsDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                    )
+                                    if (miuix) {
+                                        MiuixPanelProgress(size = 20.dp)
+                                    } else {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
                                 }
                             }
                         } else if (hasMore) {
                             item {
-                                TextButton(
+                                AppTextAction(
+                                    text = stringResource(R.string.tracker_load_more),
                                     onClick = onLoadMore,
                                     modifier = Modifier.fillMaxWidth(),
-                                ) { Text(stringResource(R.string.tracker_load_more)) }
+                                )
                             }
                         }
                     }
                 }
             }
-        },
+    }
+    if (miuix) {
+        AppModalDialog(onDismissRequest = onDismiss) {
+            Column(modifier = Modifier.heightIn(max = 560.dp).padding(bottom = 20.dp)) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.tracker_linked_series),
+                    onDismiss = onDismiss,
+                )
+                Column(
+                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = 16.dp),
+                    content = content,
+                )
+                AppSecondaryButton(
+                    text = stringResource(R.string.common_done),
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp),
+                )
+            }
+        }
+        return
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.tracker_linked_series)) },
+        text = { Column(content = content) },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_done)) } },
     )
+}
+
+@Composable
+private fun TrackerBindingGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixPanelCard {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = content,
+            )
+        }
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
 }
 
 @Composable
@@ -475,11 +586,19 @@ private fun TrackerBindingGroupRow(
     onOpenLink: (TrackerLinkDto) -> Unit,
     onUnlink: (TrackerLinkDto) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            group.links.firstOrNull()?.title ?: group.seriesId,
-            style = MaterialTheme.typography.bodyLarge,
-        )
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    TrackerBindingGroupCard {
+        if (miuix) {
+            MiuixText(
+                group.links.firstOrNull()?.title ?: group.seriesId,
+                style = MiuixTheme.textStyles.body1,
+            )
+        } else {
+            Text(
+                group.links.firstOrNull()?.title ?: group.seriesId,
+                style = MaterialTheme.typography.bodyLarge,
+            )
+        }
         group.links.forEach { link ->
             val linkProvider = trackerProviderFromApi(link.provider)
             Row(
@@ -489,15 +608,24 @@ private fun TrackerBindingGroupRow(
                 ProviderLogo(linkProvider)
                 Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(linkProvider.displayName, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "#${link.trackId} · ${link.trackMode}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (miuix) {
+                        MiuixText(linkProvider.displayName, style = MiuixTheme.textStyles.body1)
+                        MiuixText(
+                            "#${link.trackId} · ${link.trackMode}",
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        )
+                    } else {
+                        Text(linkProvider.displayName, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "#${link.trackId} · ${link.trackMode}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-                TextButton(onClick = { onOpenLink(link) }) { Text(stringResource(R.string.common_open)) }
-                TextButton(onClick = { onUnlink(link) }) { Text(stringResource(R.string.tracker_unlink)) }
+                AppTextAction(text = stringResource(R.string.common_open), onClick = { onOpenLink(link) })
+                AppTextAction(text = stringResource(R.string.tracker_unlink), onClick = { onUnlink(link) }, destructive = true)
             }
         }
     }

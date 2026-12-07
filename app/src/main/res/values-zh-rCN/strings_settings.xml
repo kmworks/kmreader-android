@@ -5,7 +5,7 @@
     <string name="settings_true_black_title">真黑背景</string>
     <string name="settings_true_black_subtitle">OLED 下阅读器与仪表盘使用纯黑背景</string>
     <string name="settings_appearance_entry_title">外观设置</string>
-    <string name="settings_appearance_entry_subtitle">主题、纯黑、应用图标</string>
+    <string name="settings_appearance_entry_subtitle">界面风格、主题、纯黑、应用图标</string>
     <string name="settings_browse_entry_title">浏览设置</string>
     <string name="settings_browse_entry_subtitle">卡片样式与网格显示项</string>
     <string name="settings_dashboard_title">仪表盘</string>
@@ -50,6 +50,10 @@
     <!-- Appearance settings -->
     <string name="appearance_title">外观</string>
     <string name="appearance_theme">主题</string>
+    <string name="appearance_ui_style">界面风格</string>
+    <string name="appearance_ui_style_footer">仅改变控件与导航外观，不影响书库内容和阅读设置。</string>
+    <string name="appearance_ui_style_material">Material 3</string>
+    <string name="appearance_ui_style_miuix">Miuix</string>
     <string name="appearance_color_scheme">主题模式</string>
     <string name="appearance_theme_footer">跟随系统时会随设备的深浅色设置切换。</string>
     <string name="appearance_theme_system">跟随系统</string>

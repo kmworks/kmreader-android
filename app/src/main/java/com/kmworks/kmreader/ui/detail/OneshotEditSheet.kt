@@ -1,10 +1,10 @@
 package com.kmworks.kmreader.ui.detail
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,9 +52,19 @@ import com.kmworks.kmreader.data.BookMetadataLocks
 import com.kmworks.kmreader.data.Creator
 import com.kmworks.kmreader.data.NotableEntity
 import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppDialogHeader
+import com.kmworks.kmreader.ui.components.AppTabBar
+import com.kmworks.kmreader.ui.components.AppDropdownField
+import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.MetadataSectionTitle
 import com.kmworks.kmreader.ui.components.LockToggle
 import com.kmworks.kmreader.ui.components.LockableChoiceRow
 import com.kmworks.kmreader.ui.components.LockableTextField
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Card
 import com.kmworks.kmreader.ui.components.NotableEntitiesContent
 import com.kmworks.kmreader.ui.components.rememberLockedField
 import com.kmworks.kmreader.ui.components.roleLabelText
@@ -158,33 +167,19 @@ fun OneshotEditSheet(
 
     AppModalDialog(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.detail_edit_oneshot),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onDismiss, enabled = !saving) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
-                }
-            }
+            AppDialogHeader(
+                title = stringResource(R.string.detail_edit_oneshot),
+                onDismiss = onDismiss,
+                enabled = !saving,
+            )
 
             // Segmented tabs (mirrors the iOS segmented picker)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OneshotEditTab.entries.forEach { entry ->
-                    FilterChip(
-                        selected = tab == entry,
-                        onClick = { tab = entry },
-                        label = { Text(stringResource(entry.labelRes)) },
-                    )
-                }
-            }
+            AppTabBar(
+                labels = OneshotEditTab.entries.map { stringResource(it.labelRes) },
+                selectedIndex = OneshotEditTab.entries.indexOf(tab),
+                onSelect = { tab = OneshotEditTab.entries[it] },
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             // Weighted body: the pinned action row keeps its intrinsic height instead of being measured into the
             // sliver left over by a fixed-height scroll area (see SeriesEditSheet).
@@ -337,13 +332,14 @@ fun OneshotEditSheet(
 
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(
+                AppSecondaryButton(
+                    text = stringResource(R.string.common_cancel),
                     onClick = onDismiss,
                     enabled = !saving,
                     modifier = Modifier.weight(1f),
-                    colors = secondaryButtonColors(),
-                ) { Text(stringResource(R.string.common_cancel)) }
-                Button(
+                )
+                AppPrimaryButton(
+                    text = stringResource(if (saving) R.string.common_loading else R.string.common_save),
                     onClick = {
                         val draft = BookMetadataDraft(
                             title = bookTitle.value,
@@ -404,16 +400,7 @@ fun OneshotEditSheet(
                     },
                     enabled = !saving && !releaseDateInvalid,
                     modifier = Modifier.weight(1f),
-                ) {
-                    if (saving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Text(stringResource(R.string.common_save))
-                    }
-                }
+                )
             }
         }
     }
@@ -431,17 +418,11 @@ private fun OneshotGroupCard(
     onToggleLock: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    val body: @Composable () -> Unit = {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                MetadataSectionTitle(
+                    text = title,
                     modifier = Modifier
                         .weight(1f)
                         .padding(vertical = 4.dp),
@@ -453,6 +434,19 @@ private fun OneshotGroupCard(
             content()
         }
     }
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            insideMargin = PaddingValues(0.dp),
+        ) { body() }
+        return
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        modifier = Modifier.fillMaxWidth(),
+    ) { body() }
 }
 
 /** Author list + add row (mirrors AuthorsTab in BookEditSheet). */
@@ -465,7 +459,6 @@ private fun OneshotAuthorsContent(
     var name by rememberSaveable { mutableStateOf("") }
     var role by rememberSaveable { mutableStateOf(AuthorRole.Writer) }
     var customRole by rememberSaveable { mutableStateOf("") }
-    var roleMenuOpen by remember { mutableStateOf(false) }
 
     if (authors.isEmpty()) {
         Text(
@@ -497,40 +490,30 @@ private fun OneshotAuthorsContent(
 
     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-    OutlinedTextField(
+    AppFormTextField(
         value = name,
         onValueChange = { name = it },
-        label = { Text(stringResource(R.string.detail_author_name)) },
+        label = stringResource(R.string.detail_author_name),
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    Box(modifier = Modifier.padding(vertical = 6.dp)) {
-        OutlinedButton(
-            onClick = { roleMenuOpen = true },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(stringResource(R.string.detail_role_format, stringResource(role.labelRes))) }
-        KmDropdownMenu(expanded = roleMenuOpen, onDismissRequest = { roleMenuOpen = false }) {
-            (AuthorRole.predefined + AuthorRole.Custom).forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(option.labelRes)) },
-                    onClick = {
-                        role = option
-                        roleMenuOpen = false
-                    },
-                )
-            }
-        }
-    }
+    AppDropdownField(
+        selectedLabel = stringResource(R.string.detail_role_format, stringResource(role.labelRes)),
+        options = (AuthorRole.predefined + AuthorRole.Custom).map { it to stringResource(it.labelRes) },
+        onSelect = { role = it },
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+    )
     if (role == AuthorRole.Custom) {
-        OutlinedTextField(
+        AppFormTextField(
             value = customRole,
             onValueChange = { customRole = it },
-            label = { Text(stringResource(R.string.detail_custom_role)) },
+            label = stringResource(R.string.detail_custom_role),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    Button(
+    AppPrimaryButton(
+        text = stringResource(R.string.detail_add_author),
         onClick = {
             onAdd(
                 name.trim(),
@@ -544,7 +527,7 @@ private fun OneshotAuthorsContent(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp),
-    ) { Text(stringResource(R.string.detail_add_author)) }
+    )
 }
 
 /** Single-value list section (genres/tags/sharing labels): rows + delete + add. */
@@ -585,10 +568,10 @@ private fun OneshotListContent(
     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
+        AppFormTextField(
             value = newValue,
             onValueChange = { newValue = it },
-            label = { Text(label) },
+            label = label,
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
@@ -644,23 +627,24 @@ private fun OneshotLinksContent(
 
     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-    OutlinedTextField(
+    AppFormTextField(
         value = label,
         onValueChange = { label = it },
-        label = { Text(stringResource(R.string.detail_field_link_name)) },
+        label = stringResource(R.string.detail_field_link_name),
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
+    AppFormTextField(
         value = url,
         onValueChange = { url = it },
-        label = { Text(stringResource(R.string.detail_field_link_url)) },
+        label = stringResource(R.string.detail_field_link_url),
         singleLine = true,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp),
     )
-    Button(
+    AppPrimaryButton(
+        text = stringResource(R.string.detail_add_link),
         onClick = {
             onAdd(label.trim(), url.trim())
             label = ""
@@ -668,7 +652,7 @@ private fun OneshotLinksContent(
         },
         enabled = label.isNotBlank() && url.isNotBlank(),
         modifier = Modifier.fillMaxWidth(),
-    ) { Text(stringResource(R.string.detail_add_link)) }
+    )
 }
 
 /** Strips the redundant .0 when showing the sort number (same as BookEditSheet.formatNumberSort). */

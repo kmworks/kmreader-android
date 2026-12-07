@@ -85,6 +85,15 @@ class AppSettingsStore @Inject constructor(
         emitChange(ClientSettingKeys.THEME_MODE, mode)
     }
 
+    /** Android-only visual presentation. Unlike theme mode this has no iOS counterpart, so it stays local. */
+    val uiStyle: Flow<String> = store.data.map { prefs ->
+        prefs[Keys.UI_STYLE] ?: UI_STYLE_MATERIAL
+    }
+
+    suspend fun setUiStyle(style: String) {
+        store.edit { prefs -> prefs[Keys.UI_STYLE] = style }
+    }
+
     /** True black dark theme (OLED, default on). */
     val trueBlackDark: Flow<Boolean> = store.data.map { prefs ->
         prefs[Keys.TRUE_BLACK] ?: true
@@ -318,7 +327,7 @@ class AppSettingsStore @Inject constructor(
     suspend fun setCardCoverOnly(enabled: Boolean) = writeBoolean(Keys.CARD_COVER_ONLY, enabled)
 
     /** Text overlaid on the cover (aligned with iOS cardTextOverlayMode). */
-    val cardTextOverlay: Flow<Boolean> = booleanPref(Keys.CARD_TEXT_OVERLAY, false)
+    val cardTextOverlay: Flow<Boolean> = booleanPref(Keys.CARD_TEXT_OVERLAY, true)
 
     suspend fun setCardTextOverlay(enabled: Boolean) = writeBoolean(Keys.CARD_TEXT_OVERLAY, enabled)
 
@@ -515,6 +524,7 @@ class AppSettingsStore @Inject constructor(
 
     companion object {
         const val THEME_SYSTEM = "system"
+        const val UI_STYLE_MATERIAL = "material"
         const val DEFAULT_DIRECTION = "ltr"
         const val SCOPE_PINNED = "pinned"
         const val SCOPE_ALL = "all"
@@ -543,6 +553,7 @@ class AppSettingsStore @Inject constructor(
     private object Keys {
         val SSE_ENABLED = booleanPreferencesKey("sse_enabled")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val UI_STYLE = stringPreferencesKey("ui_style")
         val TRUE_BLACK = booleanPreferencesKey("true_black")
         val DIVINA_DIRECTION = stringPreferencesKey("divina_default_direction")
         val PINNED_LIBRARY_IDS = stringPreferencesKey("dashboard_pinned_library_ids")

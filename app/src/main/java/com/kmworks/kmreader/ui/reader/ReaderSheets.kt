@@ -70,6 +70,19 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.AppMenuItem
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.AppSlider
+import com.kmworks.kmreader.ui.components.AppSwitch
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.window.WindowDialog
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -195,25 +208,16 @@ fun ReaderOptionsMenu(
             }
             // Solo cover page (mirrors the original Solo Cover Page: only available for auto/dual layouts and non-vertical scrolling)
             if (direction != ReadingDirection.Vertical && pageLayout != PageLayout.Single) {
-                androidx.compose.material3.DropdownMenuItem(
-                    text = {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(stringResource(R.string.reader_menu_solo_cover), modifier = Modifier.weight(1f))
-                            if (soloCoverPage) {
-                                Icon(
-                                    Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    },
+                AppMenuItem(
+                    text = stringResource(R.string.reader_menu_solo_cover),
                     onClick = {
                         onDismiss()
                         onToggleSoloCover()
+                    },
+                    trailingIcon = if (soloCoverPage) {
+                        { Icon(Icons.Filled.Check, contentDescription = null) }
+                    } else {
+                        null
                     },
                 )
             }
@@ -233,8 +237,8 @@ fun ReaderOptionsMenu(
             }
         }
         HorizontalDivider()
-        androidx.compose.material3.DropdownMenuItem(
-            text = { Text(stringResource(R.string.reader_settings_title)) },
+        AppMenuItem(
+            text = stringResource(R.string.reader_settings_title),
             onClick = {
                 onDismiss()
                 onOpenSettings()
@@ -243,8 +247,8 @@ fun ReaderOptionsMenu(
         HorizontalDivider()
         // Current Page (mirrors the original: share + solo toggle for single pages in dual-page display)
         MenuSectionHeader(stringResource(R.string.reader_menu_current_page))
-        androidx.compose.material3.DropdownMenuItem(
-            text = { Text(stringResource(R.string.reader_share_page)) },
+        AppMenuItem(
+            text = stringResource(R.string.reader_share_page),
             leadingIcon = { Icon(Icons.Filled.Share, contentDescription = null) },
             onClick = {
                 onDismiss()
@@ -252,12 +256,11 @@ fun ReaderOptionsMenu(
             },
         )
         if (soloAction != null) {
-            androidx.compose.material3.DropdownMenuItem(
-                text = {
-                    Text(
-                        if (soloAction.isSolo) stringResource(R.string.reader_cancel_solo)
-                        else stringResource(R.string.reader_show_page_solo, soloAction.displayPage),
-                    )
+            AppMenuItem(
+                text = if (soloAction.isSolo) {
+                    stringResource(R.string.reader_cancel_solo)
+                } else {
+                    stringResource(R.string.reader_show_page_solo, soloAction.displayPage)
                 },
                 onClick = {
                     onDismiss()
@@ -273,8 +276,8 @@ fun ReaderOptionsMenu(
             HorizontalDivider()
         }
         if (openPreviousBook != null) {
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text(stringResource(R.string.reader_menu_previous_book)) },
+            AppMenuItem(
+                text = stringResource(R.string.reader_menu_previous_book),
                 onClick = {
                     onDismiss()
                     openPreviousBook()
@@ -282,8 +285,8 @@ fun ReaderOptionsMenu(
             )
         }
         if (openNextBook != null) {
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text(stringResource(R.string.reader_menu_next_book)) },
+            AppMenuItem(
+                text = stringResource(R.string.reader_menu_next_book),
                 onClick = {
                     onDismiss()
                     openNextBook()
@@ -292,8 +295,8 @@ fun ReaderOptionsMenu(
         }
         HorizontalDivider()
         MenuSectionHeader(stringResource(R.string.reader_menu_page_nav))
-        androidx.compose.material3.DropdownMenuItem(
-            text = { Text(stringResource(R.string.reader_jump_to_page)) },
+        AppMenuItem(
+            text = stringResource(R.string.reader_jump_to_page),
             leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
             onClick = {
                 onDismiss()
@@ -415,6 +418,28 @@ private fun MenuSectionHeader(title: String) {
 /** Menu value item: label + current value + chevron (opens an option dialog, mirroring the iOS picker row). */
 @Composable
 internal fun MenuValueItem(label: String, value: String, onClick: () -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppMenuItem(
+            text = label,
+            onClick = onClick,
+            trailingIcon = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MiuixText(
+                        value,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    MiuixIcon(
+                        Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(start = 8.dp).size(18.dp),
+                    )
+                }
+            },
+        )
+        return
+    }
     androidx.compose.material3.DropdownMenuItem(
         text = {
             Row(
@@ -452,6 +477,65 @@ internal fun OptionPickerDialog(
     /** Optional extra control below the list (the direction dialog puts its "only for this book" switch here). */
     footer: (@Composable () -> Unit)? = null,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        if (footer == null && hints.isEmpty()) {
+            // A simple value picker is a submenu, not a modal form. Keep it anchored to the same
+            // top-bar action and use Miuix rows with a checkmark on the current value.
+            KmDropdownMenu(
+                expanded = true,
+                onDismissRequest = onDismiss,
+                modifier = Modifier.width(280.dp),
+            ) {
+                options.forEach { option ->
+                    AppMenuItem(
+                        text = option,
+                        onClick = { onSelect(option) },
+                        trailingIcon = if (option == selected) {
+                            {
+                                MiuixIcon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = MiuixTheme.colorScheme.primary,
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+            return
+        }
+        WindowDialog(show = true, title = title, onDismissRequest = onDismiss) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    options.forEach { option ->
+                        BasicComponent(
+                            title = option,
+                            summary = hints[option],
+                            onClick = { onSelect(option) },
+                            endActions = {
+                                if (option == selected) {
+                                    MiuixIcon(
+                                        Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = MiuixTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+            if (footer != null) footer()
+            AppSecondaryButton(
+                text = stringResource(R.string.common_cancel),
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            )
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
@@ -523,7 +607,7 @@ private fun ScopeRow(
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Switch(checked = bookOnly, onCheckedChange = onBookOnlyChange)
+        AppSwitch(checked = bookOnly, onCheckedChange = onBookOnlyChange)
     }
 }
 
@@ -690,7 +774,7 @@ fun ReaderPageJumpSheet(
                             }
                         }
                         // Slider (iOS sliderBinding: snaps to whole pages with rounding)
-                        Slider(
+                        AppSlider(
                             value = target.toFloat(),
                             onValueChange = {
                                 val next = it.roundToInt().coerceIn(1, pageCount)
@@ -739,20 +823,16 @@ fun ReaderPageJumpSheet(
                 ) {
                     // Share (mirrors the share button in the controls area of the iOS page-jump panel; hidden when no share channel exists)
                     if (onShare != null) {
-                        androidx.compose.material3.OutlinedButton(onClick = { onShare(target) }) {
-                            Icon(
-                                Icons.Filled.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.reader_share_this_page))
-                        }
+                        AppSecondaryButton(
+                            text = stringResource(R.string.reader_share_this_page),
+                            onClick = { onShare(target) },
+                        )
                     }
-                    androidx.compose.material3.Button(
+                    AppPrimaryButton(
+                        text = stringResource(R.string.reader_jump),
                         onClick = { onJump(target) },
                         enabled = target != currentPage,
-                    ) { Text(stringResource(R.string.reader_jump)) }
+                    )
                 }
             }
         }

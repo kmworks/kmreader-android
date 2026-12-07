@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -78,6 +79,19 @@ import com.kmworks.kmreader.core.api.model.LibraryUpdateDto
 import com.kmworks.kmreader.core.server.LibraryMetricValues
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.AppFormTextField
+import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.kmworks.kmreader.ui.settings.SettingsPickerRow
 import com.kmworks.kmreader.ui.settings.SettingsRowDivider
 import com.kmworks.kmreader.ui.settings.SettingsSection
@@ -477,22 +491,24 @@ fun LibraryAdminScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.server_admin_libraries_manage)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
-                },
+            AdminTopAppBar(
+                title = stringResource(R.string.server_admin_libraries_manage),
+                onBack = onBack,
                 actions = {
-                    IconButton(onClick = viewModel::startCreate) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = stringResource(R.string.server_admin_library_add),
-                        )
+                    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                        MiuixIconButton(onClick = viewModel::startCreate) {
+                            MiuixIcon(
+                                Icons.Filled.Add,
+                                contentDescription = stringResource(R.string.server_admin_library_add),
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = viewModel::startCreate) {
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = stringResource(R.string.server_admin_library_add),
+                            )
+                        }
                     }
                 },
             )
@@ -500,18 +516,12 @@ fun LibraryAdminScreen(
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
-                state.loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                state.loading -> AdminLoading(modifier = Modifier.align(Alignment.Center))
                 state.libraries.isEmpty() -> CenteredMessage(R.string.server_admin_library_empty)
-                else -> Surface(
+                else -> AdminListCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(16.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-                    ),
                 ) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -542,6 +552,50 @@ fun LibraryAdminScreen(
 
     state.pendingDelete?.let { library ->
         var typed by remember(library.id) { mutableStateOf("") }
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            AppModalDialog(onDismissRequest = viewModel::cancelDelete) {
+                Column(modifier = Modifier.padding(bottom = 20.dp)) {
+                    MiuixPanelHeader(
+                        title = stringResource(R.string.server_admin_library_delete),
+                        onDismiss = viewModel::cancelDelete,
+                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MiuixText(
+                            stringResource(R.string.server_admin_library_delete_confirm, library.name),
+                            style = MiuixTheme.textStyles.body1,
+                        )
+                        AppFormTextField(
+                            value = typed,
+                            onValueChange = { typed = it },
+                            singleLine = true,
+                            label = stringResource(R.string.server_admin_library_delete_hint),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AppSecondaryButton(
+                            text = stringResource(R.string.common_cancel),
+                            onClick = viewModel::cancelDelete,
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppPrimaryButton(
+                            text = stringResource(R.string.server_admin_library_delete),
+                            onClick = { viewModel.delete(library) },
+                            enabled = typed == library.name,
+                            destructive = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            return@let
+        }
         AlertDialog(
             onDismissRequest = viewModel::cancelDelete,
             title = { Text(stringResource(R.string.server_admin_library_delete)) },
@@ -742,30 +796,18 @@ private fun LibraryFormScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        stringResource(
-                            if (form.isEdit) {
-                                R.string.server_admin_library_edit_title
-                            } else {
-                                R.string.server_admin_library_add_title
-                            },
-                        ),
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
-                },
+            AdminTopAppBar(
+                title = stringResource(
+                    if (form.isEdit) R.string.server_admin_library_edit_title
+                    else R.string.server_admin_library_add_title,
+                ),
+                onBack = onDismiss,
                 actions = {
-                    TextButton(onClick = onSave, enabled = !saving && data.isValid) {
-                        Text(stringResource(R.string.server_admin_library_save))
-                    }
+                    AppTextAction(
+                        text = stringResource(R.string.server_admin_library_save),
+                        onClick = onSave,
+                        enabled = !saving && data.isValid,
+                    )
                 },
             )
         },
@@ -783,24 +825,34 @@ private fun LibraryFormScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    OutlinedTextField(
+                    AppFormTextField(
                         value = data.name,
                         onValueChange = { value -> onUpdate { it.copy(name = value) } },
                         singleLine = true,
-                        label = { Text(stringResource(R.string.server_admin_library_name)) },
+                        label = stringResource(R.string.server_admin_library_name),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    AppFormTextField(
                         value = data.root,
                         onValueChange = { value -> onUpdate { it.copy(root = value) } },
                         singleLine = true,
-                        label = { Text(stringResource(R.string.server_admin_library_root)) },
+                        label = stringResource(R.string.server_admin_library_root),
                         trailingIcon = {
-                            IconButton(onClick = { onBrowse(data.root.takeIf { it.isNotBlank() }) }) {
-                                Icon(
-                                    Icons.Outlined.FolderOpen,
-                                    contentDescription = stringResource(R.string.server_admin_library_browse),
-                                )
+                            val browse = { onBrowse(data.root.takeIf { it.isNotBlank() }) }
+                            if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                                MiuixIconButton(onClick = browse) {
+                                    MiuixIcon(
+                                        Icons.Outlined.FolderOpen,
+                                        contentDescription = stringResource(R.string.server_admin_library_browse),
+                                    )
+                                }
+                            } else {
+                                IconButton(onClick = browse) {
+                                    Icon(
+                                        Icons.Outlined.FolderOpen,
+                                        contentDescription = stringResource(R.string.server_admin_library_browse),
+                                    )
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -860,11 +912,11 @@ private fun LibraryFormScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    OutlinedTextField(
+                    AppFormTextField(
                         value = data.oneshotsDirectory,
                         onValueChange = { value -> onUpdate { it.copy(oneshotsDirectory = value) } },
                         singleLine = true,
-                        label = { Text(stringResource(R.string.server_admin_library_oneshots_directory)) },
+                        label = stringResource(R.string.server_admin_library_oneshots_directory),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
@@ -893,11 +945,11 @@ private fun LibraryFormScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
+                        AppFormTextField(
                             value = newExclusion,
                             onValueChange = { value -> newExclusion = value },
                             singleLine = true,
-                            label = { Text(stringResource(R.string.server_admin_library_exclusion_add)) },
+                            label = stringResource(R.string.server_admin_library_exclusion_add),
                             modifier = Modifier.weight(1f),
                         )
                         IconButton(
@@ -1047,6 +1099,66 @@ private fun DirectoryBrowseDialog(
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        AppModalDialog(onDismissRequest = onDismiss) {
+            Column(modifier = Modifier.heightIn(max = 520.dp).padding(bottom = 20.dp)) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.server_admin_library_browse_title),
+                    onDismiss = onDismiss,
+                )
+                Column(modifier = Modifier.weight(1f, fill = false).padding(horizontal = 16.dp)) {
+                    MiuixText(
+                        browse.path?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.server_admin_library_browse_root),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    val listing = browse.listing
+                    when {
+                        browse.loading -> MiuixPanelProgress(modifier = Modifier.padding(16.dp))
+                        listing == null -> MiuixText(stringResource(R.string.server_admin_action_failed))
+                        listing.directories.isEmpty() ->
+                            MiuixText(stringResource(R.string.server_admin_library_browse_empty))
+                        else -> LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                            listing.parent?.let { parent ->
+                                items(listOf(".." to parent)) { (label, path) ->
+                                    MiuixText(
+                                        label,
+                                        style = MiuixTheme.textStyles.body1,
+                                        modifier = Modifier.fillMaxWidth().clickable { onOpen(path) }.padding(vertical = 8.dp),
+                                    )
+                                }
+                            }
+                            items(listing.directories, key = { it.path }) { dir ->
+                                MiuixText(
+                                    dir.name,
+                                    style = MiuixTheme.textStyles.body1,
+                                    modifier = Modifier.fillMaxWidth().clickable { onOpen(dir.path) }.padding(vertical = 8.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    AppSecondaryButton(
+                        text = stringResource(R.string.common_cancel),
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                    )
+                    AppPrimaryButton(
+                        text = stringResource(R.string.server_admin_library_browse_pick),
+                        enabled = !browse.path.isNullOrBlank(),
+                        onClick = { browse.path?.takeIf { it.isNotBlank() }?.let(onPick) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.server_admin_library_browse_title)) },

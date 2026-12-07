@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
@@ -16,6 +17,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.PopupProperties
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Dropdown menu with a popup surface that stays visible on this app's monochrome palette.
@@ -52,6 +56,7 @@ fun KmDropdownMenu(
     border: BorderStroke? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -59,10 +64,12 @@ fun KmDropdownMenu(
         offset = offset,
         scrollState = scrollState,
         properties = properties,
-        shape = shape,
-        containerColor = containerColor,
-        tonalElevation = tonalElevation,
-        shadowElevation = shadowElevation,
+        // Keep the proven anchor/scroll implementation for arbitrary mixed menu content. Miuix
+        // supplies the surface and item visuals without ListPopupColumn's intrinsic-measure pass.
+        shape = if (miuix) RoundedCornerShape(16.dp) else shape,
+        containerColor = if (miuix) MiuixTheme.colorScheme.surfaceContainer else containerColor,
+        tonalElevation = if (miuix) 0.dp else tonalElevation,
+        shadowElevation = if (miuix) 12.dp else shadowElevation,
         border = border,
         content = content,
     )

@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -53,6 +55,15 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.HeatmapDay
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.settings.settingsBackIcon
+import com.kmworks.kmreader.ui.settings.SettingsScaffold
+import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Reading history stats (mirrors ServerReadingStatsView + ReadingPagesHeatmapView).
@@ -73,28 +84,26 @@ fun ReadingStatsScreen(
     val state by viewModel.uiState.collectAsState()
     var selectedDay by remember { mutableStateOf<HeatmapDay?>(null) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.stats_title)) },
-                navigationIcon = settingsBackIcon {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.common_back),
-                        )
-                    }
-                },
-                actions = {
-                    // Manual refresh (aligned with the iOS toolbar refresh button)
-                    IconButton(onClick = { viewModel.refresh() }) {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = stringResource(R.string.common_refresh),
-                        )
-                    }
-                },
-            )
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    SettingsScaffold(
+        title = stringResource(R.string.stats_title),
+        onBack = onBack,
+        actions = {
+            if (miuix) {
+                MiuixIconButton(onClick = { viewModel.refresh() }) {
+                    MiuixIcon(
+                        Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.common_refresh),
+                    )
+                }
+            } else {
+                IconButton(onClick = { viewModel.refresh() }) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.common_refresh),
+                    )
+                }
+            }
         },
     ) { padding ->
         if (state.unavailable) {
@@ -113,7 +122,7 @@ fun ReadingStatsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            return@Scaffold
+            return@SettingsScaffold
         }
         // Data not ready: loading / failure / no-session empty states (no sample fake data)
         val stats = state.summary
@@ -142,7 +151,7 @@ fun ReadingStatsScreen(
                     },
                 )
             }
-            return@Scaffold
+            return@SettingsScaffold
         }
         val maxPages = state.maxHeatmapPages
         LazyColumn(
@@ -367,8 +376,15 @@ private fun LibraryPicker(
         state.libraries.firstOrNull { it.id == id }?.name
     } ?: allLibraries
     Box {
-        TextButton(onClick = { open = true }) {
-            Text(stringResource(R.string.stats_library_label, label))
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            AppTextAction(
+                text = stringResource(R.string.stats_library_label, label),
+                onClick = { open = true },
+            )
+        } else {
+            TextButton(onClick = { open = true }) {
+                Text(stringResource(R.string.stats_library_label, label))
+            }
         }
         KmDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
@@ -399,12 +415,19 @@ private fun RangePicker(
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) {
-            Text(
-                stringResource(selected.labelRes),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            AppTextAction(
+                text = stringResource(selected.labelRes),
+                onClick = { open = true },
             )
+        } else {
+            TextButton(onClick = { open = true }) {
+                Text(
+                    stringResource(selected.labelRes),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         KmDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             ReadingStatsTimeRange.entries.forEach { range ->
@@ -421,16 +444,43 @@ private fun RangePicker(
 }
 
 @Composable
+private fun StatsCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixCard(
+            modifier = modifier,
+            cornerRadius = 12.dp,
+            insideMargin = PaddingValues(0.dp),
+            content = content,
+        )
+        return
+    }
+    Card(modifier = modifier, content = content)
+}
+
+@Composable
 private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier = modifier) {
+    StatsCard(modifier = modifier) {
         Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(value, style = MaterialTheme.typography.titleLarge)
+            if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+                MiuixText(
+                    label,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+                Spacer(Modifier.height(4.dp))
+                MiuixText(value, style = MiuixTheme.textStyles.main)
+            } else {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(value, style = MaterialTheme.typography.titleLarge)
+            }
         }
     }
 }
@@ -442,8 +492,12 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 @Composable
 private fun DonutChartCard(items: List<StatsItem>) {
     val total = items.sumOf { it.value }.coerceAtLeast(1)
-    val ringColor = MaterialTheme.colorScheme.onSurface
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val ringColor = if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    StatsCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -513,7 +567,7 @@ private fun BarChartCard(
     labels: List<String>,
 ) {
     val maxValue = values.maxOrNull()?.coerceAtLeast(1) ?: 1
-    Card(modifier = Modifier.fillMaxWidth()) {
+    StatsCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
                 modifier = Modifier
@@ -560,7 +614,7 @@ private fun BarChartCard(
 /** Top-N numbered list card (aligned with iOS topItemsSection: "index. name … value"). */
 @Composable
 private fun TopListCard(items: List<StatsItem>) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    StatsCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp)) {
             items.forEachIndexed { index, item ->
                 Row(
@@ -693,11 +747,19 @@ private fun StatsSectionTitle(title: String, trailing: (@Composable () -> Unit)?
             .padding(top = 24.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+            MiuixText(
+                title,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        } else {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.weight(1f))
         trailing?.invoke()
     }

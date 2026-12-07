@@ -46,6 +46,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 
 /**
  * Rows and section cards of the settings hub, styled after the iOS app's Settings form
@@ -105,14 +107,18 @@ internal data class SettingsGroup(
 private val BadgeSize = 29.dp
 private val BadgeIconSize = 17.dp
 private val BadgeCorner = 7.dp
-private val BadgeGap = 12.dp
-private val RowInset = 16.dp
-private val RowVerticalInset = 10.dp
-private val CardCorner = 16.dp
+internal val BadgeGap = 12.dp
+internal val RowInset = 16.dp
+internal val RowVerticalInset = 10.dp
+internal val CardCorner = 16.dp
 
 /** Rounded card holding [group]'s rows under the section label. */
 @Composable
 internal fun SettingsGroupCard(group: SettingsGroup, modifier: Modifier = Modifier) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsGroupCard(group, modifier)
+        return
+    }
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = group.title,
@@ -234,7 +240,7 @@ private fun SettingsValueText(value: String, dot: Boolean) {
 }
 
 @Composable
-private fun SettingsIconBadge(icon: ImageVector, accent: SettingsAccent) {
+internal fun SettingsIconBadge(icon: ImageVector, accent: SettingsAccent) {
     Box(
         modifier = Modifier
             .size(BadgeSize)
@@ -265,6 +271,10 @@ internal fun SettingsSection(
     footer: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsSection(modifier, title, footer, content)
+        return
+    }
     Column(modifier = modifier.fillMaxWidth()) {
         if (!title.isNullOrEmpty()) {
             Text(
@@ -294,6 +304,10 @@ internal fun SettingsSection(
 /** Hairline between the rows of a [SettingsSection]. */
 @Composable
 internal fun SettingsRowDivider() {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        // Miuix preference cards separate entries by spacing and typography, not hairlines.
+        return
+    }
     HorizontalDivider(
         modifier = Modifier.padding(horizontal = RowInset),
         thickness = 1.dp,
@@ -311,6 +325,10 @@ internal fun SettingsSwitchRow(
     icon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsSwitchRow(title, checked, onCheckedChange, subtitle, icon, enabled)
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -345,6 +363,10 @@ internal fun SettingsMenuRow(
     icon: ImageVector? = null,
     badge: String? = null,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsMenuRow(title, value, onClick, subtitle, icon, badge)
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -397,6 +419,10 @@ internal fun <T> SettingsPickerRow(
     subtitle: String? = null,
     icon: ImageVector? = null,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsPickerRow(title, selectedLabel, options, onSelect, subtitle, icon)
+        return
+    }
     var expanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
@@ -468,6 +494,10 @@ internal fun SettingsValueRow(
     value: String,
     icon: ImageVector? = null,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsValueRow(title, value, icon)
+        return
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -504,6 +534,10 @@ internal fun SettingsSliderRow(
     valueLabel: String,
     onValueChange: (Float) -> Unit,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsSliderRow(title, value, valueRange, steps, valueLabel, onValueChange)
+        return
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -539,6 +573,10 @@ internal fun SettingsDangerRow(
     icon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixSettingsDangerRow(text, onClick, icon, enabled)
+        return
+    }
     val color = if (enabled) MaterialTheme.colorScheme.error
     else MaterialTheme.colorScheme.error.copy(alpha = 0.38f)
     Row(

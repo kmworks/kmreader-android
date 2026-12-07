@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -56,6 +57,15 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.tracker.TrackerRepository
 import com.kmworks.kmreader.data.Series
+import com.kmworks.kmreader.ui.components.MiuixPanelHeader
+import com.kmworks.kmreader.ui.components.MiuixPanelProgress
+import com.kmworks.kmreader.ui.theme.AppUiStyle
+import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import top.yukonga.miuix.kmp.basic.Card as MiuixCard
+import top.yukonga.miuix.kmp.basic.HorizontalDivider as MiuixHorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import top.yukonga.miuix.kmp.basic.Text as MiuixText
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.async
@@ -78,16 +88,24 @@ fun ProviderLogo(provider: TrackerProvider, modifier: Modifier = Modifier) {
                 .clip(CircleShape),
         )
     } else {
+        val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
         Box(
             modifier = modifier
                 .size(22.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                .background(
+                    if (miuix) MiuixTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    CircleShape,
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                provider.displayName.take(1),
-                style = MaterialTheme.typography.labelSmall,
-            )
+            if (miuix) {
+                MiuixText(provider.displayName.take(1), style = MiuixTheme.textStyles.body2)
+            } else {
+                Text(
+                    provider.displayName.take(1),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
         }
     }
 }
@@ -105,13 +123,23 @@ fun TrackerSection(
     links: List<TrackerLink> = emptyList(),
     onManage: () -> Unit,
 ) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
-        Text(
-            stringResource(R.string.tracker_trackers_title),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
+        if (miuix) {
+            MiuixText(
+                stringResource(R.string.tracker_trackers_title),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        } else {
+            Text(
+                stringResource(R.string.tracker_trackers_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -120,7 +148,7 @@ fun TrackerSection(
                 Surface(
                     onClick = onManage,
                     shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = if (miuix) MiuixTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -129,27 +157,40 @@ fun TrackerSection(
                         ProviderLogo(link.provider)
                         Spacer(Modifier.width(6.dp))
                         Column {
-                            Text(
-                                link.provider.displayName,
-                                style = MaterialTheme.typography.labelMedium,
-                            )
+                            if (miuix) {
+                                MiuixText(link.provider.displayName, style = MiuixTheme.textStyles.body2)
+                            } else {
+                                Text(
+                                    link.provider.displayName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
                             val statusLabel = stringResource(link.remoteStatus.labelRes)
                             val progressText = link.lastReadChapter?.let { ch ->
                                 link.totalChapters?.let { total ->
                                     stringResource(R.string.tracker_chapter_of_total, ch.toInt(), total)
                                 } ?: stringResource(R.string.tracker_chapter_label, ch.toInt())
                             }
-                            Text(
-                                buildString {
-                                    append(statusLabel)
-                                    progressText?.let {
-                                        append(" · ")
-                                        append(it)
-                                    }
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            val progressLabel = buildString {
+                                append(statusLabel)
+                                progressText?.let {
+                                    append(" · ")
+                                    append(it)
+                                }
+                            }
+                            if (miuix) {
+                                MiuixText(
+                                    progressLabel,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                )
+                            } else {
+                                Text(
+                                    progressLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -158,24 +199,41 @@ fun TrackerSection(
                 Surface(
                     onClick = onManage,
                     shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surface,
+                    color = if (miuix) MiuixTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (miuix) {
+                            MiuixIcon(
+                                Icons.Filled.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Filled.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Spacer(Modifier.width(4.dp))
-                        Text(
-                            stringResource(R.string.tracker_add_tracker),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (miuix) {
+                            MiuixText(
+                                stringResource(R.string.tracker_add_tracker),
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        } else {
+                            Text(
+                                stringResource(R.string.tracker_add_tracker),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -202,27 +260,35 @@ fun TrackerSeriesSheet(
     val supported by viewModel.supported.collectAsStateWithLifecycle()
     var editingProvider by remember { mutableStateOf<TrackerProvider?>(null) }
 
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     AppModalDialog(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(bottom = 28.dp)) {
             // Fixed header (aligned with the iOS SheetView navigation bar title)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 20.dp, end = 8.dp),
-            ) {
-                Text(
-                    stringResource(R.string.tracker_trackers_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
+            if (miuix) {
+                MiuixPanelHeader(
+                    title = stringResource(R.string.tracker_trackers_title),
+                    onDismiss = onDismiss,
                 )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 20.dp, end = 8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.tracker_trackers_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
+                    }
                 }
             }
 
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = if (miuix) 16.dp else 20.dp),
             ) {
                 item { TrackerSheetSectionTitle(stringResource(R.string.tracker_linked_trackers)) }
                 item {
@@ -236,10 +302,14 @@ fun TrackerSeriesSheet(
                                         .padding(vertical = 16.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                    )
+                                    if (miuix) {
+                                        MiuixPanelProgress()
+                                    } else {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    }
                                 }
                             }
                             links.orEmpty().isEmpty() -> TrackerSheetInfoRow(stringResource(R.string.tracker_no_linked))
@@ -249,10 +319,14 @@ fun TrackerSeriesSheet(
                                     onClick = { editingProvider = link.provider },
                                 )
                                 if (index < links.orEmpty().lastIndex) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant
-                                            .copy(alpha = 0.6f),
-                                    )
+                                    if (miuix) {
+                                        MiuixHorizontalDivider()
+                                    } else {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                                .copy(alpha = 0.6f),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -271,31 +345,55 @@ fun TrackerSeriesSheet(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { editingProvider = provider }
-                                        .padding(vertical = 10.dp),
+                                        .padding(
+                                            horizontal = if (miuix) 16.dp else 0.dp,
+                                            vertical = 10.dp,
+                                        ),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     ProviderLogo(provider)
                                     Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        provider.displayName,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Icon(
-                                        Icons.Filled.Add,
-                                        contentDescription = stringResource(
-                                            R.string.tracker_link_provider,
+                                    if (miuix) {
+                                        MiuixText(
                                             provider.displayName,
-                                        ),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                            style = MiuixTheme.textStyles.body1,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        MiuixIcon(
+                                            Icons.Filled.Add,
+                                            contentDescription = stringResource(
+                                                R.string.tracker_link_provider,
+                                                provider.displayName,
+                                            ),
+                                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    } else {
+                                        Text(
+                                            provider.displayName,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Icon(
+                                            Icons.Filled.Add,
+                                            contentDescription = stringResource(
+                                                R.string.tracker_link_provider,
+                                                provider.displayName,
+                                            ),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                                 if (index < unlinked.lastIndex) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant
-                                            .copy(alpha = 0.6f),
-                                    )
+                                    if (miuix) {
+                                        MiuixHorizontalDivider()
+                                    } else {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                                .copy(alpha = 0.6f),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -303,12 +401,21 @@ fun TrackerSeriesSheet(
                 }
 
                 item {
-                    Text(
-                        stringResource(R.string.tracker_series_sheet_footer),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 16.dp),
-                    )
+                    if (miuix) {
+                        MiuixText(
+                            stringResource(R.string.tracker_series_sheet_footer),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(start = 4.dp, top = 16.dp),
+                        )
+                    } else {
+                        Text(
+                            stringResource(R.string.tracker_series_sheet_footer),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 16.dp),
+                        )
+                    }
                 }
             }
         }
@@ -332,52 +439,85 @@ fun TrackerSeriesSheet(
 
 @Composable
 private fun TrackerLinkRow(link: TrackerLink, onClick: () -> Unit) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(horizontal = if (miuix) 16.dp else 0.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ProviderLogo(link.provider)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                link.provider.displayName,
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            if (miuix) {
+                MiuixText(link.provider.displayName, style = MiuixTheme.textStyles.body1)
+            } else {
+                Text(
+                    link.provider.displayName,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
             val progressText = link.lastReadChapter?.let { ch ->
                 link.totalChapters?.let { total ->
                     stringResource(R.string.tracker_chapter_of_total, ch.toInt(), total)
                 } ?: stringResource(R.string.tracker_chapter_label, ch.toInt())
             }
-            Text(
-                buildString {
-                    append(link.title)
-                    append(" · #")
-                    append(link.trackId)
-                    progressText?.let {
-                        append(" · ")
-                        append(it)
-                    }
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            val summary = buildString {
+                append(link.title)
+                append(" · #")
+                append(link.trackId)
+                progressText?.let {
+                    append(" · ")
+                    append(it)
+                }
+            }
+            if (miuix) {
+                MiuixText(
+                    summary,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (miuix) {
+            MiuixIcon(
+                Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+        } else {
+            Icon(
+                Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Icon(
-            Icons.Filled.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 
 /** Grouped card inside the sheet (aligned with iOS inset-grouped); colored one step above the sheet background or it would be invisible. */
 @Composable
 private fun TrackerGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            insideMargin = PaddingValues(0.dp),
+            content = content,
+        )
+        return
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -392,6 +532,15 @@ private fun TrackerGroupCard(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun TrackerSheetSectionTitle(title: String) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            title,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 4.dp, top = 16.dp, bottom = 8.dp),
+        )
+        return
+    }
     Text(
         title,
         style = MaterialTheme.typography.titleSmall,
@@ -402,6 +551,15 @@ private fun TrackerSheetSectionTitle(title: String) {
 
 @Composable
 private fun TrackerSheetInfoRow(text: String) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text,
+            style = MiuixTheme.textStyles.body1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+        return
+    }
     Text(
         text,
         style = MaterialTheme.typography.bodyMedium,
