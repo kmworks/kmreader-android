@@ -41,7 +41,6 @@ import com.kmworks.kmreader.core.data.SmartListRepository
 import com.kmworks.kmreader.core.data.SmartListShareTargetDto
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.ui.components.AppModalDialog
-import com.kmworks.kmreader.ui.components.AppChoiceChip
 import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
@@ -52,6 +51,7 @@ import com.kmworks.kmreader.ui.theme.AppUiStyle
 import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.preference.CheckboxPreference as MiuixCheckboxPreference
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -252,18 +252,13 @@ fun SmartListShareSheet(
                                             modifier = Modifier.padding(16.dp),
                                         )
                                     } else {
-                                        FlowRow(
-                                            modifier = Modifier.padding(12.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            state.targets.forEach { target ->
-                                                AppChoiceChip(
-                                                    label = target.email.ifBlank { target.id },
-                                                    selected = target.id in state.selected,
-                                                    onClick = { viewModel.toggleTarget(target.id) },
-                                                )
-                                            }
+                                        state.targets.forEach { target ->
+                                            MiuixCheckboxPreference(
+                                                title = target.email.ifBlank { target.id },
+                                                checked = target.id in state.selected,
+                                                onCheckedChange = { viewModel.toggleTarget(target.id) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
                                         }
                                     }
                                 }

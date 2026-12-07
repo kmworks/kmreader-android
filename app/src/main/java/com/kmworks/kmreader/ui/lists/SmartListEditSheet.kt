@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -71,6 +70,7 @@ import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.preference.CheckboxPreference as MiuixCheckboxPreference
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -302,31 +302,35 @@ fun SmartListEditSheet(
                     }
                 } else {
                     valueSuggestions.libraries.forEach { library ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedLibraryIds = if (library.id in selectedLibraryIds) {
-                                        selectedLibraryIds - library.id
-                                    } else {
+                        val selected = library.id in selectedLibraryIds
+                        if (miuix) {
+                            MiuixCheckboxPreference(
+                                title = library.name,
+                                checked = selected,
+                                onCheckedChange = { checked ->
+                                    selectedLibraryIds = if (checked) {
                                         selectedLibraryIds + library.id
+                                    } else {
+                                        selectedLibraryIds - library.id
                                     }
-                                }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppCheckbox(
-                                checked = library.id in selectedLibraryIds,
-                                onCheckedChange = null,
-                                modifier = if (miuix) Modifier.size(18.dp) else Modifier,
+                                },
+                                modifier = Modifier.fillMaxWidth(),
                             )
-                            if (miuix) {
-                                MiuixText(
-                                    text = library.name,
-                                    style = MiuixTheme.textStyles.body1,
-                                    modifier = Modifier.padding(start = 8.dp),
-                                )
-                            } else {
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedLibraryIds = if (selected) {
+                                            selectedLibraryIds - library.id
+                                        } else {
+                                            selectedLibraryIds + library.id
+                                        }
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AppCheckbox(checked = selected, onCheckedChange = null)
                                 Text(
                                     text = library.name,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -409,31 +413,34 @@ fun SmartListEditSheet(
                     } else {
                         valueSuggestions.shareTargets.forEach { target ->
                             val selected = target.id in selectedShareUserIds
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        selectedShareUserIds = if (selected) {
-                                            selectedShareUserIds - target.id
-                                        } else {
-                                            selectedShareUserIds + target.id
-                                        }
-                                    }
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AppCheckbox(
+                            if (miuix) {
+                                MiuixCheckboxPreference(
+                                    title = target.email.ifBlank { target.id },
                                     checked = selected,
-                                    onCheckedChange = null,
-                                    modifier = if (miuix) Modifier.size(18.dp) else Modifier,
+                                    onCheckedChange = { checked ->
+                                        selectedShareUserIds = if (checked) {
+                                            selectedShareUserIds + target.id
+                                        } else {
+                                            selectedShareUserIds - target.id
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
-                                if (miuix) {
-                                    MiuixText(
-                                        text = target.email.ifBlank { target.id },
-                                        style = MiuixTheme.textStyles.body1,
-                                        modifier = Modifier.padding(start = 8.dp),
-                                    )
-                                } else {
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedShareUserIds = if (selected) {
+                                                selectedShareUserIds - target.id
+                                            } else {
+                                                selectedShareUserIds + target.id
+                                            }
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AppCheckbox(checked = selected, onCheckedChange = null)
                                     Text(
                                         text = target.email.ifBlank { target.id },
                                         style = MaterialTheme.typography.bodyMedium,
