@@ -82,6 +82,8 @@ import com.kmworks.kmreader.ui.components.resolveLibraryScopeIds
 import com.kmworks.kmreader.ui.components.BookGridCard
 import com.kmworks.kmreader.ui.components.BookListRow
 import com.kmworks.kmreader.ui.components.GlassActionButton
+import com.kmworks.kmreader.ui.components.GlassFilterButton
+import com.kmworks.kmreader.ui.components.activeFilterLabels
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
 import com.kmworks.kmreader.ui.components.BrowseSortChip
@@ -507,9 +509,14 @@ fun LibraryScreen(
                         )
                     }
                 }
-                GlassActionButton(onClick = { showOptionsSheet = true }, hazeState = hazeState) {
-                    Icon(Icons.Filled.FilterList, contentDescription = stringResource(R.string.browse_filter))
-                }
+                GlassFilterButton(
+                    onClick = { showOptionsSheet = true },
+                    hazeState = hazeState,
+                    activeCount = when (contentType) {
+                        LibraryContentType.Series -> state.seriesBrowseOptions
+                        LibraryContentType.Books -> state.booksBrowseOptions
+                    }.activeFilterLabels(browseContentType).size,
+                )
             },
         )
         SnackbarHost(

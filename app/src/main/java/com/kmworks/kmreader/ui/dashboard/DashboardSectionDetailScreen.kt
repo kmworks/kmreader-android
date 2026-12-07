@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.kmworks.kmreader.ui.components.GlassActionButton
+import com.kmworks.kmreader.ui.components.GlassFilterButton
+import com.kmworks.kmreader.ui.components.activeFilterLabels
 import com.kmworks.kmreader.ui.components.libraryScopeIcon
 import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
@@ -262,9 +264,11 @@ fun DashboardSectionDetailScreen(
                             )
                         }
                     }
-                    GlassActionButton(onClick = { showOptions = true }, hazeState = barHazeState) {
-                        Icon(Icons.Filled.FilterList, contentDescription = stringResource(R.string.browse_filter))
-                    }
+                    GlassFilterButton(
+                        onClick = { showOptions = true },
+                        hazeState = barHazeState,
+                        activeCount = options.activeFilterLabels(sectionContentType).size,
+                    )
                 },
             )
             val books = items.filterIsInstance<Book>()

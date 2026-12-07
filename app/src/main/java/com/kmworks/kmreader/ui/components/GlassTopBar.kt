@@ -3,7 +3,6 @@ package com.kmworks.kmreader.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyListState
@@ -24,7 +23,11 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -50,6 +53,7 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -58,6 +62,7 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.ui.theme.AppUiStyle
 import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -158,6 +163,26 @@ fun GlassActionButton(
                 .border(0.5.dp, LocalContentColor.current.copy(alpha = 0.12f), CircleShape),
         )
         IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp), content = content)
+    }
+}
+
+/** Filter action switching between outlined and filled funnel icons, with an accessible active count. */
+@Composable
+fun GlassFilterButton(
+    onClick: () -> Unit,
+    hazeState: HazeState?,
+    activeCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    GlassActionButton(onClick = onClick, hazeState = hazeState, modifier = modifier) {
+        Icon(
+            imageVector = if (activeCount > 0) Icons.Filled.FilterAlt else Icons.Outlined.FilterAlt,
+            contentDescription = if (activeCount > 0) {
+                stringResource(R.string.browse_filter_count, activeCount)
+            } else {
+                stringResource(R.string.browse_filter)
+            },
+        )
     }
 }
 
