@@ -3,6 +3,7 @@ package com.kmworks.kmreader.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyListState
@@ -133,7 +134,7 @@ fun GlassActionButton(
     val backdrop = hazeState?.let { state ->
         LocalMiuixBackdropRegistry.current?.backdrops?.get(state)
     }
-    val surface = glassSurfaceColor()
+    val surface = MaterialTheme.colorScheme.surfaceContainerHigh
     val blurStyle = rememberGlassBlurStyle()
     Box(modifier = modifier.size(48.dp), contentAlignment = Alignment.Center) {
         Box(
@@ -295,6 +296,7 @@ fun GlassTopBar(
     hazeState: HazeState? = null,
     showTitle: Boolean = true,
     largeTitle: Boolean = false,
+    titleVisible: Boolean = true,
     navigationIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -330,16 +332,16 @@ fun GlassTopBar(
                     navigationIcon()
                 }
                 if (showTitle) {
-                    Text(
-                        text = title,
-                        style = if (largeTitle) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
-                        color = contentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(start = if (navigationIcon == null) 16.dp else 0.dp, end = 4.dp),
-                    )
+                    AnimatedVisibility(visible = titleVisible, modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = if (largeTitle) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = if (navigationIcon == null) 16.dp else 0.dp, end = 4.dp),
+                        )
+                    }
                 } else {
                     Box(modifier = Modifier.weight(1f))
                 }

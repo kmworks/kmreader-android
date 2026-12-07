@@ -190,7 +190,7 @@ fun DashboardSectionDetailScreen(
                     // three-way layout cycle (list/grid/largeGrid)
                     GlassActionButton(onClick = { setLayout(layout.next) }, hazeState = barHazeState) {
                         Icon(
-                            Icons.Filled.GridView,
+                            layout.icon,
                             contentDescription = stringResource(
                                 R.string.dashboard_layout,
                                 stringResource(layout.labelRes),

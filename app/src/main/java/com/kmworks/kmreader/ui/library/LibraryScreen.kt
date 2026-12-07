@@ -30,9 +30,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -170,7 +168,6 @@ fun LibraryScreen(
     val layout = if (contentType == LibraryContentType.Series) seriesLayout else booksLayout
     val setLayout = if (contentType == LibraryContentType.Series) setSeriesLayout else setBooksLayout
     var scopeMenuOpen by remember { mutableStateOf(false) }
-    var moreMenuOpen by remember { mutableStateOf(false) }
     var showPinSheet by remember { mutableStateOf(false) }
     // Target of the "Add to Collection/Read List" sheet
     var addTarget by remember { mutableStateOf<Any?>(null) }
@@ -439,10 +436,11 @@ fun LibraryScreen(
             sheetVisible = false,
             hazeState = hazeState,
             largeTitle = true,
+            titleVisible = !(seriesGridState.hasScrolled() || booksGridState.hasScrolled() || seriesListState.hasScrolled() || booksListState.hasScrolled()),
             // Only a pushed list (a metadata-chip jump) leaves somewhere: the tab root has no predecessor.
             navigationIcon = onBack?.let { back ->
                 {
-                    IconButton(onClick = back) {
+                    GlassActionButton(onClick = back, hazeState = hazeState) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.common_back),
@@ -506,33 +504,11 @@ fun LibraryScreen(
                         )
                     }
                 }
-                Box {
-                    GlassActionButton(onClick = { moreMenuOpen = true }, hazeState = hazeState) {
-                        Icon(Icons.Filled.MoreHoriz, contentDescription = stringResource(R.string.common_more))
-                    }
-                    KmDropdownMenu(
-                        expanded = moreMenuOpen,
-                        onDismissRequest = { moreMenuOpen = false },
-                    ) {
-                        BrowseLayout.entries.forEach { option ->
-                            AppMenuItem(
-                                text = stringResource(option.labelRes),
-                                leadingIcon = { Icon(option.icon, contentDescription = null) },
-                                onClick = {
-                                    setLayout(option)
-                                    moreMenuOpen = false
-                                },
-                            )
-                        }
-                        AppMenuItem(
-                            text = stringResource(R.string.browse_filter),
-                            leadingIcon = { Icon(Icons.Filled.FilterList, contentDescription = null) },
-                            onClick = {
-                                moreMenuOpen = false
-                                showOptionsSheet = true
-                            },
-                        )
-                    }
+                GlassActionButton(onClick = { setLayout(layout.next) }, hazeState = hazeState) {
+                    Icon(layout.icon, contentDescription = stringResource(layout.labelRes))
+                }
+                GlassActionButton(onClick = { showOptionsSheet = true }, hazeState = hazeState) {
+                    Icon(Icons.Filled.FilterList, contentDescription = stringResource(R.string.browse_filter))
                 }
             },
         )

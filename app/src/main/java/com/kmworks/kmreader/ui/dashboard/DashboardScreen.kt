@@ -151,6 +151,7 @@ fun DashboardScreen(
             sheetVisible = false,
             hazeState = hazeState,
             largeTitle = true,
+            titleVisible = !pageListState.hasScrolled(),
             actions = {
                 // Visibility-scope switch matching the library/list pages: text button + dropdown
                 Box {

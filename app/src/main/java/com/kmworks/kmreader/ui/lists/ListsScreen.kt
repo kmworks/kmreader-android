@@ -718,6 +718,7 @@ private fun ListsTabBody(
             sheetVisible = false,
             hazeState = hazeState,
             largeTitle = true,
+            titleVisible = !pageListState.hasScrolled(),
             actions = {
                 // New Smart List (kmrs capability): the strip hides itself when there are none, so the
                 // tab needs its own entry instead of relying on the group page being reachable.

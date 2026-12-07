@@ -152,6 +152,7 @@ fun OfflineScreen(
             sheetVisible = false,
             hazeState = hazeState,
             largeTitle = true,
+            titleVisible = !sheetVisible,
             actions = {
                 // Library scope (mirrors LibraryScopeMenu): real library list filtering queue and downloads
                 Box {
