@@ -1,5 +1,9 @@
 package com.kmworks.kmreader.ui.components
 
+import android.graphics.BlurMaskFilter
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -42,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -49,10 +54,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -65,6 +74,7 @@ import dev.chrisbanes.haze.hazeSource
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.ui.theme.AppUiStyle
 import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
@@ -145,6 +155,7 @@ fun GlassActionButton(
         Box(
             modifier = Modifier
                 .size(40.dp)
+                .glassOuterShadow(shape = CircleShape, blurRadius = 3.dp, offsetY = 1.dp, alpha = 0.12f)
                 .then(
                     when {
                         backdrop != null -> Modifier.textureBlur(
@@ -190,6 +201,65 @@ fun GlassFilterButton(
             },
         )
     }
+}
+
+/**
+ * Draws a soft shadow outside a glass shape without leaving a grey copy underneath its translucent
+ * interior. A normal elevation shadow is painted behind the whole Surface and becomes visible through
+ * the glass; this offscreen pass clears the shape itself and leaves only the outer falloff.
+ */
+internal fun Modifier.glassOuterShadow(
+    shape: Shape,
+    blurRadius: Dp,
+    offsetY: Dp,
+    alpha: Float,
+): Modifier = drawBehind {
+    if (size.width <= 0f || size.height <= 0f || blurRadius <= 0.dp || alpha <= 0f) return@drawBehind
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val blurPx = blurRadius.toPx()
+    val dy = offsetY.toPx()
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK
+        this.alpha = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
+        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+    }
+    drawIntoCanvas { canvas ->
+        val nativeCanvas = canvas.nativeCanvas
+        val spread = blurPx * 4f + kotlin.math.abs(dy)
+        val saveCount = nativeCanvas.saveLayer(
+            RectF(-spread, -spread, size.width + spread, size.height + spread),
+            null,
+        )
+        drawGlassShadowOutline(nativeCanvas, outline, paint, dy)
+        paint.maskFilter = null
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        drawGlassShadowOutline(nativeCanvas, outline, paint, 0f)
+        nativeCanvas.restoreToCount(saveCount)
+    }
+}
+
+private fun drawGlassShadowOutline(
+    canvas: android.graphics.Canvas,
+    outline: Outline,
+    paint: android.graphics.Paint,
+    offsetY: Float,
+) {
+    canvas.save()
+    canvas.translate(0f, offsetY)
+    when (outline) {
+        is Outline.Rectangle -> canvas.drawRect(outline.rect.left, outline.rect.top, outline.rect.right, outline.rect.bottom, paint)
+        is Outline.Rounded -> canvas.drawRoundRect(
+            outline.roundRect.left,
+            outline.roundRect.top,
+            outline.roundRect.right,
+            outline.roundRect.bottom,
+            outline.roundRect.topLeftCornerRadius.x,
+            outline.roundRect.topLeftCornerRadius.y,
+            paint,
+        )
+        is Outline.Generic -> canvas.drawPath(outline.path.asAndroidPath(), paint)
+    }
+    canvas.restore()
 }
 
 /** Status bar inset the bar paints under on edge-to-edge screens. */

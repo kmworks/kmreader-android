@@ -84,6 +84,7 @@ import com.kmworks.kmreader.ui.browse.BrowseScreen
 import com.kmworks.kmreader.ui.components.AppTab
 import com.kmworks.kmreader.ui.components.LocalDownloadedIndex
 import com.kmworks.kmreader.ui.components.LocalMiuixBackdropRegistry
+import com.kmworks.kmreader.ui.components.glassOuterShadow
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
 import com.kmworks.kmreader.ui.components.OfflineIndicator
 import com.kmworks.kmreader.ui.dashboard.DashboardScreen
@@ -1113,6 +1114,11 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBack
     } else {
         null
     }
+    Box(
+        modifier = Modifier
+            .widthIn(max = 400.dp)
+            .glassOuterShadow(shape = CircleShape, blurRadius = 6.dp, offsetY = 2.dp, alpha = 0.1f),
+    ) {
     Surface(
         shape = CircleShape,
         color = if (miuix) {
@@ -1122,8 +1128,8 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBack
                 alpha = if (navBackdrop != null) 0.62f else 0.94f,
             )
         },
-        tonalElevation = if (navBackdrop != null) 0.dp else 3.dp,
-        shadowElevation = if (navBackdrop != null) 0.dp else 10.dp,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         border = BorderStroke(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
@@ -1210,5 +1216,6 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBack
                 }
             }
         }
+    }
     }
 }
