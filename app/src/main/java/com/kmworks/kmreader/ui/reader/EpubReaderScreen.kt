@@ -2250,39 +2250,45 @@ private fun RealEpubReader(
                         // Total-progress scrubber (the old bottom bar's slider lives in the panel
                         // now, so the reading surface stays chrome-free)
                         val progress = scrub ?: state.totalProgression
-                        AppSlider(
-                            value = progress,
-                            onValueChange = { scrub = it },
-                            onValueChangeFinished = {
-                                val fraction = scrub
-                                if (fraction != null) {
-                                    // A seek inside the current chapter comes back as a fraction to
-                                    // scroll the live page with; a chapter switch is already queued
-                                    // in the reader state.
-                                    val live = viewModel.seekTo(fraction)
-                                    if (live != null) {
-                                        webView?.evaluateJavascript(
-                                            "window.__kmScrollToFraction($live)",
-                                            null,
-                                        )
+                        Box(modifier = Modifier.width(240.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .shadow(chromeSurface.shadowElevation, RoundedCornerShape(22.dp))
+                                    .readerGlassBlur(activeReaderGlassBackdrop, RoundedCornerShape(22.dp))
+                                    .background(
+                                        readerGlassTint(chromeSurface.background, activeReaderGlassBackdrop),
+                                        RoundedCornerShape(22.dp),
+                                    ),
+                            )
+                            AppSlider(
+                                value = progress,
+                                onValueChange = { scrub = it },
+                                onValueChangeFinished = {
+                                    val fraction = scrub
+                                    if (fraction != null) {
+                                        // A seek inside the current chapter comes back as a fraction to
+                                        // scroll the live page with; a chapter switch is already queued
+                                        // in the reader state.
+                                        val live = viewModel.seekTo(fraction)
+                                        if (live != null) {
+                                            webView?.evaluateJavascript(
+                                                "window.__kmScrollToFraction($live)",
+                                                null,
+                                            )
+                                        }
                                     }
-                                }
-                                scrub = null
-                            },
-                            valueRange = 0f..1f,
-                            thumbColor = pageContent,
-                            activeTrackColor = pageContent,
-                            inactiveTrackColor = pageContent.copy(alpha = 0.3f),
-                            modifier = Modifier
-                                .width(240.dp)
-                                .shadow(chromeSurface.shadowElevation, RoundedCornerShape(22.dp))
-                                .readerGlassBlur(activeReaderGlassBackdrop, RoundedCornerShape(22.dp))
-                                .background(
-                                    readerGlassTint(chromeSurface.background, activeReaderGlassBackdrop),
-                                    RoundedCornerShape(22.dp),
-                                )
-                                .padding(horizontal = 12.dp),
-                        )
+                                    scrub = null
+                                },
+                                valueRange = 0f..1f,
+                                thumbColor = pageContent,
+                                activeTrackColor = pageContent,
+                                inactiveTrackColor = pageContent.copy(alpha = 0.3f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp),
+                            )
+                        }
                         QuickActionCapsule(
                             // The contents capsule doubles as the progress readout (mirrors the
                             // iOS "Contents · 42.3%")
