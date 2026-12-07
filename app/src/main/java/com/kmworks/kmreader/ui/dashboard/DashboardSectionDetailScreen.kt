@@ -75,7 +75,6 @@ import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.BookGridCard
 import com.kmworks.kmreader.ui.components.resolveLibraryScopeIds
 import com.kmworks.kmreader.ui.components.BookListRow
-import com.kmworks.kmreader.ui.components.BrowseFilterButton
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.ContextMenuItem
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
@@ -263,11 +262,9 @@ fun DashboardSectionDetailScreen(
                             )
                         }
                     }
-                    BrowseFilterButton(
-                        options = options,
-                        contentType = sectionContentType,
-                        onClick = { showOptions = true },
-                    )
+                    GlassActionButton(onClick = { showOptions = true }, hazeState = barHazeState) {
+                        Icon(Icons.Filled.FilterList, contentDescription = stringResource(R.string.browse_filter))
+                    }
                 },
             )
             val books = items.filterIsInstance<Book>()

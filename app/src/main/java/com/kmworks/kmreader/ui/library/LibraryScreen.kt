@@ -449,6 +449,9 @@ fun LibraryScreen(
                 }
             },
             actions = {
+                GlassActionButton(onClick = { setLayout(layout.next) }, hazeState = hazeState) {
+                    Icon(layout.icon, contentDescription = stringResource(layout.labelRes))
+                }
                 // The menu must live inside the same Box as its anchor button: a DropdownMenu placed directly in
                 // the actions Row anchors its popup to that full-width Row and opens against the screen's left edge.
                 Box {
@@ -503,9 +506,6 @@ fun LibraryScreen(
                             },
                         )
                     }
-                }
-                GlassActionButton(onClick = { setLayout(layout.next) }, hazeState = hazeState) {
-                    Icon(layout.icon, contentDescription = stringResource(layout.labelRes))
                 }
                 GlassActionButton(onClick = { showOptionsSheet = true }, hazeState = hazeState) {
                     Icon(Icons.Filled.FilterList, contentDescription = stringResource(R.string.browse_filter))

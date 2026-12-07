@@ -3,7 +3,7 @@ package com.kmworks.kmreader.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyListState
@@ -332,14 +332,20 @@ fun GlassTopBar(
                     navigationIcon()
                 }
                 if (showTitle) {
-                    AnimatedVisibility(visible = titleVisible, modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        val titleAlpha by animateFloatAsState(
+                            targetValue = if (titleVisible) 1f else 0f,
+                            label = "glassTitleAlpha",
+                        )
                         Text(
                             text = title,
                             style = if (largeTitle) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
                             color = contentColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = if (navigationIcon == null) 16.dp else 0.dp, end = 4.dp),
+                            modifier = Modifier
+                                .graphicsLayer { alpha = titleAlpha }
+                                .padding(start = if (navigationIcon == null) 16.dp else 0.dp, end = 4.dp),
                         )
                     }
                 } else {

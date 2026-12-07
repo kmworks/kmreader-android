@@ -273,6 +273,12 @@ fun BrowseScreen(
             titleVisible = !(resultsGridState.hasScrolled() || groupedListState.hasScrolled()),
             modifier = Modifier.zIndex(1f),
             actions = {
+                GlassActionButton(
+                    onClick = { setResultsLayout(resultsLayout.next) },
+                    hazeState = hazeState,
+                ) {
+                    Icon(resultsLayout.icon, contentDescription = stringResource(resultsLayout.labelRes))
+                }
                 // Same visibility-scope switch as the library/list pages: text button + dropdown
                 Box {
                     GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
@@ -327,12 +333,6 @@ fun BrowseScreen(
                             },
                         )
                     }
-                }
-                GlassActionButton(
-                    onClick = { setResultsLayout(resultsLayout.next) },
-                    hazeState = hazeState,
-                ) {
-                    Icon(resultsLayout.icon, contentDescription = stringResource(resultsLayout.labelRes))
                 }
             },
         )
