@@ -131,6 +131,9 @@ import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -499,7 +502,13 @@ fun AppRoot(
                 // Keep each tab's remembered state (scroll positions, drafts) alive across tab switches:
                 // without a per-tab SaveableStateProvider the leaving page drops out of composition and its
                 // rememberSaveable state (the lazy list/grid scroll offsets included) is discarded.
+                val tabBackdropBackground = MaterialTheme.colorScheme.background
+                val tabBackdrop = rememberLayerBackdrop {
+                    drawRect(tabBackdropBackground)
+                    drawContent()
+                }
                 val tabStateHolder = rememberSaveableStateHolder()
+                Box(modifier = Modifier.fillMaxSize().layerBackdrop(tabBackdrop)) {
                 tabStateHolder.SaveableStateProvider(tab) {
                 when (tab) {
                     AppTab.Home -> DashboardScreen(
@@ -542,6 +551,7 @@ fun AppRoot(
                     )
                 }
                 }
+                }
 
                 // Floating capsule navigation: drawn after the tab pages (so it stays above their content) and
                 // before the full-screen overlay stack below (so detail/settings/reader pages still cover it).
@@ -558,6 +568,7 @@ fun AppRoot(
                         // Switching tabs leaves the pages of the previous tab on the stack; the reader is
                         // the one page that keeps the screen (a backgrounded read is a phone call away).
                         onSelect = { next -> tab = next },
+                        navBackdrop = if (LocalMiuixBackdropRegistry.current != null) tabBackdrop else null,
                     )
                 }
             }
@@ -1088,7 +1099,7 @@ private fun LayerSlot(
  * insetting it, and the width is capped at 400dp on wide screens.
  */
 @Composable
-private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
+private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBackdrop: LayerBackdrop?) {
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     // Match Miuix's secondaryContainer capsule exactly; only the accent foreground differs.
     val materialSelectedContainer = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
@@ -1096,7 +1107,6 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
     } else {
         Color(0xFFF0F0F0)
     }
-    val navBackdrop = LocalMiuixBackdropRegistry.current?.activeBackdrop()
     val navBlurColors = if (navBackdrop != null) {
         BlurDefaults.blurColors(saturation = 1.4f)
     } else {
