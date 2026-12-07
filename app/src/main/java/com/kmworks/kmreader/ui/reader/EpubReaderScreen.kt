@@ -182,6 +182,7 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -1477,18 +1478,33 @@ private fun RealEpubReader(
     val activeReaderGlassBackdrop = if (readerGlassSnapshot == null) null else readerGlassBackdrop
     LaunchedEffect(loadToken, currentPage, lastFraction, chromeVisible, restorePositioned, pageBackground) {
         val generation = ++readerGlassSnapshotGeneration
-        // Moving to another position invalidates the old blur immediately. The controls stay visible
-        // with their solid tint while the current page settles; no Chromium frame is recorded live.
-        readerGlassSnapshot = null
-        if (!chromeVisible || !restorePositioned) return@LaunchedEffect
+        if (!chromeVisible || !restorePositioned) {
+            readerGlassSnapshot = null
+            return@LaunchedEffect
+        }
+        // Keep the previous frame during the short refresh window. The new frame replaces it directly
+        // after the page settles, avoiding a solid-colour flash on every page turn.
         delay(200)
-        val target = webView ?: return@LaunchedEffect
-        target.runAfterDraws(2) {
-            if (generation != readerGlassSnapshotGeneration || !chromeVisible) return@runAfterDraws
-            val snapshot = target.takeBlurSnapshot()
-            if (generation == readerGlassSnapshotGeneration && chromeVisible) {
-                readerGlassSnapshot = snapshot
+        val target = webView
+        if (target == null) {
+            if (generation == readerGlassSnapshotGeneration) readerGlassSnapshot = null
+            return@LaunchedEffect
+        }
+        val snapshot = withTimeoutOrNull(750) {
+            suspendCancellableCoroutine<ImageBitmap?> { continuation ->
+                target.runAfterDraws(2) {
+                    if (!continuation.isActive) return@runAfterDraws
+                    val next = if (generation == readerGlassSnapshotGeneration && chromeVisible) {
+                        target.takeBlurSnapshot()
+                    } else {
+                        null
+                    }
+                    continuation.resume(next)
+                }
             }
+        }
+        if (generation == readerGlassSnapshotGeneration && chromeVisible) {
+            readerGlassSnapshot = snapshot
         }
     }
 
