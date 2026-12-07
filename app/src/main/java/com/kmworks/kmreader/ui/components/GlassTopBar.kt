@@ -164,7 +164,7 @@ fun GlassActionButton(
                 )
                 .border(
                     width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
                     shape = CircleShape,
                 ),
         )
