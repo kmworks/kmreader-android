@@ -3,6 +3,7 @@ package com.kmworks.kmreader.ui.reader
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import top.yukonga.miuix.kmp.blur.BlurDefaults
@@ -12,9 +13,9 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 
 /** Small floating controls need less diffusion than a full-width navigation bar. */
-private const val ReaderGlassBlurRadius = 40f
+private const val ReaderGlassBlurRadius = 24f
 private const val ReaderGlassSaturation = 1.2f
-private const val ReaderGlassTintAlpha = 0.42f
+private const val ReaderGlassTintAlpha = 0.60f
 
 /**
  * A page-owned backdrop for floating reader controls. Miuix Blur requires RuntimeShader (API 33+);
@@ -47,7 +48,7 @@ internal fun Modifier.readerGlassBlur(backdrop: LayerBackdrop?, shape: Shape): M
             blurRadius = ReaderGlassBlurRadius,
             noiseCoefficient = 0f,
             colors = BlurDefaults.blurColors(saturation = ReaderGlassSaturation),
-        )
+        ).clip(shape)
     }
 
 /** Blur needs a lighter tint so the page remains visible through the control. */
