@@ -76,7 +76,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
 import com.kmworks.kmreader.ui.components.AppModalDialog
-import com.kmworks.kmreader.ui.components.AppSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -2261,7 +2260,7 @@ private fun RealEpubReader(
                                         RoundedCornerShape(22.dp),
                                     ),
                             )
-                            AppSlider(
+                            Slider(
                                 value = progress,
                                 onValueChange = { scrub = it },
                                 onValueChangeFinished = {
@@ -2281,11 +2280,14 @@ private fun RealEpubReader(
                                     scrub = null
                                 },
                                 valueRange = 0f..1f,
-                                thumbColor = pageContent,
-                                activeTrackColor = pageContent,
-                                inactiveTrackColor = pageContent.copy(alpha = 0.3f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = pageContent,
+                                    activeTrackColor = pageContent.copy(alpha = 0.78f),
+                                    inactiveTrackColor = pageContent.copy(alpha = 0.24f),
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .height(32.dp)
                                     .padding(horizontal = 12.dp),
                             )
                         }
