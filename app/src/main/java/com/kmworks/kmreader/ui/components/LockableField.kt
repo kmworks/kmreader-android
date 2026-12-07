@@ -129,6 +129,60 @@ internal fun MetadataDeleteButton(
     }
 }
 
+@Composable
+internal fun MetadataEntryText(
+    text: String,
+    modifier: Modifier = Modifier,
+    secondary: Boolean = false,
+    maxLines: Int = 1,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text = text,
+            style = if (secondary) MiuixTheme.textStyles.body2 else MiuixTheme.textStyles.body1,
+            color = if (secondary) {
+                MiuixTheme.colorScheme.onSurfaceVariantSummary
+            } else {
+                MiuixTheme.colorScheme.onSurface
+            },
+            modifier = modifier,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
+    Text(
+        text = text,
+        style = if (secondary) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+        color = if (secondary) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        modifier = modifier,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+internal fun MetadataSectionTitle(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
+        MiuixText(
+            text = text,
+            style = MiuixTheme.textStyles.main,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = modifier,
+        )
+        return
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    )
+}
+
 /** A single Miuix form card; Material keeps the original flat field flow. */
 @Composable
 internal fun MetadataEditCard(content: @Composable ColumnScope.() -> Unit) {

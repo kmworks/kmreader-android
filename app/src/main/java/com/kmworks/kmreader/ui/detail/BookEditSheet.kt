@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,7 +38,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.core.api.model.AuthorUpdateDto
 import com.kmworks.kmreader.core.api.model.BookMetadataUpdateDto
@@ -52,6 +50,7 @@ import com.kmworks.kmreader.data.BookMetadataLocks
 import com.kmworks.kmreader.data.Creator
 import com.kmworks.kmreader.data.NotableEntity
 import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppDialogHeader
 import com.kmworks.kmreader.ui.components.AppTabBar
 import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppFormTextField
@@ -61,6 +60,8 @@ import com.kmworks.kmreader.ui.components.LockToggle
 import com.kmworks.kmreader.ui.components.LockableTextField
 import com.kmworks.kmreader.ui.components.MetadataEditCard
 import com.kmworks.kmreader.ui.components.MetadataDeleteButton
+import com.kmworks.kmreader.ui.components.MetadataEntryText
+import com.kmworks.kmreader.ui.components.MetadataSectionTitle
 import com.kmworks.kmreader.ui.components.NotableEntitiesContent
 import com.kmworks.kmreader.ui.components.lockUpdate
 import com.kmworks.kmreader.ui.components.rememberLockedField
@@ -277,16 +278,10 @@ fun BookEditSheet(
 
     AppModalDialog(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.book_edit_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
-                }
-            }
+            AppDialogHeader(
+                title = stringResource(R.string.book_edit_title),
+                onDismiss = onDismiss,
+            )
 
             AppTabBar(
                 labels = BookEditTab.entries.map { stringResource(it.labelRes) },
@@ -435,10 +430,8 @@ private fun LockableTabHeader(title: String, locked: Boolean, onToggleLock: () -
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
+        MetadataSectionTitle(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
         LockToggle(locked = locked, onToggle = onToggleLock)
@@ -496,17 +489,8 @@ private fun AuthorsTab(
     authors.forEachIndexed { index, creator ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = creator.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = creator.roleLabelText(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                MetadataEntryText(text = creator.name)
+                MetadataEntryText(text = creator.roleLabelText(), secondary = true)
             }
             MetadataDeleteButton(
                 contentDescription = stringResource(R.string.detail_remove_author),
@@ -576,12 +560,9 @@ private fun TagsTab(
     }
     tags.forEachIndexed { index, tag ->
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
+            MetadataEntryText(
                 text = tag,
-                style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             MetadataDeleteButton(
                 contentDescription = stringResource(R.string.detail_remove_tag),
@@ -632,19 +613,8 @@ private fun LinksTab(
     links.forEachIndexed { index, (linkLabel, linkUrl) ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = linkLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = linkUrl,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                MetadataEntryText(text = linkLabel)
+                MetadataEntryText(text = linkUrl, secondary = true)
             }
             MetadataDeleteButton(
                 contentDescription = stringResource(R.string.detail_remove_link),

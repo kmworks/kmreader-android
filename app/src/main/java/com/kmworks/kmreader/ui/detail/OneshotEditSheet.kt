@@ -17,7 +17,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,11 +52,13 @@ import com.kmworks.kmreader.data.BookMetadataLocks
 import com.kmworks.kmreader.data.Creator
 import com.kmworks.kmreader.data.NotableEntity
 import com.kmworks.kmreader.ui.components.AppModalDialog
+import com.kmworks.kmreader.ui.components.AppDialogHeader
 import com.kmworks.kmreader.ui.components.AppTabBar
 import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppFormTextField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
+import com.kmworks.kmreader.ui.components.MetadataSectionTitle
 import com.kmworks.kmreader.ui.components.LockToggle
 import com.kmworks.kmreader.ui.components.LockableChoiceRow
 import com.kmworks.kmreader.ui.components.LockableTextField
@@ -166,16 +167,11 @@ fun OneshotEditSheet(
 
     AppModalDialog(onDismissRequest = { if (!saving) onDismiss() }) {
         Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(R.string.detail_edit_oneshot),
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onDismiss, enabled = !saving) {
-                    Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
-                }
-            }
+            AppDialogHeader(
+                title = stringResource(R.string.detail_edit_oneshot),
+                onDismiss = onDismiss,
+                enabled = !saving,
+            )
 
             // Segmented tabs (mirrors the iOS segmented picker)
             AppTabBar(
@@ -425,10 +421,8 @@ private fun OneshotGroupCard(
     val body: @Composable () -> Unit = {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                MetadataSectionTitle(
+                    text = title,
                     modifier = Modifier
                         .weight(1f)
                         .padding(vertical = 4.dp),

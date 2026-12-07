@@ -27,6 +27,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -640,6 +641,49 @@ fun <T> AppDropdownField(
                         null
                     },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun AppDialogHeader(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (miuix) {
+            MiuixText(
+                text = title,
+                style = MiuixTheme.textStyles.title2,
+                color = MiuixTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        } else {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (miuix) {
+            MiuixIconButton(onClick = onDismiss, enabled = enabled) {
+                MiuixIcon(
+                    Icons.Filled.Close,
+                    contentDescription = stringResource(R.string.common_close),
+                    tint = MiuixTheme.colorScheme.onSurface,
+                )
+            }
+        } else {
+            IconButton(onClick = onDismiss, enabled = enabled) {
+                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
             }
         }
     }
