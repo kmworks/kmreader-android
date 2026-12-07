@@ -1167,9 +1167,9 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBack
                         .background(
                             if (isSelected) {
                                 if (miuix) {
-                                    if (navBackdrop == null && lightTheme) {
-                                        // Without blurred content underneath, the stock near-white selection
-                                        // capsule has almost no contrast against the light nav surface.
+                                    if (lightTheme) {
+                                        // The stock near-white selection capsule has too little contrast
+                                        // against the light nav surface, even when the backdrop is blank.
                                         Color(0xFFE3E3E3)
                                     } else {
                                         MiuixTheme.colorScheme.secondaryContainer
