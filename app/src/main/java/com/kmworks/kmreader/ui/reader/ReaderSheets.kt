@@ -1,7 +1,7 @@
 package com.kmworks.kmreader.ui.reader
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -851,31 +851,40 @@ fun PageJumpCapsule(
     // Container color: a translucent content tint when the capsule sits on the gradient band,
     // or the scrim itself when it floats free (solid mode)
     containerColor: Color = contentColor.copy(alpha = 0.14f),
+    blurBackdrop: LayerBackdrop? = null,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = containerColor,
-        // Faint edge keeps the capsule visible on pages matching the container colour
-        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.25f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    val capsuleShape = RoundedCornerShape(50)
+    Box {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .readerGlassBlur(blurBackdrop, capsuleShape)
+                .background(readerGlassTint(containerColor, blurBackdrop), capsuleShape)
+                .border(1.dp, contentColor.copy(alpha = 0.25f), capsuleShape),
+        )
+        Surface(
+            onClick = onClick,
+            shape = capsuleShape,
+            color = Color.Transparent,
         ) {
-            Icon(
-                Icons.Filled.Bookmark,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "$page / $pageCount",
-                style = MaterialTheme.typography.labelMedium,
-                fontFamily = FontFamily.Monospace,
-                color = contentColor,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.Bookmark,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "$page / $pageCount",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = contentColor,
+                )
+            }
         }
     }
 }
