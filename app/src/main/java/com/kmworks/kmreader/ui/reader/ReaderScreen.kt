@@ -220,10 +220,6 @@ fun ReaderScreen(
     // an adaptive scrim fades into the page, so on a same-coloured page the text would
     // end up sitting directly on the page and become unreadable.
     val chromeScrim = readerBackground.copy(alpha = 0.9f)
-    val readerGlassBackdrop = rememberReaderGlassBackdrop(
-        pageBackground = readerBackground,
-        enabled = !settings.controlsGradient,
-    )
     val chromeContent = if (settings.controlsGradient) Color.White else pageContentColor
     // Mid-tone between background and content: a free-floating progress track in the
     // scrim colour would vanish on pages matching the reader background, this stays
@@ -1101,12 +1097,7 @@ fun ReaderScreen(
                         settings = settings,
                         rotationDegrees = rotationDegrees,
                         state = webtoonState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .readerGlassBackdrop(readerGlassBackdrop)
-                            .padding(contentInset)
-                            .then(gestureModifier)
-                            .nestedScroll(continueConnection),
+                        modifier = Modifier.fillMaxSize().padding(contentInset).then(gestureModifier).nestedScroll(continueConnection),
                         pageUrl = viewModel::pageImageUrl,
                         endPage = endPage,
                         previousEndPage = previousEndPage,
@@ -1116,7 +1107,6 @@ fun ReaderScreen(
                         state = pagerState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .readerGlassBackdrop(readerGlassBackdrop)
                             .padding(contentInset)
                             .then(zoomModifier)
                             .then(gestureModifier)
@@ -1159,7 +1149,6 @@ fun ReaderScreen(
                         backgroundColor = readerBackground,
                         modifier = Modifier
                             .fillMaxSize()
-                            .readerGlassBackdrop(readerGlassBackdrop)
                             .padding(contentInset)
                             .then(zoomModifier)
                             .then(gestureModifier),
@@ -1195,7 +1184,6 @@ fun ReaderScreen(
                         state = pagerState,
                         modifier = Modifier
                             .fillMaxSize()
-                            .readerGlassBackdrop(readerGlassBackdrop)
                             .padding(contentInset)
                             .then(zoomModifier)
                             .then(gestureModifier)
@@ -1277,16 +1265,7 @@ fun ReaderScreen(
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 20.dp)
                             .clip(RoundedCornerShape(50))
-                            .readerGlassBlur(
-                                if (settings.controlsGradient) null else readerGlassBackdrop,
-                                RoundedCornerShape(50),
-                            )
-                            .background(
-                                readerGlassTint(
-                                    chromeScrim,
-                                    if (settings.controlsGradient) null else readerGlassBackdrop,
-                                ),
-                            )
+                            .background(chromeScrim)
                             // Faint edge keeps the capsule visible on pages matching the
                             // reader background colour
                             .border(1.dp, pageContentColor.copy(alpha = 0.25f), RoundedCornerShape(50))
@@ -1506,8 +1485,7 @@ fun ReaderScreen(
                             // Hug the content, but shrink (title ellipsizes) when space is tight
                             .weight(1f, fill = false)
                             .clip(RoundedCornerShape(24.dp))
-                            .readerGlassBlur(readerGlassBackdrop, RoundedCornerShape(24.dp))
-                            .background(readerGlassTint(chromeScrim, readerGlassBackdrop))
+                            .background(chromeScrim)
                             // Faint edge: keeps the capsule visible on pages matching the
                             // reader background colour
                             .border(1.dp, chromeContent.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
@@ -1527,8 +1505,7 @@ fun ReaderScreen(
                         modifier = Modifier
                             .padding(start = 8.dp)
                             .clip(RoundedCornerShape(24.dp))
-                            .readerGlassBlur(readerGlassBackdrop, RoundedCornerShape(24.dp))
-                            .background(readerGlassTint(chromeScrim, readerGlassBackdrop))
+                            .background(chromeScrim)
                             .border(1.dp, chromeContent.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
                             .pointerInput(Unit) { detectTapGestures { } },
                     ) {
@@ -1595,7 +1572,6 @@ fun ReaderScreen(
                         // On the gradient band a translucent content-tinted capsule reads well;
                         // floating free it needs the scrim itself as its container
                         containerColor = if (settings.controlsGradient) chromeContent.copy(alpha = 0.14f) else chromeScrim,
-                        blurBackdrop = if (settings.controlsGradient) null else readerGlassBackdrop,
                     )
                 }
                 // Capsule progress bar (mirrors iOS ReadingProgressBar: dim track, white fill, reversed in RTL)

@@ -2,7 +2,6 @@ package com.kmworks.kmreader.ui.reader
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
-import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -852,13 +851,11 @@ fun PageJumpCapsule(
     // Container color: a translucent content tint when the capsule sits on the gradient band,
     // or the scrim itself when it floats free (solid mode)
     containerColor: Color = contentColor.copy(alpha = 0.14f),
-    blurBackdrop: LayerBackdrop? = null,
 ) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.readerGlassBlur(blurBackdrop, RoundedCornerShape(50)),
         shape = RoundedCornerShape(50),
-        color = readerGlassTint(containerColor, blurBackdrop),
+        color = containerColor,
         // Faint edge keeps the capsule visible on pages matching the container colour
         border = BorderStroke(1.dp, contentColor.copy(alpha = 0.25f)),
     ) {
