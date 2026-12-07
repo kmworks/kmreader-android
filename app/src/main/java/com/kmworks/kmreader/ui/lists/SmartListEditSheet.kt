@@ -3,6 +3,7 @@ package com.kmworks.kmreader.ui.lists
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -315,6 +316,7 @@ fun SmartListEditSheet(
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
+                                insideMargin = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
                             )
                         } else {
                             Row(
@@ -425,6 +427,7 @@ fun SmartListEditSheet(
                                         }
                                     },
                                     modifier = Modifier.fillMaxWidth(),
+                                insideMargin = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
                                 )
                             } else {
                                 Row(

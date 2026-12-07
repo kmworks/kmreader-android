@@ -42,7 +42,6 @@ import com.kmworks.kmreader.ui.theme.AppUiStyle
 import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.IconButton as MiuixIconButton
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -187,11 +186,7 @@ internal fun MetadataSectionTitle(
 @Composable
 internal fun MetadataEditCard(content: @Composable ColumnScope.() -> Unit) {
     if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 16.dp,
-            insideMargin = PaddingValues(0.dp),
-        ) {
+        MiuixPanelCard {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
