@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -1111,7 +1112,11 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
             )
         },
         tonalElevation = 3.dp,
-        shadowElevation = 10.dp,
+        shadowElevation = if (navBackdrop != null) 4.dp else 10.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+        ),
         modifier = Modifier
             .widthIn(max = 400.dp)
             .then(
