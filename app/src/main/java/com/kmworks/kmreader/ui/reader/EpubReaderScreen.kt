@@ -17,6 +17,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.toColorInt
 import androidx.core.net.toUri
 import com.kmworks.kmreader.core.settings.AppSettingsStore
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1956,6 +1957,7 @@ private fun RealEpubReader(
     val chromeSurface = remember(pageBackground, pageContent) {
         readerChromeSurface(pageBackground, pageContent)
     }
+    val readerGlassBackdrop = rememberReaderGlassBackdrop(pageBackground)
 
     // Overscroll past an edge is a chapter seam in scrolled mode (mirrors the iOS overscroll
     // chapter switch, reached here by dragging beyond the edge instead of panning past the last
@@ -2037,6 +2039,7 @@ private fun RealEpubReader(
             modifier =
                 Modifier
                     .fillMaxSize()
+                    .readerGlassBackdrop(readerGlassBackdrop)
                     // Hidden until the restored page position has been applied (see onPageReady).
                     // 0.01 instead of 0 (the iOS reader does the same): HWUI skips drawing a
                     // zero-alpha view, the WebView's draw functor then never runs, Chromium gets
@@ -2129,7 +2132,11 @@ private fun RealEpubReader(
                     .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility)
                     .padding(top = 8.dp, start = 12.dp),
             ) {
-                FloatingChromeButton(onClick = onBack, surface = chromeSurface) {
+                FloatingChromeButton(
+                    onClick = onBack,
+                    surface = chromeSurface,
+                    backdrop = readerGlassBackdrop,
+                ) {
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = stringResource(R.string.epub_close),
@@ -2158,6 +2165,7 @@ private fun RealEpubReader(
                     FloatingChromeButton(
                         onClick = null,
                         surface = chromeSurface,
+                        backdrop = readerGlassBackdrop,
                     ) {
                         Icon(
                             Icons.Filled.VisibilityOff,
@@ -2169,6 +2177,7 @@ private fun RealEpubReader(
                     FloatingChromeButton(
                         onClick = viewModel::toggleBookmark,
                         surface = chromeSurface,
+                        backdrop = readerGlassBackdrop,
                     ) {
                         Icon(
                             imageVector = if (bookmarkedHere) {
@@ -2243,7 +2252,11 @@ private fun RealEpubReader(
                             modifier = Modifier
                                 .width(240.dp)
                                 .shadow(chromeSurface.shadowElevation, RoundedCornerShape(22.dp))
-                                .background(chromeSurface.background)
+                                .readerGlassBlur(readerGlassBackdrop, RoundedCornerShape(22.dp))
+                                .background(
+                                    readerGlassTint(chromeSurface.background, readerGlassBackdrop),
+                                    RoundedCornerShape(22.dp),
+                                )
                                 .padding(horizontal = 12.dp),
                         )
                         QuickActionCapsule(
@@ -2253,6 +2266,7 @@ private fun RealEpubReader(
                                 " · " + "%.1f%%".format(progress * 100f),
                             icon = Icons.AutoMirrored.Filled.List,
                             surface = chromeSurface,
+                            backdrop = readerGlassBackdrop,
                             contentColor = pageContent,
                             onClick = {
                                 quickActionsExpanded = false
@@ -2263,6 +2277,7 @@ private fun RealEpubReader(
                             text = stringResource(R.string.epub_search_title),
                             icon = Icons.Filled.Search,
                             surface = chromeSurface,
+                            backdrop = readerGlassBackdrop,
                             contentColor = pageContent,
                             onClick = {
                                 quickActionsExpanded = false
@@ -2273,6 +2288,7 @@ private fun RealEpubReader(
                             text = stringResource(R.string.epub_book_info),
                             icon = Icons.Outlined.Info,
                             surface = chromeSurface,
+                            backdrop = readerGlassBackdrop,
                             contentColor = pageContent,
                             onClick = {
                                 quickActionsExpanded = false
@@ -2283,6 +2299,7 @@ private fun RealEpubReader(
                             text = stringResource(R.string.reader_settings_title),
                             icon = Icons.Filled.Settings,
                             surface = chromeSurface,
+                            backdrop = readerGlassBackdrop,
                             contentColor = pageContent,
                             onClick = {
                                 quickActionsExpanded = false
@@ -2297,6 +2314,7 @@ private fun RealEpubReader(
                                 text = stringResource(R.string.reader_menu_previous_book),
                                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                                 surface = chromeSurface,
+                                backdrop = readerGlassBackdrop,
                                 contentColor = pageContent,
                                 onClick = {
                                     quickActionsExpanded = false
@@ -2310,6 +2328,7 @@ private fun RealEpubReader(
                                 text = stringResource(R.string.reader_menu_next_book),
                                 icon = Icons.AutoMirrored.Filled.ArrowForward,
                                 surface = chromeSurface,
+                                backdrop = readerGlassBackdrop,
                                 contentColor = pageContent,
                                 onClick = {
                                     quickActionsExpanded = false
@@ -2323,6 +2342,7 @@ private fun RealEpubReader(
                 FloatingChromeButton(
                     onClick = { quickActionsExpanded = !quickActionsExpanded },
                     surface = chromeSurface,
+                    backdrop = readerGlassBackdrop,
                 ) {
                     Icon(
                         if (quickActionsExpanded) Icons.Filled.Close else Icons.Filled.Menu,
@@ -2352,7 +2372,8 @@ private fun RealEpubReader(
                     .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
                     .padding(start = 16.dp, bottom = 16.dp)
                     .shadow(returnSurface.shadowElevation, CircleShape)
-                    .background(returnSurface.background)
+                    .readerGlassBlur(readerGlassBackdrop, CircleShape)
+                    .background(readerGlassTint(returnSurface.background, readerGlassBackdrop), CircleShape)
                     .border(1.dp, returnSurface.border, CircleShape)
                     .clickable {
                         val target = viewModel.returnToPreviousPosition() ?: return@clickable
@@ -2647,6 +2668,7 @@ private suspend fun EpubScrollWebView.takeSnapshot(): ImageBitmap? {
 private fun FloatingChromeButton(
     onClick: (() -> Unit)?,
     surface: ReaderChromeSurface,
+    backdrop: LayerBackdrop?,
     content: @Composable () -> Unit,
 ) {
     Box(
@@ -2655,7 +2677,8 @@ private fun FloatingChromeButton(
             .size(44.dp)
             // shadow() clips to the shape it draws, so the disc is already a circle here
             .shadow(surface.shadowElevation, CircleShape)
-            .background(surface.background)
+            .readerGlassBlur(backdrop, CircleShape)
+            .background(readerGlassTint(surface.background, backdrop), CircleShape)
             .border(1.dp, surface.border, CircleShape)
             .then(
                 if (onClick != null) {
@@ -2681,6 +2704,7 @@ private fun QuickActionCapsule(
     text: String,
     icon: ImageVector,
     surface: ReaderChromeSurface,
+    backdrop: LayerBackdrop?,
     contentColor: Color,
     onClick: () -> Unit,
 ) {
@@ -2688,7 +2712,8 @@ private fun QuickActionCapsule(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .shadow(surface.shadowElevation, CircleShape)
-            .background(surface.background)
+            .readerGlassBlur(backdrop, CircleShape)
+            .background(readerGlassTint(surface.background, backdrop), CircleShape)
             .border(1.dp, surface.border, CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
