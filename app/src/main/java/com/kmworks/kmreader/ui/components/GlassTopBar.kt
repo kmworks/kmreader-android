@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
@@ -154,13 +153,14 @@ fun GlassActionButton(
                             noiseCoefficient = 0f,
                             colors = BlurDefaults.blurColors(saturation = 1.4f),
                         )
-                        hazeState != null -> Modifier.hazeEffect(hazeState, blurStyle)
+                        hazeState != null -> Modifier.clip(CircleShape).hazeEffect(hazeState, blurStyle)
                         else -> Modifier
                     },
                 )
-                .clip(CircleShape)
-                .background(surface.copy(alpha = if (backdrop != null || hazeState != null) 0.62f else 0.92f))
-                .border(0.5.dp, LocalContentColor.current.copy(alpha = 0.12f), CircleShape),
+                .background(
+                    color = surface.copy(alpha = if (backdrop != null || hazeState != null) 0.62f else 0.92f),
+                    shape = CircleShape,
+                ),
         )
         IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp), content = content)
     }
