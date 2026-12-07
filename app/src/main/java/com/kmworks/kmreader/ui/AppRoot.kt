@@ -1106,7 +1106,7 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBack
     val materialSelectedContainer = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
         Color(0xFF434343)
     } else {
-        Color(0xFFF0F0F0)
+        Color(0xFFE3E3E3)
     }
     val navBlurColors = if (navBackdrop != null) {
         BlurDefaults.blurColors(saturation = 1.4f)
