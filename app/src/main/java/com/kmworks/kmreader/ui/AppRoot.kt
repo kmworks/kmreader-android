@@ -1104,10 +1104,10 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
     Surface(
         shape = CircleShape,
         color = if (miuix) {
-            MiuixTheme.colorScheme.background.copy(alpha = if (navBackdrop != null) 0.82f else 0.96f)
+            MiuixTheme.colorScheme.background.copy(alpha = if (navBackdrop != null) 0.62f else 0.96f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                alpha = if (navBackdrop != null) 0.82f else 0.94f,
+                alpha = if (navBackdrop != null) 0.62f else 0.94f,
             )
         },
         tonalElevation = 3.dp,
