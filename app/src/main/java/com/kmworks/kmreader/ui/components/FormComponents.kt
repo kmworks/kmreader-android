@@ -233,7 +233,7 @@ fun AppTabBar(
             tabs = labels,
             selectedTabIndex = selectedIndex,
             onTabSelected = onSelect,
-            modifier = modifier,
+            modifier = modifier.padding(bottom = 12.dp),
             colors = MiuixTabRowDefaults.tabRowColors(
                 backgroundColor = Color.Transparent,
                 contentColor = MiuixTheme.colorScheme.onSurface,
