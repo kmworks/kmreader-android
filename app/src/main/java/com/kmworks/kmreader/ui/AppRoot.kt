@@ -1101,6 +1101,7 @@ private fun LayerSlot(
 @Composable
 private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBackdrop: LayerBackdrop?) {
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    val lightTheme = MaterialTheme.colorScheme.background.luminance() >= 0.5f
     // Match Miuix's secondaryContainer capsule exactly; only the accent foreground differs.
     val materialSelectedContainer = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
         Color(0xFF434343)
@@ -1166,7 +1167,13 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBack
                         .background(
                             if (isSelected) {
                                 if (miuix) {
-                                    MiuixTheme.colorScheme.secondaryContainer
+                                    if (navBackdrop == null && lightTheme) {
+                                        // Without blurred content underneath, the stock near-white selection
+                                        // capsule has almost no contrast against the light nav surface.
+                                        Color(0xFFE3E3E3)
+                                    } else {
+                                        MiuixTheme.colorScheme.secondaryContainer
+                                    }
                                 } else {
                                     // Stronger monochrome equivalent of Miuix's tinted selection:
                                     // a clearly lighter capsule with its matching high-contrast foreground.
