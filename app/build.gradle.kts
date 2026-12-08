@@ -88,8 +88,8 @@ android {
         applicationId = "com.kmworks.kmreader"
         minSdk = 28
         targetSdk = 36
-        versionCode = 32
-        versionName = "2.9.1"
+        versionCode = 33
+        versionName = "2.9.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // Real devices only; x86 emulators have no reliable Vulkan.
