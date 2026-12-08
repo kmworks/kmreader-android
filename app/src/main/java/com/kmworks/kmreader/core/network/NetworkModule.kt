@@ -67,6 +67,13 @@ class SessionManager @Inject constructor(
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /**
+     * Whether [session] is still the active generation. ApiClients identity is intentional: inputs
+     * above are deduplicated by value, so every replacement represents a real session/configuration
+     * change. Blocking Retrofit calls cannot always be cancelled; this rejects their late results.
+     */
+    fun isCurrent(session: ApiClients): Boolean = clients.value === session
+
+    /**
      * Dedicated loader for third-party covers (komf identify results, tracker remote covers): carries no
      * Komga credentials.
      * Some CDNs block okhttp's default UA (`okhttp/x.y.z`), so a regular UA is set explicitly here.

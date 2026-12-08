@@ -17,6 +17,8 @@ data class DownloadMeta(
     val pageCount: Int,
     val kind: DownloadKind,
     val format: String,
+    /** Owning session namespace; blank for directories written before instance ownership was recorded. */
+    val cacheNamespace: String = "",
 ) {
     /** Container extension of a single-file download (`pdf`, `epub`, `cbz`); unused for page downloads. */
     val fileFormat: String
@@ -67,16 +69,27 @@ data class DownloadMeta(
                 pageCount = pageCount,
                 kind = DownloadKind.fromMeta(props["kind"]),
                 format = props["format"].orEmpty(),
+                cacheNamespace = props["cacheNamespace"].orEmpty(),
             )
         }
 
-        fun write(dir: File, title: String, pageCount: Int, kind: DownloadKind, format: String) {
+        fun write(
+            dir: File,
+            title: String,
+            pageCount: Int,
+            kind: DownloadKind,
+            format: String,
+            cacheNamespace: String = "",
+        ) {
             File(dir, DownloadWorker.META_FILE).writeText(
                 buildString {
                     append("title=").append(title).append('\n')
                     append("pageCount=").append(pageCount).append('\n')
                     append("kind=").append(kind.metaValue).append('\n')
                     append("format=").append(format).append('\n')
+                    if (cacheNamespace.isNotBlank()) {
+                        append("cacheNamespace=").append(cacheNamespace).append('\n')
+                    }
                 },
             )
         }

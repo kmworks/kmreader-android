@@ -58,9 +58,9 @@ class CatalogCache @Inject constructor(
      */
     val savedBooks: SharedFlow<Unit> = _savedBooks
 
-    /** Server instance the rows belong to (server base URL + user), or null when logged out. */
-    private fun instanceKey(): String? =
-        sessionManager.clients.value?.cacheNamespace?.let(ImageCachePaths::sanitize)
+    /** Server instance the rows belong to, or null when no active/captured session is available. */
+    private fun instanceKey(cacheNamespace: String? = null): String? =
+        (cacheNamespace ?: sessionManager.clients.value?.cacheNamespace)?.let(ImageCachePaths::sanitize)
 
     // ---------------------------------------------------------------- books / series rows
 
@@ -236,8 +236,9 @@ class CatalogCache @Inject constructor(
         collections: List<ListEntry>?,
         readLists: List<ListEntry>?,
         smartLists: List<ListEntry>? = null,
+        cacheNamespace: String? = null,
     ) {
-        val instanceKey = instanceKey() ?: return
+        val instanceKey = instanceKey(cacheNamespace) ?: return
         val now = System.currentTimeMillis()
         suspend fun saveKind(kind: String, dtoIdOf: (Int) -> String?, entries: List<ListEntry>) {
             dao.replaceLists(
@@ -331,8 +332,11 @@ class CatalogCache @Inject constructor(
     // ---------------------------------------------------------------- dashboard sections
 
     /** Persist the first page of every dashboard section (id list + shaped rows). */
-    suspend fun saveDashboard(sections: List<DashboardSection<out Any>>) {
-        val instanceKey = instanceKey() ?: return
+    suspend fun saveDashboard(
+        sections: List<DashboardSection<out Any>>,
+        cacheNamespace: String? = null,
+    ) {
+        val instanceKey = instanceKey(cacheNamespace) ?: return
         val now = System.currentTimeMillis()
         val sectionsWithRefs = sections.filter { it.id != ReadListsInProgressSectionId }.map { section ->
             val refs = section.items.mapNotNull { item ->
@@ -365,8 +369,8 @@ class CatalogCache @Inject constructor(
     }
 
     /** Restore the dashboard first page; empty when nothing cached. */
-    suspend fun seedDashboard(): List<DashboardSection<out Any>> {
-        val instanceKey = instanceKey() ?: return emptyList()
+    suspend fun seedDashboard(cacheNamespace: String? = null): List<DashboardSection<out Any>> {
+        val instanceKey = instanceKey(cacheNamespace) ?: return emptyList()
         val rows = dao.dashboardSections(instanceKey)
         if (rows.isEmpty()) return emptyList()
         return rows.mapNotNull { row ->

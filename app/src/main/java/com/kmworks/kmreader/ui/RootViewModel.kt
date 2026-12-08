@@ -77,6 +77,9 @@ class RootViewModel @Inject constructor(
     val probingServer: StateFlow<Boolean> get() = _probingServer
     private val _probingServer = MutableStateFlow(false)
 
+    /** Part of the SSE gate: a client rebuild while backgrounded must not reopen the socket. */
+    private val foreground = MutableStateFlow(false)
+
     /**
      * Tap-to-retry on the offline indicator: fire one lightweight authenticated request. The OkHttp
      * interceptor does the bookkeeping (a response of any status clears the offline flag, another
@@ -88,21 +91,26 @@ class RootViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             _probingServer.value = true
             try {
-                // A reachable backup address is the better answer: moving there clears the offline
-                // verdict on its own (the rebuilt clients reset the reachability counter).
-                if (failoverCoordinator.attemptFailover()) return@launch
-                val clients = sessionManager.clients.value ?: return@launch
-                try {
-                    clients.serverApi.getServerInfo().execute()
-                } catch (_: Exception) {
-                    // still unreachable: the interceptor already counted the failure
-                }
+                recoverConnection()
             } finally {
                 _probingServer.value = false
             }
-            if (!serverReachability.offline.value && sseEnabled.value) {
-                sessionManager.clients.value?.let { sseService.restart(it) }
-            }
+        }
+    }
+
+    /** Try alternate addresses first, then the active one. Recovery itself must not depend on SSE being enabled. */
+    private suspend fun recoverConnection() {
+        // A reachable backup address is the better answer: its new client activates a fresh
+        // reachability generation, and the regular session gate starts SSE when appropriate.
+        if (failoverCoordinator.attemptFailover()) return
+        val clients = sessionManager.clients.value ?: return
+        try {
+            clients.serverApi.getServerInfo().execute()
+        } catch (_: Exception) {
+            // Still unreachable: the interceptor already counted the failure.
+        }
+        if (!serverReachability.offline.value && foreground.value && sseEnabled.value) {
+            sessionManager.clients.value?.let { sseService.restart(it) }
         }
     }
 
@@ -116,19 +124,11 @@ class RootViewModel @Inject constructor(
      * whatever happened while the app was away, so the screens catch up instead of silently staying stale.
      */
     fun onForeground() {
-        if (!sseEnabled.value) return
-        val clients = sessionManager.clients.value ?: return
-        if (serverReachability.offline.value) {
-            // Returning to the foreground is the natural moment to try the other addresses;
-            // re-dialing the dead one first would only cost another timeout.
-            viewModelScope.launch {
-                if (!failoverCoordinator.attemptFailover()) {
-                    sessionManager.clients.value?.let { sseService.restart(it) }
-                }
-            }
-            return
-        }
-        sseService.restart(clients)
+        // The collector below opens a fresh stream after the ON_STOP disconnect. When the server was
+        // unreachable, probe independently of that stream so disabling SSE does not disable recovery.
+        foreground.value = true
+        if (!serverReachability.offline.value) return
+        viewModelScope.launch(Dispatchers.IO) { recoverConnection() }
     }
 
     /**
@@ -136,6 +136,7 @@ class RootViewModel @Inject constructor(
      * iOS disconnect in `scenePhase == .background`). The cursor is kept, so the return trip resumes the stream.
      */
     fun onBackground() {
+        foreground.value = false
         sseService.stop()
     }
 
@@ -153,14 +154,19 @@ class RootViewModel @Inject constructor(
     init {
         // Before showing the app as offline, try the instance's other addresses.
         failoverCoordinator.start()
-        // SSE: hold the long connection while a session exists and the switch is on, otherwise disconnect
+        // SSE: hold the long connection only while a session exists, the switch is on and the app
+        // is foregrounded. In particular, a failover/client rebuild during ON_STOP must not dial again.
         viewModelScope.launch {
-            combine(sessionManager.clients, appSettings.sseEnabled) { clients, enabled ->
-                clients to enabled
+            combine(sessionManager.clients, appSettings.sseEnabled, foreground) { clients, enabled, isForeground ->
+                Triple(clients, enabled, isForeground)
             }
                 .distinctUntilChanged()
-                .collect { (clients, enabled) ->
-                    if (clients != null && enabled) sseService.start(clients) else sseService.stop()
+                .collect { (clients, enabled, isForeground) ->
+                    if (clients != null && enabled && isForeground) {
+                        sseService.start(clients)
+                    } else {
+                        sseService.stop()
+                    }
                 }
         }
         // Turn the events on that connection into row-level changes for the screens that show those rows

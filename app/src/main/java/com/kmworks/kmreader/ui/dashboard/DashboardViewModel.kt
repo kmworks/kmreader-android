@@ -29,6 +29,7 @@ import com.kmworks.kmreader.core.data.toListEntry
 import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.data.ThumbnailCache
 import com.kmworks.kmreader.core.download.DownloadRepository
+import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.server.ServerAdminRepository
@@ -58,9 +59,12 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
@@ -82,6 +86,13 @@ data class DashboardSectionPaging(
     val page: Int = 0,
     val hasMore: Boolean = false,
     val loadingMore: Boolean = false,
+)
+
+/** Items and pagination captured under the same section lock, so an append cannot split the pair. */
+private data class SectionReloadSnapshot(
+    val items: List<Any>,
+    val page: Int,
+    val hasMore: Boolean,
 )
 
 /** Dashboard sections state; sections == null keeps the sample demo UI. */
@@ -153,6 +164,12 @@ class DashboardViewModel @Inject constructor(
     /** Serializes reloads: an SSE burst and a local write can each request one at nearly the same instant. */
     private val loadMutex = Mutex()
 
+    /** Only the Job that actually set loading=true may clear it and drain pending pagination. */
+    private var loadingOwner: Job? = null
+
+    /** Covers Feed mutation through UI/cache publication; a snapshot cannot be advanced before it lands. */
+    private val sectionWriterMutex = Mutex()
+
     /** Bumped on every wholesale reload; a section load-more landing after one discards its result. */
     private var feedsGeneration = 0
     /** Paged feed per section id, shared by the strip and the "More" page (see [PagedFeed]). */
@@ -194,13 +211,93 @@ class DashboardViewModel @Inject constructor(
     /** The persisted dashboard scope is read once (before the first feed query); the state is authoritative after that. */
     private var scopeLoaded = false
 
+    /** Drop every in-memory query owned by the previous instance; its cache rows remain on disk. */
+    private fun clearSessionContent() {
+        rawSections = emptyList()
+        sectionFeeds.clear()
+        sectionLocks.clear()
+        sectionGenerations.clear()
+        pendingLoadMoreSections.clear()
+        feedsScopeKey = null
+        feedsGeneration++
+        listsGeneration++
+    }
+
+    private var contentNamespace: String? = null
+    private var sessionClients: ApiClients? = null
+    private var sessionJob: Job? = null
+    private var sessionScope: CoroutineScope? = null
+    private var sessionReady: Job? = null
+
+    /**
+     * Replace the whole session scope, not just the namespace. Every load/revalidate/append below runs
+     * in this scope, so an endpoint/client rebuild cancels the old Feed owners before new ones can page.
+     */
+    private fun prepareSession(clients: ApiClients?) {
+        if (sessionClients === clients) return
+        val previousSession = sessionJob
+        val previousDrain = sessionReady
+        sessionJob = null
+        sessionScope = null
+        sessionReady = null
+        previousSession?.cancel()
+
+        sessionClients = clients
+        contentNamespace = clients?.cacheNamespace
+        loadingOwner = null
+        scopeLoaded = false
+        clearSessionContent()
+        _state.update {
+            it.copy(
+                hasSession = clients != null,
+                loading = false,
+                error = null,
+                sections = null,
+                sectionPaging = emptyMap(),
+                continuations = emptyList(),
+                collections = null,
+                readLists = null,
+                libraries = emptyList(),
+                libraryScope = AppSettingsStore.SCOPE_ALL,
+            )
+        }
+        if (clients != null) {
+            val job = SupervisorJob(viewModelScope.coroutineContext[Job])
+            sessionJob = job
+            sessionScope = CoroutineScope(viewModelScope.coroutineContext + job)
+        }
+        // The drain belongs to the ViewModel, not the new session: A→B→C and A→null→B must
+        // preserve the whole cancellation chain instead of cancelling the wait for A with B.
+        sessionReady = viewModelScope.launch {
+            previousDrain?.join()
+            previousSession?.join()
+        }
+    }
+
+    /** A request may publish only after its session scope is current and the old scope has drained. */
+    private fun isContentCurrent(clients: ApiClients): Boolean =
+        sessionClients === clients &&
+            sessionManager.isCurrent(clients) &&
+            contentNamespace == clients.cacheNamespace &&
+            sessionReady?.isCompleted == true
+
+    /** runCatching must never turn an explicit refresh/session cancellation into a successful fallback. */
+    private inline fun <T> cancellableCatching(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+
     /**
      * Re-fetch the section contents (content sync after a successful action, an SSE event or a
      * pull-to-refresh). The returned job completes when the reload landed, so a caller can keep its
-     * refresh indicator up meanwhile while the work itself stays in this view model's scope.
+     * refresh indicator up meanwhile while the work itself stays in the active session scope.
      */
     fun refresh(): Job {
-        return viewModelScope.launch { load() }
+        val clients = sessionManager.clients.value ?: return viewModelScope.launch { }
+        return load(clients)
     }
     /** What one SSE event kind can move: sections to re-read and/or the list rows plus continuation strip. */
     private data class AffectedSections(val sections: Set<String> = emptySet(), val lists: Boolean = false)
@@ -279,6 +376,8 @@ class DashboardViewModel @Inject constructor(
         // rows; falling back to the full reload here would re-read every section on each progress event, since
         // the empty ones stay missing.
         val present = rawSections.mapTo(HashSet()) { it.id }
+        val clients = sessionManager.clients.value ?: return
+        if (!isContentCurrent(clients)) return
         // Only the sections re-read here are invalidated (per-section generations): a targeted re-read must not
         // discard an append already in flight for another section.
         wanted.forEach { bumpSectionGeneration(it) }
@@ -286,9 +385,12 @@ class DashboardViewModel @Inject constructor(
         val target = wanted
         val absent = target - present
         val pagingBefore = _state.value.sectionPaging
-        viewModelScope.launch {
+        sessionScope?.launch {
+            if (!isContentCurrent(clients)) return@launch
+            sectionWriterMutex.lock()
             try {
                 val libraryIds = resolveLibraryScopeIds(_state.value.libraryScope, appSettings.pinnedLibraryIds.first())
+                if (!isContentCurrent(clients)) return@launch
                 val reloaded = coroutineScope {
                     target.associateWith { id ->
                         async {
@@ -296,6 +398,10 @@ class DashboardViewModel @Inject constructor(
                             // Serialized with a load-more on this feed: without the lock the two would advance
                             // page/hasMore against each other and one of them would overwrite the other's rows.
                             id to lockFor(id).withLock {
+                                if (!isContentCurrent(clients)) return@withLock sectionItems(id)
+                                if (generations.getValue(id) != sectionGeneration(id)) {
+                                    return@withLock sectionItems(id)
+                                }
                                 // The feed may have paged past the entry this window was computed from (a
                                 // load-more ran just before): keep the deeper of the two, or its rows get cut off.
                                 val keepPages = maxOf(pagingBefore[id]?.page ?: 0, feed.page)
@@ -306,11 +412,12 @@ class DashboardViewModel @Inject constructor(
                         }
                     }.mapValues { it.value.await().second }
                 }
+                if (!isContentCurrent(clients)) return@launch
                 // A newer re-read (or a full reload) owns the sections it replaced. Drop only those: the rest of
                 // this batch still carries corrections nothing else will publish, and their feeds have already
                 // advanced, so abandoning it would serve those rows again later for nothing.
                 val fresh = reloaded.filterKeys { generations.getValue(it) == sectionGeneration(it) }
-                rawSections = rawSections.mapNotNull { section ->
+                val nextRawSections = rawSections.mapNotNull { section ->
                     val items = fresh[section.id] ?: return@mapNotNull section
                     if (items.isEmpty()) {
                         null
@@ -343,8 +450,10 @@ class DashboardViewModel @Inject constructor(
                     }
                 }
                 // A section removed meanwhile must not keep a paging entry nothing can page.
-                paging.keys.retainAll(rawSections.mapTo(HashSet()) { it.id })
-                runCatching { persistDashboard(rawSections) }
+                paging.keys.retainAll(nextRawSections.mapTo(HashSet()) { it.id })
+                cancellableCatching { persistDashboard(nextRawSections, clients.cacheNamespace) }
+                if (!isContentCurrent(clients)) return@launch
+                rawSections = nextRawSections
                 // Every section gone means no sections, not the previous cards: keeping `it.sections` would
                 // leave removed cards on screen until the next full load.
                 _state.update { it.copy(sectionPaging = paging, sections = derivedSections().orEmpty()) }
@@ -354,7 +463,8 @@ class DashboardViewModel @Inject constructor(
                 // A correction that failed keeps the rows on screen exactly as they are, silently: the iOS
                 // revalidateWindow returns early on a failed fetch, and the next event or reload tries again.
             } finally {
-                drainPendingLoadMore()
+                sectionWriterMutex.unlock()
+                if (isContentCurrent(clients)) drainPendingLoadMore()
             }
         }
     }
@@ -383,18 +493,13 @@ class DashboardViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            var instanceKey: String? = null
             sessionManager.clients.collect { clients ->
                 if (clients == null) {
-                    _state.update { it.copy(hasSession = false, loading = false, sections = null) }
+                    prepareSession(null)
                 } else {
-                    if (clients.cacheNamespace != instanceKey) {
-                        // Scope and pins are stored per server; drop the one-time read so the first load below
-                        // adopts this server's own choice instead of the server we just left.
-                        instanceKey = clients.cacheNamespace
-                        scopeLoaded = false
-                    }
-                    load()
+                    // load() also prepares the session so a recovery/refresh that wins the race with
+                    // this collector cannot run a new client against the previous instance's feeds.
+                    load(clients)
                 }
             }
         }
@@ -689,14 +794,29 @@ class DashboardViewModel @Inject constructor(
             pendingLoadMoreSections += sectionId
             return
         }
+        val clients = sessionManager.clients.value ?: return
         val gen = sectionGeneration(sectionId)
-        viewModelScope.launch {
+        sessionScope?.launch {
+            if (!isContentCurrent(clients)) return@launch
             updateSectionPaging(sectionId) { it.copy(loadingMore = true) }
+            var writerLocked = false
             try {
+                sectionWriterMutex.lock()
+                writerLocked = true
+                if (gen != sectionGeneration(sectionId)) {
+                    // A newer writer owns the rows now, but this operation already set the spinner.
+                    // Clear it while still holding the writer; the newer revalidate may fail and
+                    // therefore never publish paging that would clear it on our behalf.
+                    if (isContentCurrent(clients)) {
+                        updateSectionPaging(sectionId) { it.copy(loadingMore = false) }
+                    }
+                    return@launch
+                }
                 val libraryIds = resolveLibraryScopeIds(
                     _state.value.libraryScope,
                     appSettings.pinnedLibraryIds.first(),
                 )
+                if (!isContentCurrent(clients)) return@launch
                 // Same lock the targeted re-read takes: the append and a reload must not interleave on one feed.
                 // A re-read already holding it fetches the whole window; queueing behind that is the long wait
                 // at the end of a strip, so this append retries when the re-read publishes instead.
@@ -707,10 +827,12 @@ class DashboardViewModel @Inject constructor(
                     return@launch
                 }
                 val items = try {
+                    if (!isContentCurrent(clients)) return@launch
                     feedFor(sectionId, libraryIds).append(sectionItems(sectionId))
                 } finally {
                     lock.unlock()
                 }
+                if (!isContentCurrent(clients)) return@launch
                 if (gen != sectionGeneration(sectionId)) {
                     // This section was re-read (or reloaded) meanwhile and owns the rows. A targeted re-read of
                     // other sections never bumps this generation, so its append still lands normally.
@@ -736,6 +858,7 @@ class DashboardViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (!isContentCurrent(clients)) return@launch
                 if (gen != sectionGeneration(sectionId)) {
                     updateSectionPaging(sectionId) { it.copy(loadingMore = false) }
                     return@launch
@@ -743,6 +866,12 @@ class DashboardViewModel @Inject constructor(
                 updateSectionPaging(sectionId) { it.copy(loadingMore = false) }
                 _state.update {
                     it.copy(error = e.message ?: context.getString(R.string.common_load_more_failed))
+                }
+            } finally {
+                if (writerLocked) sectionWriterMutex.unlock()
+                // Only the operation that still owns this section/session may clear its spinner.
+                if (isContentCurrent(clients) && gen == sectionGeneration(sectionId)) {
+                    updateSectionPaging(sectionId) { it.copy(loadingMore = false) }
                 }
             }
         }
@@ -848,12 +977,14 @@ class DashboardViewModel @Inject constructor(
      */
     private fun refreshLists() {
         if (!_state.value.hasSession) return
+        val clients = sessionManager.clients.value ?: return
         val generation = ++listsGeneration
-        viewModelScope.launch {
+        sessionScope?.launch {
+            if (!isContentCurrent(clients)) return@launch
             try {
-                val readListDtos = runCatching { listRepository.readLists() }.getOrNull() ?: return@launch
-                val collectionDtos = runCatching { listRepository.collections() }.getOrNull()
-                if (generation != listsGeneration) return@launch
+                val readListDtos = cancellableCatching { listRepository.readLists() }.getOrNull() ?: return@launch
+                val collectionDtos = cancellableCatching { listRepository.collections() }.getOrNull()
+                if (generation != listsGeneration || !isContentCurrent(clients)) return@launch
                 val readLists = readListDtos.map { dto -> readListEntry(dto) }
                 val collections = collectionDtos?.map { dto -> collectionEntry(dto) }
                 _state.update {
@@ -862,16 +993,17 @@ class DashboardViewModel @Inject constructor(
                 // Both endpoints are the full, unfiltered set the Lists tab caches, so persisting them keeps the
                 // next cold start's first paint in step with what this refresh just showed. smartLists stays
                 // untouched: a null there means "not written".
-                runCatching {
+                cancellableCatching {
                     // Same first page the Lists tab caches (its PAGE_SIZE): this is a launch seed, not the strip.
                     catalogCache.saveLists(
                         collections?.take(LISTS_CACHE_PAGE_SIZE),
                         readLists.take(LISTS_CACHE_PAGE_SIZE),
+                        cacheNamespace = clients.cacheNamespace,
                     )
                 }
                 if (!layout.continuation) return@launch
                 val continuations = computeContinuations(readListDtos)
-                if (generation != listsGeneration) return@launch
+                if (generation != listsGeneration || !isContentCurrent(clients)) return@launch
                 applyContinuations(continuations)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -902,46 +1034,73 @@ class DashboardViewModel @Inject constructor(
     }
 
     /** Persists the first page of every section: the launch seed contract, whatever depth the screen is at. */
-    private suspend fun persistDashboard(sections: List<DashboardSection<out Any>>) {
+    private suspend fun persistDashboard(sections: List<DashboardSection<out Any>>, cacheNamespace: String? = null) {
         catalogCache.saveDashboard(
             sections.map { section ->
                 @Suppress("UNCHECKED_CAST")
                 (section as DashboardSection<Any>).copy(items = section.items.take(SECTION_PAGE_SIZE))
             },
+            cacheNamespace,
         )
     }
 
-    private suspend fun load() {
-        try {
-            loadMutex.withLock { loadLocked() }
-        } finally {
-            drainPendingLoadMore()
+    private fun load() {
+        val clients = sessionManager.clients.value ?: return
+        load(clients)
+    }
+
+    private fun load(clients: ApiClients): Job {
+        prepareSession(clients)
+        val scope = sessionScope ?: return viewModelScope.launch { }
+        val ready = sessionReady
+        return scope.launch {
+            val owner = requireNotNull(currentCoroutineContext()[Job])
+            try {
+                ready?.join()
+                loadMutex.withLock {
+                    sectionWriterMutex.withLock {
+                        if (isContentCurrent(clients)) loadLocked(clients, owner)
+                    }
+                }
+            } finally {
+                // Waiting jobs own nothing. Only the Job that set loading=true may clear it or
+                // drain pagination, even when another load was cancelled while waiting for a lock.
+                if (isContentCurrent(clients) && loadingOwner === owner) {
+                    loadingOwner = null
+                    _state.update { state -> if (state.loading) state.copy(loading = false) else state }
+                    drainPendingLoadMore()
+                }
+            }
         }
     }
 
     /** One-time read of the persisted scope before the first feed query (otherwise the "all libraries" default wins). */
-    private suspend fun ensureScopeLoaded() {
-        if (scopeLoaded) return
-        scopeLoaded = true
-        val stored = runCatching { appSettings.dashboardBrowseScope.first() }
+    private suspend fun ensureScopeLoaded(clients: ApiClients) {
+        if (scopeLoaded || !isContentCurrent(clients)) return
+        val stored = cancellableCatching { appSettings.dashboardBrowseScope.first() }
             .getOrDefault(AppSettingsStore.SCOPE_ALL)
+        if (!isContentCurrent(clients)) return
+        scopeLoaded = true
         if (stored != _state.value.libraryScope) {
             _state.update { it.copy(libraryScope = stored) }
         }
     }
 
     /** A persisted single-library scope whose library disappeared falls back to "all libraries" (as on iOS). */
-    private suspend fun normalizeScope(libraries: List<LibraryDto>) {
+    private suspend fun normalizeScope(clients: ApiClients, libraries: List<LibraryDto>) {
         val current = _state.value.libraryScope
         val normalized = normalizeLibraryScope(current, libraries)
-        if (normalized != current) {
+        if (normalized != current && isContentCurrent(clients)) {
             _state.update { it.copy(libraryScope = normalized) }
-            appSettings.setDashboardBrowseScope(normalized)
+            if (isContentCurrent(clients)) {
+                appSettings.setDashboardBrowseScope(normalized)
+            }
         }
     }
 
-    private suspend fun loadLocked() {
-        ensureScopeLoaded()
+    private suspend fun loadLocked(clients: ApiClients, owner: Job) {
+        ensureScopeLoaded(clients)
+        if (!isContentCurrent(clients)) return
         feedsGeneration++
         // A load-more already in flight was computed before this reload started: make it land as stale for every
         // section, since this reload owns all of them.
@@ -949,13 +1108,23 @@ class DashboardViewModel @Inject constructor(
         // A list-row refresh already in flight was computed before this reload started: make it land as stale
         // instead of overwriting the newer rows this reload is about to write.
         listsGeneration++
-        _state.update { it.copy(hasSession = true, loading = true, error = null) }
+        loadingOwner = owner
+        _state.update { state ->
+            state.copy(
+                hasSession = true,
+                loading = true,
+                error = null,
+                // A full reload invalidates every in-flight append and owns the subsequent spinner state.
+                sectionPaging = state.sectionPaging.mapValues { (_, paging) -> paging.copy(loadingMore = false) },
+            )
+        }
         // Data-cache parity (iOS DashboardSectionCacheStore): paint the cached first page immediately,
         // before any network round-trip below — waiting even one request would show a blank screen for
         // that long and then replace the cache almost instantly, which looks like no cache at all.
         // Only seeds an empty screen, never overrides.
         if (_state.value.sections == null) {
-            val cached = runCatching { catalogCache.seedDashboard() }.getOrDefault(emptyList())
+            val cached = cancellableCatching { catalogCache.seedDashboard(clients.cacheNamespace) }.getOrDefault(emptyList())
+            if (!isContentCurrent(clients)) return
             if (cached.isNotEmpty()) {
                 rawSections = cached
                 _state.update {
@@ -971,11 +1140,13 @@ class DashboardViewModel @Inject constructor(
         }
         // Read the library list first: the scope menu needs it anyway, and the single-library fallback above
         // must not query the feeds with a library id the server no longer knows.
-        val libraries = runCatching { libraryRepository.libraries() }.getOrDefault(emptyList())
-        normalizeScope(libraries)
+        val libraries = cancellableCatching { libraryRepository.libraries() }.getOrDefault(emptyList())
+        if (!isContentCurrent(clients)) return
+        normalizeScope(clients, libraries)
         // Read the pinned set straight from DataStore: avoids a startup race where the first load triggered by a ready
         // clients session runs before the first pinnedIds emission and mis-resolves the pinned scope to null (= all libraries).
         val pinned = appSettings.pinnedLibraryIds.first()
+        if (!isContentCurrent(clients)) return
         val libraryIds = resolveLibraryScopeIds(_state.value.libraryScope, pinned)
         try {
             // A reload of the same scope re-reads every page a section already loaded, so neither the strips nor
@@ -991,15 +1162,26 @@ class DashboardViewModel @Inject constructor(
             }
             val previousPaging = _state.value.sectionPaging
             val previousItems = rawSections.associate { it.id to it.items }
-            val sectionItems = coroutineScope {
+            val sectionReloads = coroutineScope {
                 SectionFeedIds.associateWith { id ->
                     async {
                         val feed = feedFor(id, libraryIds)
                         val keepPages = if (scopeChanged) 0 else previousPaging[id]?.page ?: 0
-                        feed.reload(previousItems[id].orEmpty(), keepPages, newQuery = scopeChanged)
+                        lockFor(id).withLock {
+                            if (!isContentCurrent(clients)) {
+                                return@withLock SectionReloadSnapshot(
+                                    previousItems[id].orEmpty(), feed.page, feed.hasMore,
+                                )
+                            }
+                            val items = feed.reload(previousItems[id].orEmpty(), keepPages, newQuery = scopeChanged)
+                            // append() uses this same lock, so items and page/hasMore stay one snapshot.
+                            SectionReloadSnapshot(items, feed.page, feed.hasMore)
+                        }
                     }
                 }.mapValues { it.value.await() }
             }
+            val sectionItems = sectionReloads.mapValues { it.value.items }
+            if (!isContentCurrent(clients)) return
             val keepReading = sectionItems.getValue("keepReading")
             val onDeck = sectionItems.getValue("onDeck")
             val releasedBooks = sectionItems.getValue("recentlyReleasedBooks")
@@ -1008,8 +1190,8 @@ class DashboardViewModel @Inject constructor(
             val updatedSeries = sectionItems.getValue("recentlyUpdatedSeries")
             val readBooks = sectionItems.getValue("recentlyReadBooks")
             val sectionPaging = SectionFeedIds.associateWith { id ->
-                val feed = sectionFeeds.getValue(id)
-                DashboardSectionPaging(page = feed.page, hasMore = feed.hasMore)
+                val reload = sectionReloads.getValue(id)
+                DashboardSectionPaging(page = reload.page, hasMore = reload.hasMore)
             }
             // Section order/titles/default card kinds aligned with iOS DashboardSection.allCases and defaultCardKind
             val sections = listOfNotNull(
@@ -1022,10 +1204,13 @@ class DashboardViewModel @Inject constructor(
                 if (readBooks.isNotEmpty()) DashboardSection("recentlyReadBooks", context.getString(R.string.dashboard_section_recently_read_books), DashboardCardKind.Large, readBooks) else null,
             )
             val collectionDtos = listRepository.collections()
+            if (!isContentCurrent(clients)) return
             val readListDtos = listRepository.readLists()
+            if (!isContentCurrent(clients)) return
             val collections = collectionDtos.map { collectionEntry(it) }
             val readLists = readListDtos.map { readListEntry(it) }
             val continuations = computeContinuations(readListDtos)
+            if (!isContentCurrent(clients)) return
             // readListsInProgress comes first in the iOS allCases order (opt-in via the settings toggle)
             val allSections = if (continuations.isNotEmpty()) {
                 listOf(
@@ -1037,11 +1222,13 @@ class DashboardViewModel @Inject constructor(
             } else {
                 sections
             }
-            rawSections = allSections
             // Persist the first page (ids + shaped rows) so the next launch can paint before the network answers.
             // First page only, even when this reload kept deeper pages on screen: the cache is a launch seed,
             // and writing every merged row on each content change would churn the store for no benefit.
-            runCatching { persistDashboard(allSections) }
+            // Pin the write to the captured session: reading the active namespace here could store A under B.
+            cancellableCatching { persistDashboard(allSections, clients.cacheNamespace) }
+            if (!isContentCurrent(clients)) return
+            rawSections = allSections
             _state.update {
                 it.copy(
                     loading = false,
@@ -1053,7 +1240,10 @@ class DashboardViewModel @Inject constructor(
                     libraries = libraries,
                 )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            if (!isContentCurrent(clients)) return
             _state.update {
                 // Keep whatever is on screen (the cached first page): a failed refresh must not blank
                 // the tab. The global offline indicator carries the connectivity signal, so the error

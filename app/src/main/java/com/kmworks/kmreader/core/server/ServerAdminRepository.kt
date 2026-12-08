@@ -29,11 +29,13 @@ import com.kmworks.kmreader.core.data.librariesChanged
 import com.kmworks.kmreader.core.data.libraryCondition
 import com.kmworks.kmreader.core.data.searchBody
 import com.kmworks.kmreader.core.network.ServerConfigStore
+import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.network.instanceStorageKey
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -101,6 +103,7 @@ class ServerAdminRepository @Inject constructor(
     private val sessionManager: SessionManager,
     private val serverProfileStore: ServerProfileStore,
     private val configStore: ServerConfigStore,
+    private val serverReachability: ServerReachability,
     private val contentChangeBus: ContentChangeBus,
 ) {
 
@@ -119,6 +122,18 @@ class ServerAdminRepository @Inject constructor(
     val adminStatus: Flow<Boolean> = configStore.config
         .map { it?.isAdmin == true }
         .distinctUntilChanged()
+
+    /** Reactive server-management gate: role, active instance and connectivity in one snapshot. */
+    val adminCapabilities: Flow<ServerAdminCapabilities> = combine(
+        configStore.config,
+        serverReachability.offline,
+    ) { config, offline ->
+        ServerAdminCapabilities(
+            instanceKey = config.instanceStorageKey(),
+            isAdmin = config?.isAdmin == true,
+            isOnline = !offline,
+        )
+    }.distinctUntilChanged()
 
     /**
      * Storage key of the active server as a flow: screens that hold a per-server snapshot collect it to

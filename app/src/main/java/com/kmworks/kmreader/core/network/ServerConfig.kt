@@ -1,6 +1,8 @@
 package com.kmworks.kmreader.core.network
 
 import android.content.Context
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -91,20 +93,28 @@ class ServerConfigStore(private val context: Context) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    val config: Flow<ServerConfig?> = context.serverConfigStore.data.map { prefs ->
+    val config: Flow<ServerConfig?> = context.serverConfigStore.data.map(::readActiveConfig)
+
+    private fun readActiveConfig(prefs: Preferences): ServerConfig? {
         val baseUrl = prefs[Keys.BaseUrl].orEmpty()
-        if (baseUrl.isBlank()) {
-            null
-        } else {
-            ServerConfig(
-                baseUrl = baseUrl,
-                username = prefs[Keys.Username].orEmpty(),
-                password = prefs[Keys.Password].orEmpty(),
-                apiKey = prefs[Keys.ApiKey].orEmpty(),
-                isAdmin = prefs[Keys.IsAdmin] ?: false,
-                cacheKeyUrl = prefs[Keys.CacheKeyUrl].orEmpty(),
-            )
-        }
+        if (baseUrl.isBlank()) return null
+        return ServerConfig(
+            baseUrl = baseUrl,
+            username = prefs[Keys.Username].orEmpty(),
+            password = prefs[Keys.Password].orEmpty(),
+            apiKey = prefs[Keys.ApiKey].orEmpty(),
+            isAdmin = prefs[Keys.IsAdmin] ?: false,
+            cacheKeyUrl = prefs[Keys.CacheKeyUrl].orEmpty(),
+        )
+    }
+
+    private fun writeActiveConfig(prefs: MutablePreferences, config: ServerConfig) {
+        prefs[Keys.BaseUrl] = config.normalizedBaseUrl
+        prefs[Keys.Username] = config.username
+        prefs[Keys.Password] = config.password
+        prefs[Keys.ApiKey] = config.apiKey
+        prefs[Keys.IsAdmin] = config.isAdmin
+        prefs[Keys.CacheKeyUrl] = config.normalizedCacheKeyUrl
     }
 
     /** Saved instance list, ordered by lastUsedAt descending (mirrors iOS fetchServerDisplayItems). */
@@ -142,24 +152,33 @@ class ServerConfigStore(private val context: Context) {
         }.orEmpty()
 
     suspend fun save(config: ServerConfig) {
-        context.serverConfigStore.edit { prefs ->
-            prefs[Keys.BaseUrl] = config.normalizedBaseUrl
-            prefs[Keys.Username] = config.username
-            prefs[Keys.Password] = config.password
-            prefs[Keys.ApiKey] = config.apiKey
-            prefs[Keys.IsAdmin] = config.isAdmin
-            prefs[Keys.CacheKeyUrl] = config.normalizedCacheKeyUrl
-        }
+        context.serverConfigStore.edit { prefs -> writeActiveConfig(prefs, config) }
     }
 
     /**
-     * Persist a successful login (mirrors iOS upsertInstance): deduped by any saved address + username;
-     * repeated logins only refresh credentials and lastUsedAt, avoiding orphan instances.
-     * [displayName] is the custom name entered while adding the server; when blank, an existing
-     * instance keeps its name and a new instance keeps the default (host fallback at display time).
+     * Replace the active session only if it is still [expected]. DataStore serializes the whole edit,
+     * so a probe that finished after another login/switch cannot write its stale configuration back.
      */
-    suspend fun upsertInstance(config: ServerConfig, displayName: String? = null) {
+    suspend fun saveIfCurrent(expected: ServerConfig, config: ServerConfig): Boolean {
+        var saved = false
+        context.serverConfigStore.edit { prefs ->
+            if (readActiveConfig(prefs) != expected) return@edit
+            writeActiveConfig(prefs, config)
+            saved = true
+        }
+        return saved
+    }
+
+    /**
+     * Persist a successful login and activate its canonical instance in one DataStore transaction
+     * (mirrors iOS upsertInstance): deduped by any saved address + username; repeated logins refresh
+     * credentials and lastUsedAt without creating orphan instances. Activating the upserted row is
+     * important when login used a new address: the active config must keep the existing cache anchor.
+     * [displayName] is the optional custom name; an existing instance keeps its name when it is blank.
+     */
+    suspend fun activateLogin(config: ServerConfig, displayName: String? = null): ServerConfig {
         val trimmedName = displayName?.trim().orEmpty()
+        var activated: ServerConfig? = null
         context.serverConfigStore.edit { prefs ->
             val list = decodeInstances(prefs[Keys.InstancesJson]).toMutableList()
             // Signing in through a different address of an already saved server must refresh that
@@ -182,7 +201,11 @@ class ServerConfigStore(private val context: Context) {
             }
             if (existingIndex >= 0) list[existingIndex] = instance else list.add(instance)
             prefs[Keys.InstancesJson] = json.encodeToString(list)
+            val active = instance.toConfig()
+            writeActiveConfig(prefs, active)
+            activated = active
         }
+        return checkNotNull(activated)
     }
 
     /** Update an instance's lastUsedAt (called after switching/login, keeping the list order fresh). */

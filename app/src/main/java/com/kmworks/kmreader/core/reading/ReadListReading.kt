@@ -26,6 +26,10 @@ data class ReadListReadingDocument(
     val entries: List<ReadListReadingEntry> = emptyList(),
 )
 
+/** The unscoped legacy owner is unknowable: keep its local view, never its pending uploads. */
+internal fun ReadListReadingDocument.asSafeLegacyAdoption(): ReadListReadingDocument =
+    ReadListReadingDocument(entries.map { it.copy(dirty = false) })
+
 /**
  * The read-list continuation wire format: Komga per-user client settings, one key per read list, the
  * value the same JSON object the original writes, so both apps read each other's state.

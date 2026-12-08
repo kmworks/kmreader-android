@@ -103,7 +103,8 @@ data class FilesSnapshot(
 
 data class ServerAdminUiState(
     val page: ServerAdminPage = ServerAdminPage.Info,
-    val isAdmin: Boolean = true,
+    val isAdmin: Boolean = false,
+    val isOnline: Boolean = false,
     val info: ServerInfoSnapshot = ServerInfoSnapshot(),
     val infoLoading: Boolean = false,
     val updateCheck: UpdateCheckDto? = null,
@@ -120,7 +121,9 @@ data class ServerAdminUiState(
     val logLoading: Boolean = false,
     /** Transient one-shot notice (R.string id) consumed by the screen's snackbar. */
     val messageRes: Int? = null,
-)
+) {
+    val canAdministerOnline: Boolean get() = isAdmin && isOnline
+}
 
 /**
  * Server management screen state (mirrors iOS ServerInfoView + ServerTasksView + ServerSessionsView +
@@ -137,6 +140,10 @@ class ServerAdminViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(ServerAdminUiState())
     val state: StateFlow<ServerAdminUiState> = _state.asStateFlow()
+    private var capabilityGeneration = 0
+
+    private fun isCapabilityCurrent(generation: Int): Boolean =
+        generation == capabilityGeneration && _state.value.canAdministerOnline
 
     /**
      * The queue as the SSE stream announces it. The stats endpoint has the same number, but only at the moment it was
@@ -146,31 +153,70 @@ class ServerAdminViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            val isAdmin = repository.isAdmin()
-            _state.update {
-                it.copy(
-                    isAdmin = isAdmin,
-                    updateSupported = repository.hasFeature(ServerFeature.UpdateCheck),
-                )
+            var activeInstance: String? = null
+            var couldAdminister = false
+            repository.adminCapabilities.collect { capabilities ->
+                capabilityGeneration++
+                val instanceChanged = activeInstance != capabilities.instanceKey
+                activeInstance = capabilities.instanceKey
+                val shouldLoad = capabilities.canAdministerOnline && (instanceChanged || !couldAdminister)
+                couldAdminister = capabilities.canAdministerOnline
+                _state.update { current ->
+                    if (instanceChanged || !capabilities.canManageServer) {
+                        // A different account must never see the previous account's admin snapshot.
+                        ServerAdminUiState(
+                            page = current.page,
+                            isAdmin = capabilities.canManageServer,
+                            isOnline = capabilities.isOnline,
+                            updateSupported = repository.hasFeature(ServerFeature.UpdateCheck),
+                        )
+                    } else {
+                        current.copy(
+                            isAdmin = capabilities.canManageServer,
+                            isOnline = capabilities.isOnline,
+                            infoLoading = if (capabilities.canAdministerOnline) current.infoLoading else false,
+                            updateSupported = repository.hasFeature(ServerFeature.UpdateCheck),
+                            librariesLoading = if (capabilities.canAdministerOnline) current.librariesLoading else false,
+                            tasks = current.tasks.copy(
+                                loading = if (capabilities.canAdministerOnline) current.tasks.loading else false,
+                                busy = if (capabilities.canAdministerOnline) current.tasks.busy else false,
+                            ),
+                            sessions = current.sessions.copy(
+                                loading = if (capabilities.canAdministerOnline) current.sessions.loading else false,
+                                kickingId = if (capabilities.canAdministerOnline) current.sessions.kickingId else null,
+                            ),
+                            scheduledLoading = if (capabilities.canAdministerOnline) current.scheduledLoading else false,
+                            history = current.history.copy(
+                                loading = if (capabilities.canAdministerOnline) current.history.loading else false,
+                            ),
+                            files = current.files.copy(
+                                loading = if (capabilities.canAdministerOnline) current.files.loading else false,
+                            ),
+                            logLoading = if (capabilities.canAdministerOnline) current.logLoading else false,
+                        )
+                    }
+                }
+                if (shouldLoad) open(_state.value.page)
             }
-            if (isAdmin) loadInfo()
         }
     }
 
     fun open(page: ServerAdminPage) {
         _state.update { it.copy(page = page) }
-        if (!_state.value.isAdmin) return
+        if (!_state.value.canAdministerOnline) return
+        val generation = capabilityGeneration
         viewModelScope.launch {
+            if (!isCapabilityCurrent(generation)) return@launch
             when (page) {
-                ServerAdminPage.Info, ServerAdminPage.ServerInfo -> loadInfo()
-                ServerAdminPage.Libraries -> loadLibraries()
-                ServerAdminPage.Tasks -> loadTasks()
+                ServerAdminPage.Info, ServerAdminPage.ServerInfo -> loadInfo(generation)
+                ServerAdminPage.Libraries -> loadLibraries(generation)
+                ServerAdminPage.Tasks -> loadTasks(generation)
                 ServerAdminPage.Sessions -> loadSessions(reset = true)
-                ServerAdminPage.Scheduled -> loadScheduled()
+                ServerAdminPage.Scheduled -> loadScheduled(generation)
                 ServerAdminPage.History -> loadHistory(reset = true)
                 // The browser always restarts at the server root.
                 ServerAdminPage.Files -> loadDirectory(null)
-                ServerAdminPage.Log -> loadLog()
+                ServerAdminPage.Log -> loadLog(generation)
                 // Handled by their own screens with dedicated view models.
                 ServerAdminPage.LibrariesAdmin,
                 ServerAdminPage.ApiKeys,
@@ -185,7 +231,7 @@ class ServerAdminViewModel @Inject constructor(
 
     // region info
 
-    private suspend fun loadInfo() {
+    private suspend fun loadInfo(generation: Int) {
         _state.update { it.copy(infoLoading = true, messageRes = null) }
         val nativeInfo: ServerInfoDto? = repository.serverInfo()
         val actuatorInfo = repository.actuatorInfo()
@@ -241,6 +287,7 @@ class ServerAdminViewModel @Inject constructor(
 
         // The queue size has no metric counterpart; it arrives over SSE instead.
         val queueSize = stats?.tasks?.queueSize
+        if (!isCapabilityCurrent(generation)) return
         _state.update {
             it.copy(
                 infoLoading = false,
@@ -260,9 +307,10 @@ class ServerAdminViewModel @Inject constructor(
 
     // region libraries
 
-    private suspend fun loadLibraries() {
+    private suspend fun loadLibraries(generation: Int) {
         _state.update { it.copy(librariesLoading = true, messageRes = null) }
         val libraries = repository.librariesStats()
+        if (!isCapabilityCurrent(generation)) return
         _state.update {
             it.copy(
                 librariesLoading = false,
@@ -276,13 +324,14 @@ class ServerAdminViewModel @Inject constructor(
 
     // region tasks
 
-    private suspend fun loadTasks() {
+    private suspend fun loadTasks(generation: Int) {
         _state.update { it.copy(tasks = it.tasks.copy(loading = true), messageRes = null) }
         val stats: ServerTaskStatsDto? = repository.serverStats()?.tasks
         // Stock Komga: the same numbers come from the komga.tasks.* actuator meters, per type.
         val types = stats?.types.orEmpty()
             .ifEmpty { repository.actuatorTaskStats() }
             .sortedByDescending { it.executions ?: 0L }
+        if (!isCapabilityCurrent(generation)) return
         _state.update {
             it.copy(
                 tasks = TasksSnapshot(
@@ -295,10 +344,13 @@ class ServerAdminViewModel @Inject constructor(
     }
 
     fun cancelAllTasks() {
-        if (_state.value.tasks.busy) return
+        if (!_state.value.canAdministerOnline || _state.value.tasks.busy) return
+        val generation = capabilityGeneration
         _state.update { it.copy(tasks = it.tasks.copy(busy = true)) }
         viewModelScope.launch {
+            if (!isCapabilityCurrent(generation)) return@launch
             val ok = repository.emptyTaskQueue()
+            if (!isCapabilityCurrent(generation)) return@launch
             // The stream will announce an empty queue within its 10 s tick; clearing it here keeps the badge from
             // claiming work that the user just cancelled. Nothing else is lost: the next frame replaces the snapshot.
             if (ok) taskQueueStore.update(0, emptyMap())
@@ -308,7 +360,7 @@ class ServerAdminViewModel @Inject constructor(
                     messageRes = if (ok) R.string.server_admin_tasks_cleared else R.string.server_admin_action_failed,
                 )
             }
-            if (ok) loadTasks()
+            if (ok) loadTasks(generation)
         }
     }
 
@@ -316,24 +368,36 @@ class ServerAdminViewModel @Inject constructor(
 
     // region sessions
 
-    /** Serialises session paging requests; see [loadSessions]. */
-    private var sessionsInFlight = false
+    /** Generation that owns the in-flight session page, so an old request cannot block recovery. */
+    private var sessionsGenerationInFlight: Int? = null
 
     fun loadSessions(reset: Boolean = false, scope: SessionScope = _state.value.sessions.scope) {
         // The list triggers a load from each of its last rows, so several requests can arrive before the
         // first one has flagged `loading`: one guard here keeps them from asking for the same page twice.
-        if (sessionsInFlight) return
-        sessionsInFlight = true
+        if (!_state.value.canAdministerOnline || sessionsGenerationInFlight != null) return
+        val generation = capabilityGeneration
+        sessionsGenerationInFlight = generation
         viewModelScope.launch {
             try {
-                loadSessionsInternal(reset, scope)
+                loadSessionsInternal(reset, scope, generation)
             } finally {
-                sessionsInFlight = false
+                if (sessionsGenerationInFlight == generation) {
+                    sessionsGenerationInFlight = null
+                    // If a capability change made the old request stale while recovery was waiting
+                    // on its slot, finish that recovery now instead of leaving an empty new snapshot.
+                    if (generation != capabilityGeneration &&
+                        _state.value.page == ServerAdminPage.Sessions &&
+                        _state.value.canAdministerOnline
+                    ) {
+                        loadSessions(reset = true)
+                    }
+                }
             }
         }
     }
 
-    private suspend fun loadSessionsInternal(reset: Boolean, scope: SessionScope) {
+    private suspend fun loadSessionsInternal(reset: Boolean, scope: SessionScope, generation: Int) {
+        if (!isCapabilityCurrent(generation)) return
         val previous = _state.value.sessions
         val fresh = reset || previous.scope != scope
         // Paging follows the page counter, not entries.size / PAGE_SIZE: the merge below drops repeats,
@@ -341,6 +405,7 @@ class ServerAdminViewModel @Inject constructor(
         val page = if (fresh) 0 else previous.page + 1
         _state.update { it.copy(sessions = previous.copy(scope = scope, loading = true)) }
         val result = repository.sessions(scope, page = page, size = SESSION_PAGE_SIZE)
+        if (!isCapabilityCurrent(generation)) return
         // The server pages by offset over a list that keeps changing while the user scrolls: a session
         // that expires or a request that reorders the list puts the same id on two pages. Both copies
         // used to go into the list, whose keys are the ids -- a duplicate key throws. De-duplicating
@@ -364,10 +429,13 @@ class ServerAdminViewModel @Inject constructor(
 
     fun kickSession(entry: SessionEntry) {
         val sessions = _state.value.sessions
-        if (sessions.kickingId != null || entry.current) return
+        if (!_state.value.canAdministerOnline || sessions.kickingId != null || entry.current) return
+        val generation = capabilityGeneration
         _state.update { it.copy(sessions = sessions.copy(kickingId = entry.id)) }
         viewModelScope.launch {
+            if (!isCapabilityCurrent(generation)) return@launch
             val ok = repository.kickSession(sessions.scope, entry)
+            if (!isCapabilityCurrent(generation)) return@launch
             _state.update {
                 it.copy(
                     sessions = it.sessions.copy(kickingId = null),
@@ -382,9 +450,10 @@ class ServerAdminViewModel @Inject constructor(
 
     // region scheduled tasks
 
-    private suspend fun loadScheduled() {
+    private suspend fun loadScheduled(generation: Int) {
         _state.update { it.copy(scheduledLoading = true, messageRes = null) }
         val tasks = repository.actuatorScheduledTasks()
+        if (!isCapabilityCurrent(generation)) return
         _state.update {
             it.copy(
                 scheduledLoading = false,
@@ -398,27 +467,38 @@ class ServerAdminViewModel @Inject constructor(
 
     // region history
 
-    /** Serialises history paging requests; see [loadHistory]. */
-    private var historyInFlight = false
+    /** Generation that owns the in-flight history page, mirroring session recovery. */
+    private var historyGenerationInFlight: Int? = null
 
     fun loadHistory(reset: Boolean = false) {
         // Same trigger-per-row situation as the session list; one guard keeps the requests serial.
-        if (historyInFlight) return
-        historyInFlight = true
+        if (!_state.value.canAdministerOnline || historyGenerationInFlight != null) return
+        val generation = capabilityGeneration
+        historyGenerationInFlight = generation
         viewModelScope.launch {
             try {
-                loadHistoryInternal(reset)
+                loadHistoryInternal(reset, generation)
             } finally {
-                historyInFlight = false
+                if (historyGenerationInFlight == generation) {
+                    historyGenerationInFlight = null
+                    if (generation != capabilityGeneration &&
+                        _state.value.page == ServerAdminPage.History &&
+                        _state.value.canAdministerOnline
+                    ) {
+                        loadHistory(reset = true)
+                    }
+                }
             }
         }
     }
 
-    private suspend fun loadHistoryInternal(reset: Boolean) {
+    private suspend fun loadHistoryInternal(reset: Boolean, generation: Int) {
+        if (!isCapabilityCurrent(generation)) return
         val previous = _state.value.history
         val page = if (reset) 0 else previous.page + 1
         _state.update { it.copy(history = previous.copy(loading = true)) }
         val result = repository.history(page = page, size = HISTORY_PAGE_SIZE)
+        if (!isCapabilityCurrent(generation)) return
         // Events are appended while the user reads them and the server pages by offset, so an event id
         // can repeat across pages; the list's keys are the ids, and a duplicate key throws.
         val merged = (if (reset) result.items else previous.events + result.items).distinctBy { it.id }
@@ -441,12 +521,15 @@ class ServerAdminViewModel @Inject constructor(
     // region filesystem
 
     fun loadDirectory(path: String?) {
-        viewModelScope.launch { loadDirectoryInternal(path) }
+        if (!_state.value.canAdministerOnline) return
+        val generation = capabilityGeneration
+        viewModelScope.launch { loadDirectoryInternal(path, generation) }
     }
 
-    private suspend fun loadDirectoryInternal(path: String?) {
+    private suspend fun loadDirectoryInternal(path: String?, generation: Int) {
         _state.update { it.copy(files = it.files.copy(loading = true, error = false)) }
         val listing = repository.directory(path)
+        if (!isCapabilityCurrent(generation)) return
         _state.update {
             it.copy(
                 files = FilesSnapshot(directory = listing, loading = false, error = listing == null),
@@ -458,9 +541,10 @@ class ServerAdminViewModel @Inject constructor(
 
     // region log / shutdown
 
-    private suspend fun loadLog() {
+    private suspend fun loadLog(generation: Int) {
         _state.update { it.copy(logLoading = true) }
         val text = repository.logfile()
+        if (!isCapabilityCurrent(generation)) return
         _state.update {
             it.copy(
                 log = text,
@@ -471,8 +555,12 @@ class ServerAdminViewModel @Inject constructor(
     }
 
     fun shutdown() {
+        if (!_state.value.canAdministerOnline) return
+        val generation = capabilityGeneration
         viewModelScope.launch {
+            if (!isCapabilityCurrent(generation)) return@launch
             val ok = repository.shutdown()
+            if (!isCapabilityCurrent(generation)) return@launch
             _state.update {
                 it.copy(
                     messageRes = if (ok) R.string.server_admin_shutdown_requested else R.string.server_admin_action_failed,

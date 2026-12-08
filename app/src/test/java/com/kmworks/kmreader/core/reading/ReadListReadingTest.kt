@@ -67,6 +67,23 @@ class ReadListReadingTest {
     }
 
     @Test
+    fun `legacy adoption keeps local state but strips pending uploads`() {
+        val legacy = ReadListReadingDocument(
+            listOf(
+                ReadListReadingEntry(readListId = "reading", bookId = "book", readAtMs = 20, dirty = true),
+                ReadListReadingEntry(readListId = "stopped", readAtMs = 10, stopped = true, dirty = true),
+            ),
+        )
+
+        val adopted = legacy.asSafeLegacyAdoption()
+
+        assertEquals(listOf("reading", "stopped"), adopted.entries.map { it.readListId })
+        assertTrue(adopted.entries.none { it.dirty })
+        assertTrue(adopted.entries.first { it.readListId == "stopped" }.stopped)
+        assertEquals("book", adopted.entries.first().bookId)
+    }
+
+    @Test
     fun `merge lets the newer change win in both directions`() {
         val local = listOf(
             ReadListReadingEntry(readListId = "a", bookId = "local-newer", readAtMs = 20, dirty = true),

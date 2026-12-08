@@ -111,6 +111,8 @@ class ServerEndpointTest {
         )
         assertEquals(instance.id, refreshed.id)
         assertEquals("https://komga.example.com", refreshed.cacheKeyUrl)
+        // Login activates the upserted row, so the active config must not anchor caches to the new address.
+        assertEquals("https://komga.example.com#reader", refreshed.toConfig().cacheNamespace)
         assertEquals("https://new.example.org", refreshed.baseUrl)
         assertEquals(4, refreshed.endpoints.size)
         assertEquals("https://new.example.org", refreshed.endpoints.last().url)

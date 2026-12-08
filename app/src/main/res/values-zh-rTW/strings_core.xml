@@ -2,6 +2,7 @@
 <resources>
     <!-- Strings owned by the core/ layer: download states, metadata labels, sort fields. -->
     <string name="download_no_session">無會話</string>
+    <string name="download_wrong_instance">請切回發起此下載的伺服器帳號後重試</string>
     <string name="download_failed">下載失敗</string>
     <string name="download_status_downloading">下載中</string>
     <string name="download_status_queued">排隊中</string>

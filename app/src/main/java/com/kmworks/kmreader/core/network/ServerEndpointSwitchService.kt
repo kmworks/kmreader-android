@@ -72,12 +72,16 @@ class ServerEndpointSwitchService @Inject constructor(
         }
 
         // Same cache anchor, new address: nothing downstream may treat this as another server.
-        configStore.save(
-            current.copy(
+        // The probe above suspends, so commit only if another login/switch has not replaced the
+        // session in the meantime; the switchMutex alone cannot exclude those other writers.
+        val switched = configStore.saveIfCurrent(
+            expected = current,
+            config = current.copy(
                 baseUrl = target,
                 cacheKeyUrl = instance.normalizedCacheKeyUrl,
             ),
         )
+        if (!switched) return@withLock EndpointSwitchResult.NotActiveInstance
         // Keep the instance row's active address in step, so the list shows where it is connected.
         configStore.updateInstanceActiveEndpoint(instance.id, target)
         AppLog.i(TAG, "Switched ${instance.displayName} to $target")
@@ -114,7 +118,7 @@ class ServerEndpointSwitchService @Inject constructor(
                 switchEndpoint(instance, winner, validate = false) == EndpointSwitchResult.Switched
             lastFailover = FailoverOutcome(currentUrl, switched, System.currentTimeMillis())
             if (switched) {
-                AppLog.i(TAG, "Failed over to ${winner?.normalizedUrl}")
+                AppLog.i(TAG, "Failed over to ${winner.normalizedUrl}")
             } else {
                 AppLog.d(TAG, "Failover found no reachable alternate for ${instance.displayName}")
             }

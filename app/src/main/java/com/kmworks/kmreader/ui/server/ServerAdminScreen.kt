@@ -197,7 +197,7 @@ fun ServerAdminScreen(
                 actions = {
                     if (
                         (state.page == ServerAdminPage.Info || state.page == ServerAdminPage.ServerInfo) &&
-                        state.isAdmin
+                        state.canAdministerOnline
                     ) {
                         if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
                             MiuixIconButton(onClick = { viewModel.open(state.page) }) {
@@ -223,6 +223,7 @@ fun ServerAdminScreen(
             when {
                 !state.isAdmin -> CenteredMessage(R.string.server_admin_admin_required)
                 state.page == ServerAdminPage.Info -> InfoPage(
+                    canAdministerOnline = state.canAdministerOnline,
                     // Live count first — it is the stream's own snapshot, and it moves without a refresh. Until
                     // the stream has announced one (SSE off, an older server, a non-admin session) the value this
                     // page fetched from `/stats/server` stands in.
@@ -304,6 +305,7 @@ private fun pageTitleRes(page: ServerAdminPage): Int = when (page) {
  */
 @Composable
 private fun InfoPage(
+    canAdministerOnline: Boolean,
     taskQueueCount: Long?,
     onOpen: (ServerAdminPage) -> Unit,
     onDownloadLog: () -> Unit,
@@ -324,7 +326,7 @@ private fun InfoPage(
             }
         }
 
-        item {
+        if (canAdministerOnline) item {
             SettingsSection(title = stringResource(R.string.server_admin_section_manage)) {
                 SettingsMenuRow(
                     title = stringResource(R.string.server_admin_libraries),
@@ -390,7 +392,7 @@ private fun InfoPage(
             }
         }
 
-        item {
+        if (canAdministerOnline) item {
             SettingsSection(title = stringResource(R.string.server_admin_section_maintenance)) {
                 SettingsMenuRow(
                     title = stringResource(R.string.server_admin_log),
@@ -776,7 +778,7 @@ private fun TasksPage(state: ServerAdminUiState, live: TaskQueueStore.Snapshot, 
                 SettingsDangerRow(
                     text = stringResource(R.string.server_admin_tasks_cancel_all),
                     icon = Icons.Outlined.Cancel,
-                    enabled = queueTotal != 0L && !tasks.busy,
+                    enabled = state.canAdministerOnline && queueTotal != 0L && !tasks.busy,
                     onClick = onCancelAll,
                 )
             }
@@ -888,7 +890,7 @@ private fun SessionsPage(
                         SessionRow(
                             entry = entry,
                             kicking = sessions.kickingId == entry.id,
-                            enabled = sessions.kickingId == null && !entry.current,
+                            enabled = state.canAdministerOnline && sessions.kickingId == null && !entry.current,
                             onKick = { onKick(entry) },
                         )
                         if (index < sessions.entries.lastIndex) {

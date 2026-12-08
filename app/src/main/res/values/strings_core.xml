@@ -2,6 +2,7 @@
 <resources>
     <!-- Strings owned by the core/ layer: download states, metadata labels, sort fields. -->
     <string name="download_no_session">No active session</string>
+    <string name="download_wrong_instance">Switch back to the server account that started this download to retry</string>
     <string name="download_failed">Download failed</string>
     <string name="download_status_downloading">Downloading</string>
     <string name="download_status_queued">Queued</string>

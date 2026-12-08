@@ -2,13 +2,16 @@ package com.kmworks.kmreader.core.server
 
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.network.awaitRawResponse
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -25,13 +28,21 @@ class ServerProfileStore @Inject constructor(
 
     private val _profile = MutableStateFlow<ServerProfile?>(null)
     val profile: StateFlow<ServerProfile?> = _profile.asStateFlow()
+    private var profileNamespace: String? = null
 
     init {
         scope.launch {
-            sessionManager.clients.collect { clients ->
+            sessionManager.clients.collectLatest { clients ->
                 if (clients == null) {
+                    profileNamespace = null
                     _profile.value = null
                 } else {
+                    // Never expose one account's capabilities under the next account while its
+                    // probe is in flight. Endpoint changes keep the namespace and may keep the profile.
+                    if (profileNamespace != clients.cacheNamespace) {
+                        profileNamespace = clients.cacheNamespace
+                        _profile.value = null
+                    }
                     probe(clients)
                 }
             }
@@ -51,16 +62,20 @@ class ServerProfileStore @Inject constructor(
     }
 
     private suspend fun probe(clients: ApiClients) = withContext(Dispatchers.IO) {
-        _profile.value = try {
-            val response = clients.serverApi.getServerInfo().execute()
+        val probed = try {
+            val response = clients.serverApi.getServerInfo().awaitRawResponse()
             if (response.isSuccessful) {
                 val info = response.body()
                 // kmrs settings (skipReadOnNext / recentReadingDays): on failure keep the previous values
                 // (mirrors the degradation semantics of iOS ServerProfileService.fetchSettings).
                 val previous = _profile.value
-                val settings = runCatching {
-                    clients.serverApi.getServerSettings().execute().takeIf { it.isSuccessful }?.body()
-                }.getOrNull()
+                val settings = try {
+                    clients.serverApi.getServerSettings().awaitRawResponse().takeIf { it.isSuccessful }?.body()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
                 ServerProfile(
                     isKmrs = true,
                     features = info?.features.orEmpty()
@@ -74,9 +89,16 @@ class ServerProfileStore @Inject constructor(
             } else {
                 stockProfile()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             // Network errors are likewise treated as stock; no error surfaces to the UI
             stockProfile()
+        }
+        // awaitRawResponse cancels the OkHttp call with collectLatest; the identity check is still
+        // needed because an already-dispatched callback may race the next session's emission.
+        if (sessionManager.isCurrent(clients)) {
+            _profile.value = probed
         }
     }
 

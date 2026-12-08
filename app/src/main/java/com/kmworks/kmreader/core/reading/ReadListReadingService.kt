@@ -65,6 +65,7 @@ class ReadListReadingService @Inject constructor(
     suspend fun record(readListId: String, bookId: String) {
         if (readListId.isBlank() || bookId.isBlank()) return
         if (!appSettings.readListContinuationEnabled.first()) return
+        val clients = sessionManager.clients.value ?: return
         store.put(
             ReadListReadingEntry(
                 readListId = readListId,
@@ -72,6 +73,7 @@ class ReadListReadingService @Inject constructor(
                 readAtMs = System.currentTimeMillis(),
                 dirty = true,
             ),
+            clients.cacheNamespace,
         )
         scope.launch { sync() }
     }
@@ -79,7 +81,8 @@ class ReadListReadingService @Inject constructor(
     /** Stops continuing [readListId]: the next sync deletes its remote key. */
     suspend fun stop(readListId: String) {
         if (!appSettings.readListContinuationEnabled.first()) return
-        store.stop(readListId, System.currentTimeMillis())
+        val clients = sessionManager.clients.value ?: return
+        store.stop(readListId, System.currentTimeMillis(), clients.cacheNamespace)
         scope.launch { sync() }
     }
 
@@ -94,10 +97,13 @@ class ReadListReadingService @Inject constructor(
     suspend fun ownerContext(dtoId: String): ReaderReadListContext? {
         if (dtoId.isBlank()) return null
         if (!appSettings.readListContinuationEnabled.first()) return null
-        val entries = continuations()
+        val clients = sessionManager.clients.value ?: return null
+        // The active UI snapshot can lag one emission behind SessionManager; read the captured
+        // instance's document directly so an A continuation cannot be paired with B's membership query.
+        val entries = store.snapshot(clients.cacheNamespace).entries.filterNot { it.stopped }
         if (entries.isEmpty()) return null
         val memberships = runCatching { detailRepository.bookReadLists(dtoId) }.getOrNull().orEmpty()
-        if (memberships.isEmpty()) return null
+        if (memberships.isEmpty() || !sessionManager.isCurrent(clients)) return null
         val byId = memberships.associateBy { it.id }
         return entries.firstNotNullOfOrNull { entry ->
             byId[entry.readListId]?.let { ReaderReadListContext(readListId = it.id, name = it.name) }
@@ -113,24 +119,35 @@ class ReadListReadingService @Inject constructor(
         if (!appSettings.readListContinuationEnabled.first()) return
         val clients = sessionManager.clients.value ?: return
         syncMutex.withLock {
+            // A sync queued behind another instance's network round trip must not continue.
+            if (!sessionManager.isCurrent(clients)) return@withLock
             val api = api(clients)
             val remote = withContext(Dispatchers.IO) {
                 runCatching { api.getUserSettings().execute() }.getOrNull()
             }
-            if (remote != null && remote.isSuccessful) {
+            if (remote != null && remote.isSuccessful && sessionManager.isCurrent(clients)) {
                 val parsed = remote.body().orEmpty()
                     .mapNotNull { (key, setting) -> ReadListReadingWire.decode(key, setting.value) }
                 if (parsed.isNotEmpty()) {
-                    store.replace(ReadListReadingMerge.applyRemote(store.snapshot().entries, parsed))
+                    val local = store.snapshot(clients.cacheNamespace).entries
+                    if (sessionManager.isCurrent(clients)) {
+                        store.replace(
+                            ReadListReadingMerge.applyRemote(local, parsed),
+                            clients.cacheNamespace,
+                        )
+                    }
                 }
             }
-            upload(api)
+            if (sessionManager.isCurrent(clients)) {
+                upload(api, clients)
+            }
         }
     }
 
-    private suspend fun upload(api: ClientSettingsApi) {
-        val dirty = store.snapshot().entries.filter { it.dirty }
-        if (dirty.isEmpty()) return
+    private suspend fun upload(api: ClientSettingsApi, clients: ApiClients) {
+        val cacheNamespace = clients.cacheNamespace
+        val dirty = store.snapshot(cacheNamespace).entries.filter { it.dirty }
+        if (dirty.isEmpty() || !sessionManager.isCurrent(clients)) return
         val updates = mutableMapOf<String, ClientSettingWriteDto>()
         val pushedIds = mutableSetOf<String>()
         dirty.filterNot { it.stopped }.forEach { entry ->
@@ -138,24 +155,26 @@ class ReadListReadingService @Inject constructor(
             updates[key] = ClientSettingWriteDto(ReadListReadingWire.encode(entry))
             pushedIds += entry.readListId
         }
-        if (updates.isNotEmpty()) {
+        if (updates.isNotEmpty() && sessionManager.isCurrent(clients)) {
             val ok = withContext(Dispatchers.IO) {
                 runCatching { api.saveUserSettings(updates).execute() }.getOrNull()?.isSuccessful == true
             }
+            if (!sessionManager.isCurrent(clients)) return
             if (ok) {
-                store.markClean(pushedIds)
+                store.markClean(pushedIds, cacheNamespace)
             } else {
                 AppLog.w(TAG, "read list reading upload failed: ${updates.size} keys")
             }
         }
         val stopped = dirty.filter { it.stopped }
-        if (stopped.isNotEmpty()) {
+        if (stopped.isNotEmpty() && sessionManager.isCurrent(clients)) {
             val keys = stopped.mapNotNull { ReadListReadingWire.key(it.readListId) }.toSet()
             val ok = keys.isNotEmpty() && withContext(Dispatchers.IO) {
                 runCatching { api.deleteUserSettings(keys).execute() }.getOrNull()?.isSuccessful == true
             }
+            if (!sessionManager.isCurrent(clients)) return
             if (ok) {
-                store.dropStopped(stopped.map { it.readListId }.toSet())
+                store.dropStopped(stopped.map { it.readListId }.toSet(), cacheNamespace)
             } else if (keys.isNotEmpty()) {
                 AppLog.w(TAG, "read list reading stop upload failed: ${keys.size} keys")
             }
