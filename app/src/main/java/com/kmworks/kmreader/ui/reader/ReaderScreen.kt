@@ -1276,6 +1276,7 @@ fun ReaderScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 20.dp)
+                            .readerGlassDepth(!settings.controlsGradient, RoundedCornerShape(50))
                             .clip(RoundedCornerShape(50))
                             .readerGlassBlur(
                                 if (settings.controlsGradient) null else readerGlassBackdrop,
@@ -1289,7 +1290,11 @@ fun ReaderScreen(
                             )
                             // Faint edge keeps the capsule visible on pages matching the
                             // reader background colour
-                            .border(1.dp, pageContentColor.copy(alpha = 0.25f), RoundedCornerShape(50))
+                            .border(
+                                1.dp,
+                                readerGlassBorderColor(readerBackground, pageContentColor, !settings.controlsGradient),
+                                RoundedCornerShape(50),
+                            )
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
@@ -1505,12 +1510,17 @@ fun ReaderScreen(
                         modifier = Modifier
                             // Hug the content, but shrink (title ellipsizes) when space is tight
                             .weight(1f, fill = false)
+                            .readerGlassDepth(!settings.controlsGradient, RoundedCornerShape(24.dp))
                             .clip(RoundedCornerShape(24.dp))
                             .readerGlassBlur(readerGlassBackdrop, RoundedCornerShape(24.dp))
                             .background(readerGlassTint(chromeScrim, readerGlassBackdrop))
                             // Faint edge: keeps the capsule visible on pages matching the
                             // reader background colour
-                            .border(1.dp, chromeContent.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
+                            .border(
+                                1.dp,
+                                readerGlassBorderColor(readerBackground, chromeContent, !settings.controlsGradient),
+                                RoundedCornerShape(24.dp),
+                            )
                             // Swallow stray taps inside the capsule; taps in the gap between the
                             // capsules still turn pages
                             .pointerInput(Unit) { detectTapGestures { } }
@@ -1526,10 +1536,15 @@ fun ReaderScreen(
                     Box(
                         modifier = Modifier
                             .padding(start = 8.dp)
+                            .readerGlassDepth(!settings.controlsGradient, RoundedCornerShape(24.dp))
                             .clip(RoundedCornerShape(24.dp))
                             .readerGlassBlur(readerGlassBackdrop, RoundedCornerShape(24.dp))
                             .background(readerGlassTint(chromeScrim, readerGlassBackdrop))
-                            .border(1.dp, chromeContent.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
+                            .border(
+                                1.dp,
+                                readerGlassBorderColor(readerBackground, chromeContent, !settings.controlsGradient),
+                                RoundedCornerShape(24.dp),
+                            )
                             .pointerInput(Unit) { detectTapGestures { } },
                     ) {
                         topBarMenu()
@@ -1596,6 +1611,7 @@ fun ReaderScreen(
                         // floating free it needs the scrim itself as its container
                         containerColor = if (settings.controlsGradient) chromeContent.copy(alpha = 0.14f) else chromeScrim,
                         blurBackdrop = if (settings.controlsGradient) null else readerGlassBackdrop,
+                        elevated = !settings.controlsGradient,
                     )
                 }
                 // Capsule progress bar (mirrors iOS ReadingProgressBar: dim track, white fill, reversed in RTL)

@@ -852,15 +852,17 @@ fun PageJumpCapsule(
     // or the scrim itself when it floats free (solid mode)
     containerColor: Color = contentColor.copy(alpha = 0.14f),
     blurBackdrop: LayerBackdrop? = null,
+    elevated: Boolean = false,
 ) {
     val capsuleShape = RoundedCornerShape(50)
     Box {
         Box(
             modifier = Modifier
                 .matchParentSize()
+                .readerGlassDepth(elevated, capsuleShape)
                 .readerGlassBlur(blurBackdrop, capsuleShape)
                 .background(readerGlassTint(containerColor, blurBackdrop), capsuleShape)
-                .border(1.dp, contentColor.copy(alpha = 0.25f), capsuleShape),
+                .border(1.dp, readerGlassBorderColor(containerColor, contentColor, elevated), capsuleShape),
         )
         Surface(
             onClick = onClick,

@@ -6,6 +6,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
+import com.kmworks.kmreader.ui.components.glassOuterShadow
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -50,6 +53,19 @@ internal fun Modifier.readerGlassBlur(backdrop: LayerBackdrop?, shape: Shape): M
             colors = BlurDefaults.blurColors(saturation = ReaderGlassSaturation),
         ).clip(shape)
     }
+
+/** Soft outer-only depth for solid-mode controls; gradient mode keeps its original flat treatment. */
+internal fun Modifier.readerGlassDepth(enabled: Boolean, shape: Shape): Modifier =
+    if (enabled) glassOuterShadow(shape = shape, blurRadius = 4.dp, offsetY = 1.dp, alpha = 0.12f) else this
+
+/** Preserve the gradient edge; on solid pages use a quieter page-aware hairline. */
+internal fun readerGlassBorderColor(
+    pageBackground: Color,
+    contentColor: Color,
+    solidMode: Boolean,
+): Color = contentColor.copy(
+    alpha = if (!solidMode) 0.25f else if (pageBackground.luminance() < 0.5f) 0.18f else 0.12f,
+)
 
 /** Blur needs a lighter tint so the page remains visible through the control. */
 internal fun readerGlassTint(color: Color, backdrop: LayerBackdrop?): Color =
