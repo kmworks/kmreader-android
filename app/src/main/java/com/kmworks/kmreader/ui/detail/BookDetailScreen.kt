@@ -551,8 +551,8 @@ internal fun BookDetailBody(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(narrowScrollState)
                         .glassBackdropSource(barHazeState)
+                        .verticalScroll(narrowScrollState)
                         .padding(top = glassTopBarTopPadding() + 16.dp, bottom = 16.dp),
                 ) {
                     Column(

@@ -293,8 +293,8 @@ fun SmartListDetailScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(narrowListScrollState)
                         .glassBackdropSource(barHazeState)
+                        .verticalScroll(narrowListScrollState)
                         .padding(top = glassTopBarTopPadding() + 16.dp, bottom = 16.dp),
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
