@@ -86,17 +86,15 @@ class LoginViewModel @Inject constructor(
                 if (!response.isSuccessful) throw HttpException(response)
                 val user = response.body() ?: throw HttpException(response)
                 val finalConfig = config.copy(isAdmin = user.roles.contains("ADMIN"))
-                // The admin flag is saved with the session (capability gates such as komf read ServerConfig.isAdmin)
-                configStore.save(finalConfig)
-                // Upsert into the instance list (mirrors iOS upsertInstance: repeat logins dedupe and refresh);
-                // the instance name entered on this form is persisted with the row.
-                configStore.upsertInstance(finalConfig, state.instanceName)
+                // Upsert first and activate that canonical row in the same transaction. In particular,
+                // logging in through a new address must retain the existing instance's cache anchor.
+                val activeConfig = configStore.activateLogin(finalConfig, state.instanceName)
                 // Komga issues a session token with every authenticated response; keep it so later requests
                 // carry only `X-Auth-Token` (iOS AuthService.establishSession stores it the same way).
                 // Temporary clients never record it themselves — this is the explicit "credentials accepted" write.
                 response.headers()[ApiClients.SESSION_TOKEN_HEADER]
                     ?.takeIf { it.isNotEmpty() }
-                    ?.let { sessionTokens.set(finalConfig.sessionIdentity, it) }
+                    ?.let { sessionTokens.set(activeConfig.sessionIdentity, it) }
                 _uiState.update { it.copy(loading = false, connectedUser = user) }
             } catch (e: HttpException) {
                 val message = if (e.code() == 401 || e.code() == 403) {

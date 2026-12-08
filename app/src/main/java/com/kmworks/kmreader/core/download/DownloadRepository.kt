@@ -273,8 +273,23 @@ class DownloadRepository @Inject constructor(
         mediaType: String? = null,
         epubDivinaCompatible: Boolean? = null,
     ) {
+        val clients = sessionManager.clients.value ?: run {
+            AppLog.w("Download", "skip enqueue without an active session: $bookDtoId")
+            return
+        }
+        val cacheNamespace = clients.cacheNamespace
+        val existingOwner = enqueueMeta.getString("$bookDtoId#owner", null).orEmpty().ifBlank {
+            DownloadMeta.read(File(downloadsDir, bookDtoId))?.cacheNamespace.orEmpty()
+        }
+        if (existingOwner.isNotBlank() && existingOwner != cacheNamespace) {
+            // The legacy layout is global by book id. Until it is migrated, never overwrite another
+            // server account's directory or replace its unique work with a differently owned task.
+            AppLog.w("Download", "skip $bookDtoId: download belongs to another server account")
+            return
+        }
         enqueueMeta.edit {
             putString(bookDtoId, title)
+            putString("$bookDtoId#owner", cacheNamespace)
             putInt("$bookDtoId#pages", pageCount)
             putString("$bookDtoId#kind", spec.kind.metaValue)
             putString("$bookDtoId#format", spec.format)
@@ -291,7 +306,7 @@ class DownloadRepository @Inject constructor(
         }
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(
-                if (_wifiOnly.value) NetworkType.UNMETERED else NetworkType.NOT_REQUIRED,
+                if (_wifiOnly.value) NetworkType.UNMETERED else NetworkType.CONNECTED,
             )
             .build()
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
@@ -302,6 +317,7 @@ class DownloadRepository @Inject constructor(
                 DownloadWorker.KEY_CONCURRENCY to pageConcurrency,
                 DownloadWorker.KEY_KIND to spec.kind.metaValue,
                 DownloadWorker.KEY_FORMAT to spec.format,
+                DownloadWorker.KEY_CACHE_NAMESPACE to cacheNamespace,
             ))
             .setConstraints(constraints)
             .addTag(DownloadWorker.TAG)
@@ -444,6 +460,11 @@ class DownloadRepository @Inject constructor(
         downloadsDir.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
             val meta = DownloadMeta.read(dir) ?: return@forEach
             if (!meta.isComplete(dir) || meta.coverFile(dir) != null) return@forEach
+            // A known owner is the only server that can supply this book's thumbnail. Legacy
+            // unowned downloads retain the old best-effort probe behaviour.
+            if (meta.cacheNamespace.isNotBlank() && meta.cacheNamespace != clients.cacheNamespace) {
+                return@forEach
+            }
             val attemptKey = "${clients.cacheNamespace}#${dir.name}"
             if (!coverBackfillAttempts.add(attemptKey)) return@forEach
             if (DownloadCover.save(clients.okHttpClient, clients.bookThumbnailUrl(dir.name), dir)) {
@@ -489,6 +510,7 @@ class DownloadRepository @Inject constructor(
         enqueueMeta.edit {
             remove(bookDtoId)
             remove("$bookDtoId#pages")
+            remove("$bookDtoId#owner")
             remove("$bookDtoId#paused")
             remove("$bookDtoId#library")
             remove("$bookDtoId#kind")

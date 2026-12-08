@@ -1,6 +1,5 @@
 package com.kmworks.kmreader.core.network
 
-import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,25 +24,47 @@ class ServerReachability @Inject constructor() {
     /** True while the configured server is considered unreachable. */
     val offline: StateFlow<Boolean> = _offline
 
-    private val consecutiveFailures = AtomicInteger(0)
+    private val lock = Any()
+    private var activeSession = 0L
+    private var consecutiveFailures = 0
 
-    /** An HTTP response arrived (any status code): the server is reachable. */
+    /** An HTTP response arrived (any status code): the current server is reachable. */
     fun recordSuccess() {
-        consecutiveFailures.set(0)
-        _offline.value = false
-    }
-
-    /** A request died at the network layer (no response at all). */
-    fun recordFailure() {
-        if (consecutiveFailures.incrementAndGet() >= OFFLINE_THRESHOLD) {
-            _offline.value = true
+        synchronized(lock) {
+            consecutiveFailures = 0
+            _offline.value = false
         }
     }
 
-    /** The instance (server) changed; the old verdict no longer applies. */
-    fun reset() {
-        consecutiveFailures.set(0)
+    /** A response from [session] arrived; ignore it if that client has already been replaced. */
+    fun recordSuccess(session: Long) {
+        synchronized(lock) {
+            if (session != activeSession) return
+            consecutiveFailures = 0
+            _offline.value = false
+        }
+    }
+
+    /** A request from [session] died at the network layer (no response at all). */
+    fun recordFailure(session: Long) {
+        synchronized(lock) {
+            // Checking the URL inside ApiClients is not enough: its baseUrl never changes, even
+            // after SessionManager has activated another account or server. The generation keeps
+            // a late response from that retired client out of the new server's failure counter.
+            if (session != activeSession) return
+            consecutiveFailures += 1
+            if (consecutiveFailures >= OFFLINE_THRESHOLD) {
+                _offline.value = true
+            }
+        }
+    }
+
+    /** Activate a newly built client and return the generation its requests must report with. */
+    fun activate(): Long = synchronized(lock) {
+        activeSession += 1
+        consecutiveFailures = 0
         _offline.value = false
+        activeSession
     }
 
     companion object {

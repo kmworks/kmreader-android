@@ -20,6 +20,30 @@ class DownloadMetaTest {
     val temporaryFolder = TemporaryFolder()
 
     @Test
+    fun `owner namespace round trips and legacy metadata stays unowned`() {
+        val ownedDir = temporaryFolder.newFolder()
+        DownloadMeta.write(
+            ownedDir,
+            title = "Owned",
+            pageCount = 1,
+            kind = DownloadKind.Pages,
+            format = DownloadSpec.FORMAT_IMAGES,
+            cacheNamespace = "https://komga.example.com#alice",
+        )
+        val legacyDir = temporaryFolder.newFolder()
+        DownloadMeta.write(
+            legacyDir,
+            title = "Legacy",
+            pageCount = 1,
+            kind = DownloadKind.Pages,
+            format = DownloadSpec.FORMAT_IMAGES,
+        )
+
+        assertEquals("https://komga.example.com#alice", DownloadMeta.read(ownedDir)?.cacheNamespace)
+        assertEquals("", DownloadMeta.read(legacyDir)?.cacheNamespace)
+    }
+
+    @Test
     fun `saved cover is not counted as a page`() {
         val dir = temporaryFolder.newFolder()
         File(dir, "001.jpg").writeText("page")

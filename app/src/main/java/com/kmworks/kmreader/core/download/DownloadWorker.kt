@@ -22,6 +22,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 
 /**
  * Whole-book download Worker. The download kind decides what is fetched:
@@ -49,18 +50,31 @@ class DownloadWorker(
         val concurrency = inputData
             .getInt(KEY_CONCURRENCY, AppSettingsStore.DEFAULT_DOWNLOAD_CONCURRENCY)
             .coerceIn(1, 8)
+        val cacheNamespace = inputData.getString(KEY_CACHE_NAMESPACE).orEmpty()
+        // WorkRequests enqueued by older versions have no owner: fail closed instead of guessing
+        // that whichever account happens to be active now is the right one. Retry re-enqueues with one.
+        if (cacheNamespace.isBlank()) return ownershipFailure()
         val sessionManager = EntryPointAccessors
             .fromApplication(applicationContext, ImageLoaderEntryPoint::class.java)
             .sessionManager()
         val clients = sessionManager.clients.value
             ?: return Result.failure(workDataOf(KEY_ERROR to applicationContext.getString(R.string.download_no_session)))
+        if (clients.cacheNamespace != cacheNamespace) return ownershipFailure()
         val dir = File(applicationContext.filesDir, "downloads/$bookId")
+        val diskOwner = DownloadMeta.read(dir)?.cacheNamespace.orEmpty()
+        if (diskOwner.isNotBlank() && diskOwner != cacheNamespace) return ownershipFailure()
         dir.mkdirs()
+        val isOwnerActive = { sessionManager.isCurrent(clients) }
         return try {
             when (kind) {
-                DownloadKind.Pages -> downloadPages(clients.okHttpClient, clients.baseUrl, bookId, title, pageCount, concurrency, dir)
-                else -> downloadSingleFile(clients.okHttpClient, clients.baseUrl, bookId, title, kind, format, dir)
+                DownloadKind.Pages -> downloadPages(
+                    clients.okHttpClient, clients.baseUrl, bookId, title, pageCount, concurrency, dir, isOwnerActive,
+                )
+                else -> downloadSingleFile(
+                    clients.okHttpClient, clients.baseUrl, bookId, title, kind, format, dir, isOwnerActive,
+                )
             }
+            if (!isOwnerActive()) throw DownloadSessionChangedException()
             // Best effort: the cover belongs to the download, so the offline list keeps it after a
             // server switch even though the new server has never seen this book id.
             DownloadCover.save(
@@ -69,18 +83,23 @@ class DownloadWorker(
                 dir,
                 overwrite = true,
             )
+            if (!isOwnerActive()) throw DownloadSessionChangedException()
             DownloadMeta.write(
                 dir = dir,
                 title = title,
                 pageCount = pageCount.coerceAtLeast(if (kind == DownloadKind.Pages) 1 else 0),
                 kind = kind,
                 format = format,
+                cacheNamespace = cacheNamespace,
             )
             AppLog.i("Download", "done: $title ($kind, $pageCount pages, concurrency $concurrency)")
             Result.success()
         } catch (e: CancellationException) {
             // Stopped/cancelled by WorkManager: rethrow, do not retry
             throw e
+        } catch (_: DownloadSessionChangedException) {
+            AppLog.w("Download", "stopped $title: the active server account changed")
+            ownershipFailure()
         } catch (e: Exception) {
             val doneCount = if (kind == DownloadKind.Pages) {
                 DownloadMeta.pageFileCount(dir)
@@ -98,6 +117,12 @@ class DownloadWorker(
         }
     }
 
+    private fun ownershipFailure(): Result = Result.failure(
+        workDataOf(KEY_ERROR to applicationContext.getString(R.string.download_wrong_instance)),
+    )
+
+    private class DownloadSessionChangedException : Exception()
+
     /** Page-image download (Divina-compatible EPUB, RAR/unknown media), resumable at page level. */
     private suspend fun downloadPages(
         client: OkHttpClient,
@@ -107,6 +132,7 @@ class DownloadWorker(
         pageCount: Int,
         concurrency: Int,
         dir: File,
+        isOwnerActive: () -> Boolean,
     ) {
         val initialDone = DownloadMeta.pageFileCount(dir)
         val doneCounter = AtomicInteger(initialDone)
@@ -116,7 +142,7 @@ class DownloadWorker(
                 if (pageFile(dir, page) != null) continue
                 launch {
                     semaphore.withPermit {
-                        downloadPage(client, baseUrl, bookId, page, dir)
+                        downloadPage(client, baseUrl, bookId, page, dir, isOwnerActive)
                         val done = doneCounter.incrementAndGet()
                         setProgress(workDataOf(
                             KEY_PAGE_DONE to done,
@@ -138,7 +164,9 @@ class DownloadWorker(
         kind: DownloadKind,
         format: String,
         dir: File,
+        isOwnerActive: () -> Boolean,
     ) = withContext(Dispatchers.IO) {
+        if (!isOwnerActive()) throw DownloadSessionChangedException()
         val target = File(dir, DownloadMeta.fileName(format))
         val part = File(dir, target.name + DownloadMeta.PART_SUFFIX)
         part.delete()
@@ -153,7 +181,7 @@ class DownloadWorker(
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val body = response.body
-            part.outputStream().use { out -> body.byteStream().copyTo(out) }
+            streamToFile(body.byteStream(), part, isOwnerActive)
         }
         if (!part.renameTo(target)) {
             part.delete()
@@ -173,7 +201,9 @@ class DownloadWorker(
         bookId: String,
         page: Int,
         dir: File,
+        isOwnerActive: () -> Boolean,
     ) = withContext(Dispatchers.IO) {
+        if (!isOwnerActive()) throw DownloadSessionChangedException()
         val request = Request.Builder()
             .url("$baseUrl/api/v1/books/$bookId/pages/$page")
             .build()
@@ -183,10 +213,28 @@ class DownloadWorker(
             val body = response.body
             val target = File(dir, "%03d.%s".format(page, ext))
             val part = File(dir, target.name + DownloadMeta.PART_SUFFIX)
-            part.outputStream().use { out -> body.byteStream().copyTo(out) }
+            streamToFile(body.byteStream(), part, isOwnerActive)
             if (!part.renameTo(target)) {
                 part.delete()
                 throw IOException("cannot move ${part.name} into place")
+            }
+        }
+    }
+
+    private fun streamToFile(
+        input: InputStream,
+        part: File,
+        isOwnerActive: () -> Boolean,
+    ) {
+        input.use { source ->
+            part.outputStream().use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    if (!isOwnerActive()) throw DownloadSessionChangedException()
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                }
             }
         }
     }
@@ -199,6 +247,7 @@ class DownloadWorker(
         const val KEY_CONCURRENCY = "concurrency"
         const val KEY_KIND = "kind"
         const val KEY_FORMAT = "format"
+        const val KEY_CACHE_NAMESPACE = "cacheNamespace"
         const val KEY_PAGE_DONE = "pageDone"
         const val KEY_PAGE_TOTAL = "pageTotal"
         const val KEY_ERROR = "error"

@@ -9,7 +9,8 @@ import retrofit2.converter.scalars.ScalarsConverterFactory
 
 /**
  * Shared factory for generated/handwritten API services outside ApiClients (core/network is read-only).
- * Reuses the same session's authenticated OkHttpClient and baseUrl; rebuilt when baseUrl becomes invalid.
+ * Reuses services within one session, but never across ApiClients instances: a rebuilt client can carry
+ * different credentials at the same URL, and a cached Retrofit service keeps its original OkHttpClient.
  */
 internal object LocalApiFactory {
 
@@ -20,14 +21,16 @@ internal object LocalApiFactory {
     }
 
     private val lock = Any()
-    private var baseUrl: String? = null
+    private var owner: ApiClients? = null
     private val services = mutableMapOf<Class<*>, Any>()
 
     @Suppress("UNCHECKED_CAST")
     fun <T : Any> create(clients: ApiClients, service: Class<T>): T = synchronized(lock) {
-        if (baseUrl != clients.baseUrl) {
+        // Identity is deliberate: SessionManager deduplicates its inputs by value, so a new ApiClients
+        // means a real configuration/timeout change even when the base URL stayed the same.
+        if (owner !== clients) {
             services.clear()
-            baseUrl = clients.baseUrl
+            owner = clients
         }
         services.getOrPut(service) {
             Retrofit.Builder()

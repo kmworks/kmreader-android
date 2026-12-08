@@ -83,6 +83,20 @@ class SseService @Inject constructor(
     private var cursorInstance: String? = null
     private var activeClients: ApiClients? = null
 
+    private val connectionLock = Any()
+
+    @Volatile
+    private var connectionGeneration = 0L
+
+    private fun isCurrent(generation: Long): Boolean = connectionGeneration == generation
+
+    /** Run a non-suspending state mutation only if its OkHttp callback still owns the connection. */
+    private fun ifCurrent(generation: Long, action: () -> Unit): Boolean = synchronized(connectionLock) {
+        if (!isCurrent(generation)) return@synchronized false
+        action()
+        true
+    }
+
     /** Stream identity for the resume cursor: host + account. */
     private fun streamIdentity(clients: ApiClients): String =
         "${clients.baseUrl}#${clients.config.username}"
@@ -94,36 +108,30 @@ class SseService @Inject constructor(
      * reconnecting do not become events the screens never hear about.
      */
     fun start(clients: ApiClients) {
-        // Another server instance / account / address never resumes the previous stream's cursor
-        val identity = streamIdentity(clients)
-        if (cursorInstance != identity) {
-            lastEventId = null
-            cursorInstance = identity
+        synchronized(connectionLock) {
+            // Another server instance / account / address never resumes the previous stream's cursor
+            val identity = streamIdentity(clients)
+            if (cursorInstance != identity) {
+                lastEventId = null
+                cursorInstance = identity
+            }
+            // Only the same object keeps the existing loop. SessionManager already deduplicates
+            // unrelated writes, and a rebuilt client owns a new reachability generation that this
+            // loop must use even when URL/credentials and the SSE cursor stay compatible.
+            if (connectJob != null && activeClients === clients) return
+            // Invalidate the retired attempt before cancel() can invoke its listener synchronously.
+            val generation = ++connectionGeneration
+            cancelLoop()
+            activeClients = clients
+            val job = scope.launch { runLoop(clients, generation) }
+            connectJob = job
+            // The loop can also end on its own (rejected credentials); forget the job so a later start() is not a no-op
+            job.invokeOnCompletion {
+                synchronized(connectionLock) {
+                    if (connectJob === job) connectJob = null
+                }
+            }
         }
-        // A rebuilt client object with the same server and credentials is the same stream: ApiClients is
-        // recreated by settings/instance writes, and dropping the socket for each of them meant the app spent
-        // its life re-dialing instead of listening.
-        if (connectJob != null && activeClients?.let { sameConnection(it, clients) } == true) return
-        cancelLoop()
-        activeClients = clients
-        val job = scope.launch { runLoop(clients) }
-        connectJob = job
-        // The loop can also end on its own (rejected credentials); forget the job so a later start() is not a no-op
-        job.invokeOnCompletion { if (connectJob === job) connectJob = null }
-    }
-
-    /**
-     * Whether two clients dial the same stream: base URL and credentials only. `isAdmin` is deliberately ignored —
-     * it is filled in by the login/capability probe and flipping it must not cost the connection — and so is the
-     * timeout setting, which the SSE client overrides anyway.
-     */
-    private fun sameConnection(a: ApiClients, b: ApiClients): Boolean {
-        val x = a.config
-        val y = b.config
-        return x.normalizedBaseUrl == y.normalizedBaseUrl &&
-            x.username == y.username &&
-            x.password == y.password &&
-            x.apiKey == y.apiKey
     }
 
     /**
@@ -134,16 +142,21 @@ class SseService @Inject constructor(
      * `scenePhase == .background`, must keep it or the server has nothing to replay on the way back.
      */
     fun stop(preserveCursor: Boolean = true) {
-        cancelLoop()
-        activeClients = null
-        gapPending = true
-        if (!preserveCursor) {
-            lastEventId = null
-            cursorInstance = null
+        synchronized(connectionLock) {
+            // Invalidate callbacks before cancelling the socket: OkHttp may report that cancellation
+            // from another thread, and none of those late callbacks belongs to the next connection.
+            connectionGeneration++
+            cancelLoop()
+            activeClients = null
+            gapPending = true
+            if (!preserveCursor) {
+                lastEventId = null
+                cursorInstance = null
+            }
+            // The queue belonged to this socket; see TaskQueueStore.clear() (iOS does the same in `disconnect`).
+            taskQueueStore.clear()
+            _connectionState.value = SseConnectionState.Disconnected
         }
-        // The queue belonged to this socket; see TaskQueueStore.clear() (iOS does the same in `disconnect`).
-        taskQueueStore.clear()
-        _connectionState.value = SseConnectionState.Disconnected
     }
 
     /**
@@ -169,24 +182,29 @@ class SseService @Inject constructor(
         if (hadLoop) AppLog.d(TAG, "SSE loop stopped from ${callerTag()}")
     }
 
-    private suspend fun runLoop(clients: ApiClients) {
+    private suspend fun runLoop(clients: ApiClients, generation: Long) {
         var backoffMs = INITIAL_BACKOFF_MS
-        while (currentCoroutineContext().isActive) {
+        while (currentCoroutineContext().isActive && isCurrent(generation)) {
             AppLog.d(TAG, "SSE connecting to ${clients.baseUrl}/sse/v1/events")
-            _connectionState.value = SseConnectionState.Connecting
-            val attempt = connectOnce(clients)
-            if (!currentCoroutineContext().isActive) break
+            if (!ifCurrent(generation) { _connectionState.value = SseConnectionState.Connecting }) break
+            val attempt = connectOnce(clients, generation)
+            if (!currentCoroutineContext().isActive || !isCurrent(generation)) break
             if (attempt.rejected) {
                 // Credentials the server refuses cannot be fixed by retrying. Leave the switch alone and wait for a
                 // re-login / foreground restart instead of hammering the endpoint with a request that always fails.
                 AppLog.w(TAG, "SSE stopped: the server rejected the credentials")
-                _connectionState.value = SseConnectionState.Disconnected
-                activeClients = null
+                ifCurrent(generation) {
+                    _connectionState.value = SseConnectionState.Disconnected
+                    activeClients = null
+                }
                 return
             }
             if (attempt.opened) backoffMs = INITIAL_BACKOFF_MS
             val retrySeconds = (backoffMs / 1000L).toInt()
-            _connectionState.value = SseConnectionState.Retrying(retrySeconds)
+            if (!ifCurrent(generation) {
+                    _connectionState.value = SseConnectionState.Retrying(retrySeconds)
+                }
+            ) break
             AppLog.d(TAG, "SSE retrying in ${retrySeconds}s")
             delay(backoffMs)
             if (!attempt.opened) backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
@@ -197,51 +215,66 @@ class SseService @Inject constructor(
     private class Attempt(val opened: Boolean, val rejected: Boolean = false)
 
     /** A single connection; suspends until the connection drops and reports what that attempt produced. */
-    private suspend fun connectOnce(clients: ApiClients): Attempt {
+    private suspend fun connectOnce(clients: ApiClients, generation: Long): Attempt {
         var didOpen = false
         var rejected = false
         var frameCount = 0
         var contentCount = 0
         val closed = CompletableDeferred<Unit>()
+        if (!isCurrent(generation)) return Attempt(opened = false)
+        val resumeId = synchronized(connectionLock) { lastEventId }
         val request = Request.Builder()
             .url(clients.baseUrl + "/sse/v1/events")
             .header("Accept", "text/event-stream")
-            .apply { lastEventId?.let { header("Last-Event-ID", it) } }
+            .apply { resumeId?.let { header("Last-Event-ID", it) } }
             .build()
         val listener = object : EventSourceListener() {
             override fun onOpen(eventSource: EventSource, response: Response) {
-                didOpen = true
-                _connectionState.value = SseConnectionState.Connected
+                val accepted = ifCurrent(generation) {
+                    didOpen = true
+                    _connectionState.value = SseConnectionState.Connected
+                    signalGap()
+                }
+                if (!accepted) {
+                    eventSource.cancel()
+                    closed.complete(Unit)
+                    return
+                }
                 AppLog.i(TAG, "SSE connected (${clients.baseUrl})")
-                signalGap()
             }
 
             override fun onEvent(eventSource: EventSource, id: String?, type: String?, data: String) {
-                if (id != null) lastEventId = id
-                val now = System.currentTimeMillis()
-                _lastEventAt.value = now
-                _events.tryEmit(SseEvent(name = type ?: "message", data = data, atMillis = now))
                 val name = type ?: "message"
-                frameCount++
-                // Keep-alives stay out of the log (the server ticks its task counter every 10 s, which would be pure
-                // noise); the per-connection summary below still reports how many frames the stream carried, so
-                // "silent socket" and "healthy stream" remain distinguishable. Content events are rare enough to log.
-                // The task counter is still delivered to [events]: SseContentSync turns it into the queue badge.
-                if (name != TASK_QUEUE_STATUS) {
-                    contentCount++
-                    _lastContentAt.value = now
-                    AppLog.d(TAG, "SSE event $name id=${id ?: "-"}")
+                val now = System.currentTimeMillis()
+                ifCurrent(generation) {
+                    if (id != null) lastEventId = id
+                    _lastEventAt.value = now
+                    _events.tryEmit(SseEvent(name = name, data = data, atMillis = now))
+                    frameCount++
+                    // Keep-alives stay out of the log (the server ticks its task counter every 10 s, which would be pure
+                    // noise); the per-connection summary below still reports how many frames the stream carried, so
+                    // "silent socket" and "healthy stream" remain distinguishable. Content events are rare enough to log.
+                    // The task counter is still delivered to [events]: SseContentSync turns it into the queue badge.
+                    if (name != TASK_QUEUE_STATUS) {
+                        contentCount++
+                        _lastContentAt.value = now
+                        AppLog.d(TAG, "SSE event $name id=${id ?: "-"}")
+                    }
                 }
             }
 
             override fun onClosed(eventSource: EventSource) {
-                AppLog.d(TAG, "SSE stream closed by the server")
+                if (isCurrent(generation)) AppLog.d(TAG, "SSE stream closed by the server")
                 closed.complete(Unit)
             }
 
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 val code = response?.code
                 response?.close()
+                if (!isCurrent(generation)) {
+                    closed.complete(Unit)
+                    return
+                }
                 when {
                     code == 401 || code == 403 -> {
                         rejected = true
@@ -258,7 +291,18 @@ class SseService @Inject constructor(
             }
         }
         val source = clients.newEventSource(request, listener)
-        eventSource = source
+        val registered = synchronized(connectionLock) {
+            if (!isCurrent(generation)) {
+                false
+            } else {
+                eventSource = source
+                true
+            }
+        }
+        if (!registered) {
+            source.cancel()
+            return Attempt(opened = false)
+        }
         return try {
             // Critical: hold the connection until it drops; returning at onOpen would leak a new connection
             // every 2s, and once OkHttp's 5-per-host limit is reached every request (incl. covers) starves
@@ -269,7 +313,10 @@ class SseService @Inject constructor(
             // (product of a dead socket) or was it just never handed a content frame.
             if (didOpen) AppLog.d(TAG, "SSE connection ended: $frameCount frames, $contentCount content")
             source.cancel()
-            eventSource = null
+            synchronized(connectionLock) {
+                // A retired attempt must never clear the replacement's socket reference.
+                if (eventSource === source) eventSource = null
+            }
         }
     }
 

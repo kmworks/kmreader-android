@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.core.data
 
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.network.awaitRawResponse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -26,10 +27,10 @@ internal suspend fun Call<*>.awaitSuccess(): Boolean = withContext(Dispatchers.I
     }
 }
 
-/** Execute a Retrofit [Call] on IO and return the body, or null on HTTP/decode/network error. */
-internal suspend fun <T> Call<T>.awaitBody(): T? = withContext(Dispatchers.IO) {
-    try {
-        val response = execute()
+/** Execute a Retrofit [Call] cooperatively and return the body, or null on HTTP/decode/network error. */
+internal suspend fun <T> Call<T>.awaitBody(): T? {
+    return try {
+        val response = awaitRawResponse()
         if (response.isSuccessful) {
             response.body()
         } else {
@@ -47,21 +48,21 @@ internal suspend fun <T> Call<T>.awaitBody(): T? = withContext(Dispatchers.IO) {
 }
 
 /**
- * Execute a Retrofit [Call] on IO and return the body, but RETHROW network/decode failures and
+ * Execute a Retrofit [Call] cooperatively and return the body, but RETHROW network/decode failures and
  * throw [retrofit2.HttpException] on non-2xx. For read paths whose caller keeps cached content
  * and must distinguish "server answered empty" from "server unreachable" — [awaitBody] cannot,
  * and treating a failure as an empty page would blank the screen and overwrite the cache.
  */
-internal suspend fun <T> Call<T>.awaitBodyOrThrow(): T? = withContext(Dispatchers.IO) {
+internal suspend fun <T> Call<T>.awaitBodyOrThrow(): T? {
     val response = try {
-        execute()
+        awaitRawResponse()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         AppLog.e("API", "${request().method} ${request().url}", e)
         throw e
     }
-    if (response.isSuccessful) {
+    return if (response.isSuccessful) {
         response.body()
     } else {
         AppLog.w("API", "HTTP ${response.code()} ${request().method} ${request().url}")

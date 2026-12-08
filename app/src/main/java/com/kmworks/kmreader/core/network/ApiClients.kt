@@ -48,11 +48,9 @@ class ApiClients(
     private val sessionTokens: SessionTokenStore? = null,
 ) {
 
-    init {
-        // A rebuilt client means another instance (or another timeout): the old verdict is about a
-        // different server, so reachability starts over instead of flashing the offline indicator.
-        reachability?.reset()
-    }
+    // A rebuilt client means another session (or another timeout): start with a clean verdict.
+    // The generation also prevents this client's late responses from mutating its replacement's state.
+    private val reachabilitySession = reachability?.activate() ?: 0L
 
     /** Normalized base URL (used to compose direct URLs such as thumbnails). */
     val baseUrl: String = config.normalizedBaseUrl
@@ -103,7 +101,7 @@ class ApiClients(
                 // about the server: counting those let fast scrolling flip the offline indicator on its own.
                 if (!chain.call().isCanceled() && targetsCurrent) {
                     AppLog.e("HTTP", "${request.method} ${request.url} network error", e)
-                    reachability?.recordFailure()
+                    reachability?.recordFailure(reachabilitySession)
                 }
                 throw e
             }
@@ -118,7 +116,7 @@ class ApiClients(
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { sessionTokens.putNow(sessionIdentity, it) }
             }
-            if (targetsCurrent) reachability?.recordSuccess()
+            if (targetsCurrent) reachability?.recordSuccess(reachabilitySession)
             response
         }
         .addInterceptor(

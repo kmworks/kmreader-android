@@ -97,6 +97,7 @@ data class LibraryFilterOption(val id: String, val name: String)
 data class MediaUiState(
     val section: MediaSection = MediaSection.Analysis,
     val isAdmin: Boolean = false,
+    val isOnline: Boolean = false,
     val loading: Boolean = true,
     val libraries: List<LibraryFilterOption> = emptyList(),
     val selectedLibraryIds: Set<String> = emptySet(),
@@ -115,7 +116,9 @@ data class MediaUiState(
     val pendingDeleteMatches: PageHashKnownDto? = null,
     val pendingAutoDelete: PageHashKnownDto? = null,
     val messageRes: Int? = null,
-)
+) {
+    val canAdministerOnline: Boolean get() = isAdmin && isOnline
+}
 
 /**
  * Media maintenance, aligned with the iOS media screens: analyzer issues (`media status error /
@@ -133,23 +136,60 @@ class MediaManagementViewModel @Inject constructor(
 
     private var page = 0
     private var loaded = false
+    private var capabilityGeneration = 0
+
+    private fun isCapabilityCurrent(generation: Int): Boolean =
+        generation == capabilityGeneration && _state.value.canAdministerOnline
 
     init {
         viewModelScope.launch {
-            val admin = repository.isAdmin()
-            _state.update { it.copy(isAdmin = admin) }
-            if (!admin) {
-                _state.update { it.copy(loading = false) }
-                return@launch
+            var activeInstance: String? = null
+            var couldAdminister = false
+            repository.adminCapabilities.collect { capabilities ->
+                val generation = ++capabilityGeneration
+                val instanceChanged = activeInstance != capabilities.instanceKey
+                activeInstance = capabilities.instanceKey
+                val shouldLoad = capabilities.canAdministerOnline && (instanceChanged || !couldAdminister)
+                couldAdminister = capabilities.canAdministerOnline
+                if (instanceChanged || !capabilities.canManageServer) {
+                    page = 0
+                    loaded = false
+                    _state.update { current ->
+                        MediaUiState(
+                            section = current.section,
+                            isAdmin = capabilities.canManageServer,
+                            isOnline = capabilities.isOnline,
+                            loading = capabilities.canAdministerOnline,
+                        )
+                    }
+                } else {
+                    _state.update { current ->
+                        current.copy(
+                            isAdmin = capabilities.canManageServer,
+                            isOnline = capabilities.isOnline,
+                            loading = if (capabilities.canAdministerOnline) current.loading else false,
+                            busy = if (capabilities.canAdministerOnline) current.busy else false,
+                            matchesLoading = if (capabilities.canAdministerOnline) current.matchesLoading else false,
+                        )
+                    }
+                }
+                if (shouldLoad) {
+                    viewModelScope.launch {
+                        val libraries = repository.libraries().map { LibraryFilterOption(it.id, it.name) }
+                        if (!isCapabilityCurrent(generation)) return@launch
+                        _state.update { it.copy(libraries = libraries) }
+                        load(reset = true)
+                    }
+                }
             }
-            val libraries = repository.libraries().map { LibraryFilterOption(it.id, it.name) }
-            _state.update { it.copy(libraries = libraries) }
-            load(reset = true)
         }
         // The library filter shows names: re-read them when the library configuration changes elsewhere.
         viewModelScope.launch {
             contentChangeBus.libraryChanges().collect {
+                if (!_state.value.canAdministerOnline) return@collect
+                val generation = capabilityGeneration
                 val libraries = runCatching { repository.libraries() }.getOrNull() ?: return@collect
+                if (!isCapabilityCurrent(generation)) return@collect
                 _state.update { it.copy(libraries = libraries.map { lib -> LibraryFilterOption(lib.id, lib.name) }) }
             }
         }
@@ -214,7 +254,12 @@ class MediaManagementViewModel @Inject constructor(
     }
 
     fun load(reset: Boolean) {
+        if (!_state.value.canAdministerOnline) {
+            _state.update { it.copy(loading = false) }
+            return
+        }
         if (!reset && (loaded || _state.value.loading || _state.value.busy)) return
+        val generation = capabilityGeneration
         if (reset) {
             page = 0
             loaded = false
@@ -249,6 +294,7 @@ class MediaManagementViewModel @Inject constructor(
                         MediaSection.MissingPosters -> repository.missingPosterBooks(page)
                         else -> repository.duplicateBooks(page, size = DUPLICATE_PAGE_SIZE)
                     }
+                    if (!isCapabilityCurrent(generation)) return@launch
                     _state.update {
                         it.copy(
                             books = if (reset) paged.items else it.books + paged.items,
@@ -261,6 +307,7 @@ class MediaManagementViewModel @Inject constructor(
                 }
                 MediaSection.Known -> {
                     val paged = repository.knownPageHashes(page, size = HASH_PAGE_SIZE, actions = actions)
+                    if (!isCapabilityCurrent(generation)) return@launch
                     _state.update {
                         it.copy(
                             known = if (reset) paged.items else it.known + paged.items,
@@ -273,6 +320,7 @@ class MediaManagementViewModel @Inject constructor(
                 }
                 MediaSection.Unknown -> {
                     val paged = repository.unknownPageHashes(page, size = HASH_PAGE_SIZE)
+                    if (!isCapabilityCurrent(generation)) return@launch
                     _state.update {
                         it.copy(
                             unknown = if (reset) paged.items else it.unknown + paged.items,
@@ -288,9 +336,12 @@ class MediaManagementViewModel @Inject constructor(
     }
 
     fun openMatches(hash: String) {
+        if (!_state.value.canAdministerOnline) return
+        val generation = capabilityGeneration
         _state.update { it.copy(matchesHash = hash, matches = emptyList(), matchesLoading = true) }
         viewModelScope.launch {
             val paged = repository.pageHashMatches(hash)
+            if (!isCapabilityCurrent(generation)) return@launch
             _state.update { it.copy(matches = paged.items, matchesLoading = false) }
         }
     }
@@ -306,10 +357,13 @@ class MediaManagementViewModel @Inject constructor(
 
     /** Known-hash action change (auto delete asks for confirmation first on the UI side). */
     fun updateKnownAction(entry: PageHashKnownDto, action: PageHashAction) {
-        if (_state.value.busy) return
+        if (!_state.value.canAdministerOnline || _state.value.busy) return
+        val generation = capabilityGeneration
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
+            if (!isCapabilityCurrent(generation)) return@launch
             val ok = repository.updatePageHash(entry.hash, entry.propertySize, action.raw)
+            if (!isCapabilityCurrent(generation)) return@launch
             _state.update {
                 it.copy(
                     busy = false,
@@ -330,9 +384,13 @@ class MediaManagementViewModel @Inject constructor(
 
     fun confirmDeleteMatches() {
         val entry = _state.value.pendingDeleteMatches ?: return
+        if (!_state.value.canAdministerOnline) return
+        val generation = capabilityGeneration
         _state.update { it.copy(pendingDeleteMatches = null, busy = true) }
         viewModelScope.launch {
+            if (!isCapabilityCurrent(generation)) return@launch
             val ok = repository.deleteAllPageHashMatches(entry.hash)
+            if (!isCapabilityCurrent(generation)) return@launch
             _state.update {
                 it.copy(
                     busy = false,
@@ -363,10 +421,13 @@ class MediaManagementViewModel @Inject constructor(
 
     /** Triage one unknown hash; the row stays hidden until the list is exhausted (like iOS). */
     fun markUnknown(entry: PageHashUnknownDto, action: PageHashAction) {
-        if (_state.value.busy) return
+        if (!_state.value.canAdministerOnline || _state.value.busy) return
+        val generation = capabilityGeneration
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
+            if (!isCapabilityCurrent(generation)) return@launch
             val ok = repository.updatePageHash(entry.hash, entry.propertySize, action.raw)
+            if (!isCapabilityCurrent(generation)) return@launch
             if (!ok) {
                 _state.update {
                     it.copy(busy = false, messageRes = R.string.server_admin_action_failed)
@@ -384,14 +445,17 @@ class MediaManagementViewModel @Inject constructor(
 
     /** Bulk triage of the rows still visible (iOS "Ignore / Manual Delete / Auto Delete Remaining"). */
     fun markAllUnknown(action: PageHashAction) {
-        if (_state.value.busy) return
+        if (!_state.value.canAdministerOnline || _state.value.busy) return
+        val generation = capabilityGeneration
         val snapshot = _state.value
         val visible = snapshot.unknown.filter { it.hash !in snapshot.processedHashes }
         if (visible.isEmpty()) return
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
             for (entry in visible) {
+                if (!isCapabilityCurrent(generation)) return@launch
                 val ok = repository.updatePageHash(entry.hash, entry.propertySize, action.raw)
+                if (!isCapabilityCurrent(generation)) return@launch
                 if (!ok) {
                     _state.update {
                         it.copy(busy = false, messageRes = R.string.server_admin_action_failed)
@@ -406,9 +470,13 @@ class MediaManagementViewModel @Inject constructor(
     }
 
     fun deleteMatch(match: PageHashMatchDto) {
+        if (!_state.value.canAdministerOnline) return
+        val generation = capabilityGeneration
         val hash = _state.value.matchesHash ?: return
         viewModelScope.launch {
+            if (!isCapabilityCurrent(generation)) return@launch
             val ok = repository.deletePageHashMatch(hash, match.bookId, match.pageNumber)
+            if (!isCapabilityCurrent(generation)) return@launch
             _state.update {
                 if (ok) {
                     it.copy(
