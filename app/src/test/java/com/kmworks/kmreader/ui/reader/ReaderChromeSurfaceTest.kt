@@ -26,8 +26,8 @@ class ReaderChromeSurfaceTest {
         assertEquals(lightPage.red, surface.background.red, 0.001f)
         assertEquals(lightPage.green, surface.background.green, 0.001f)
         assertEquals(lightPage.blue, surface.background.blue, 0.001f)
-        // (alpha lands on an 8-bit channel: 0.10 -> 26/255, hence the tolerance)
-        assertEquals(0.10f, surface.border.alpha, 0.005f)
+        // Alpha is quantised to an 8-bit channel, hence the tolerance.
+        assertEquals(0.12f, surface.border.alpha, 0.005f)
     }
 
     @Test

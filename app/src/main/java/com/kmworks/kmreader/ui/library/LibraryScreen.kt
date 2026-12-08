@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
@@ -79,7 +81,9 @@ import com.kmworks.kmreader.ui.components.EmptyState
 import com.kmworks.kmreader.ui.components.resolveLibraryScopeIds
 import com.kmworks.kmreader.ui.components.BookGridCard
 import com.kmworks.kmreader.ui.components.BookListRow
-import com.kmworks.kmreader.ui.components.BrowseFilterButton
+import com.kmworks.kmreader.ui.components.GlassActionButton
+import com.kmworks.kmreader.ui.components.GlassFilterButton
+import com.kmworks.kmreader.ui.components.activeFilterLabels
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
 import com.kmworks.kmreader.ui.components.BrowseSortChip
@@ -101,6 +105,7 @@ import com.kmworks.kmreader.ui.components.LibraryPinSheet
 import com.kmworks.kmreader.ui.components.SeriesGridCard
 import com.kmworks.kmreader.ui.components.SeriesListRow
 import com.kmworks.kmreader.ui.components.libraryScopeLabel
+import com.kmworks.kmreader.ui.components.libraryScopeIcon
 import com.kmworks.kmreader.ui.components.deviceBrowseLayoutDefault
 import com.kmworks.kmreader.ui.components.rememberPersistentBrowseLayout
 import com.kmworks.kmreader.ui.components.bookContextMenuItems
@@ -430,12 +435,14 @@ fun LibraryScreen(
             modifier = Modifier.zIndex(1f),
             // Same real backdrop blur as the dashboard/list tab roots: the scrolling grid or list feeds
             // this state, so content sliding under the bar is blurred instead of hidden by a solid sheet.
-            sheetVisible = seriesGridState.hasScrolled() || booksGridState.hasScrolled() || seriesListState.hasScrolled() || booksListState.hasScrolled(),
+            sheetVisible = false,
             hazeState = hazeState,
+            largeTitle = true,
+            titleVisible = !(seriesGridState.hasScrolled() || booksGridState.hasScrolled() || seriesListState.hasScrolled() || booksListState.hasScrolled()),
             // Only a pushed list (a metadata-chip jump) leaves somewhere: the tab root has no predecessor.
             navigationIcon = onBack?.let { back ->
                 {
-                    IconButton(onClick = back) {
+                    GlassActionButton(onClick = back, hazeState = hazeState) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.common_back),
@@ -444,15 +451,19 @@ fun LibraryScreen(
                 }
             },
             actions = {
+                GlassActionButton(onClick = { setLayout(layout.next) }, hazeState = hazeState) {
+                    Icon(layout.icon, contentDescription = stringResource(layout.labelRes))
+                }
                 // The menu must live inside the same Box as its anchor button: a DropdownMenu placed directly in
                 // the actions Row anchors its popup to that full-width Row and opens against the screen's left edge.
                 Box {
-                    TextButton(onClick = { scopeMenuOpen = true }) {
-                        Text(scopeLabel)
-                        Icon(
-                            Icons.Filled.ArrowDropDown,
-                            contentDescription = stringResource(R.string.library_switch_scope),
-                        )
+                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
+                        Crossfade(
+                            targetState = libraryScopeIcon(state.scope, state.pinnedIds, state.libraries.size),
+                            label = "libraryScopeIcon",
+                        ) { icon ->
+                            Icon(icon, contentDescription = scopeLabel)
+                        }
                     }
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,
@@ -498,19 +509,13 @@ fun LibraryScreen(
                         )
                     }
                 }
-                IconButton(onClick = { setLayout(layout.next) }) {
-                    Icon(
-                        Icons.Filled.GridView,
-                        contentDescription = stringResource(R.string.library_layout_cd, stringResource(layout.labelRes)),
-                    )
-                }
-                BrowseFilterButton(
-                    options = when (contentType) {
+                GlassFilterButton(
+                    onClick = { showOptionsSheet = true },
+                    hazeState = hazeState,
+                    activeCount = when (contentType) {
                         LibraryContentType.Series -> state.seriesBrowseOptions
                         LibraryContentType.Books -> state.booksBrowseOptions
-                    },
-                    contentType = browseContentType,
-                    onClick = { showOptionsSheet = true },
+                    }.activeFilterLabels(browseContentType).size,
                 )
             },
         )

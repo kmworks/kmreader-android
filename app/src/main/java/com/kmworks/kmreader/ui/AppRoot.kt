@@ -8,6 +8,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -83,6 +84,7 @@ import com.kmworks.kmreader.ui.browse.BrowseScreen
 import com.kmworks.kmreader.ui.components.AppTab
 import com.kmworks.kmreader.ui.components.LocalDownloadedIndex
 import com.kmworks.kmreader.ui.components.LocalMiuixBackdropRegistry
+import com.kmworks.kmreader.ui.components.glassOuterShadow
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
 import com.kmworks.kmreader.ui.components.OfflineIndicator
 import com.kmworks.kmreader.ui.dashboard.DashboardScreen
@@ -130,6 +132,9 @@ import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -498,7 +503,13 @@ fun AppRoot(
                 // Keep each tab's remembered state (scroll positions, drafts) alive across tab switches:
                 // without a per-tab SaveableStateProvider the leaving page drops out of composition and its
                 // rememberSaveable state (the lazy list/grid scroll offsets included) is discarded.
+                val tabBackdropBackground = MaterialTheme.colorScheme.background
+                val tabBackdrop = rememberLayerBackdrop {
+                    drawRect(tabBackdropBackground)
+                    drawContent()
+                }
                 val tabStateHolder = rememberSaveableStateHolder()
+                Box(modifier = Modifier.fillMaxSize().layerBackdrop(tabBackdrop)) {
                 tabStateHolder.SaveableStateProvider(tab) {
                 when (tab) {
                     AppTab.Home -> DashboardScreen(
@@ -541,6 +552,7 @@ fun AppRoot(
                     )
                 }
                 }
+                }
 
                 // Floating capsule navigation: drawn after the tab pages (so it stays above their content) and
                 // before the full-screen overlay stack below (so detail/settings/reader pages still cover it).
@@ -557,6 +569,7 @@ fun AppRoot(
                         // Switching tabs leaves the pages of the previous tab on the stack; the reader is
                         // the one page that keeps the screen (a backgrounded read is a phone call away).
                         onSelect = { next -> tab = next },
+                        navBackdrop = if (LocalMiuixBackdropRegistry.current != null) tabBackdrop else null,
                     )
                 }
             }
@@ -1087,31 +1100,40 @@ private fun LayerSlot(
  * insetting it, and the width is capped at 400dp on wide screens.
  */
 @Composable
-private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
+private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBackdrop: LayerBackdrop?) {
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    val lightTheme = MaterialTheme.colorScheme.background.luminance() >= 0.5f
     // Match Miuix's secondaryContainer capsule exactly; only the accent foreground differs.
     val materialSelectedContainer = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
         Color(0xFF434343)
     } else {
-        Color(0xFFF0F0F0)
+        Color(0xFFE3E3E3)
     }
-    val navBackdrop = LocalMiuixBackdropRegistry.current?.activeBackdrop()
     val navBlurColors = if (navBackdrop != null) {
         BlurDefaults.blurColors(saturation = 1.4f)
     } else {
         null
     }
+    Box(
+        modifier = Modifier
+            .widthIn(max = 400.dp)
+            .glassOuterShadow(shape = CircleShape, blurRadius = 6.dp, offsetY = 2.dp, alpha = 0.1f),
+    ) {
     Surface(
         shape = CircleShape,
         color = if (miuix) {
-            MiuixTheme.colorScheme.background.copy(alpha = if (navBackdrop != null) 0.82f else 0.96f)
+            MiuixTheme.colorScheme.background.copy(alpha = if (navBackdrop != null) 0.62f else 0.96f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                alpha = if (navBackdrop != null) 0.82f else 0.94f,
+                alpha = if (navBackdrop != null) 0.62f else 0.94f,
             )
         },
-        tonalElevation = 3.dp,
-        shadowElevation = 10.dp,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+        ),
         modifier = Modifier
             .widthIn(max = 400.dp)
             .then(
@@ -1151,7 +1173,13 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
                         .background(
                             if (isSelected) {
                                 if (miuix) {
-                                    MiuixTheme.colorScheme.secondaryContainer
+                                    if (lightTheme) {
+                                        // The stock near-white selection capsule has too little contrast
+                                        // against the light nav surface, even when the backdrop is blank.
+                                        Color(0xFFE3E3E3)
+                                    } else {
+                                        MiuixTheme.colorScheme.secondaryContainer
+                                    }
                                 } else {
                                     // Stronger monochrome equivalent of Miuix's tinted selection:
                                     // a clearly lighter capsule with its matching high-contrast foreground.
@@ -1188,5 +1216,6 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
                 }
             }
         }
+    }
     }
 }

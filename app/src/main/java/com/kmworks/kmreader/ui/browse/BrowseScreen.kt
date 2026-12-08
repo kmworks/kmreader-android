@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -99,7 +102,12 @@ import com.kmworks.kmreader.ui.components.BookListRow
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.ContextMenuItem
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
+import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
+import com.kmworks.kmreader.ui.components.libraryScopeIcon
+import com.kmworks.kmreader.ui.components.glassBackdropSource
+import com.kmworks.kmreader.ui.components.hasScrolled
+import dev.chrisbanes.haze.rememberHazeState
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.LibraryPinSheet
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
@@ -161,10 +169,14 @@ fun BrowseScreen(
     // Same floating frosted bar as the other tab roots (dashboard / library / lists): a stock M3 TopAppBar
     // painted its own surface-coloured strip above the page, which read as a separate band instead of
     // belonging to the content.
+    val hazeState = rememberHazeState()
+    val resultsGridState = rememberLazyGridState()
+    val groupedListState = rememberLazyListState()
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .glassBackdropSource(hazeState)
                 // The glass bar draws over the page instead of reserving layout space, so the search field
                 // has to start below it explicitly.
                 .padding(top = glassTopBarTopPadding() + 4.dp),
@@ -188,17 +200,6 @@ fun BrowseScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // Layout toggle chip (mirrors the BrowseFilterChipFlow layout chip: cycles list → grid → large grid)
-                AssistChip(
-                    onClick = { setResultsLayout(resultsLayout.next) },
-                    label = { Text(stringResource(resultsLayout.labelRes)) },
-                    leadingIcon = {
-                        Icon(resultsLayout.icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                    },
-                    shape = browseChipShape(),
-                    colors = browseAssistChipColors(),
-                    border = null,
-                )
                 // Sort chip, always drawn: it carries the conditions and the order in one panel, so
                 // the filter chip is not needed as a second door. Only the series/books scopes have
                 // that panel at all -- elsewhere the results are relevance-ranked by the server, and
@@ -229,6 +230,8 @@ fun BrowseScreen(
                 query = query,
                 scope = scope,
                 layout = resultsLayout,
+                gridState = resultsGridState,
+                groupedListState = groupedListState,
                 onShowMore = { target ->
                     scope = target
                     viewModel.onScopeChange(target)
@@ -265,18 +268,26 @@ fun BrowseScreen(
             // bar: there would be nothing to frost, so this page keeps the bare title floating over the
             // page background.
             sheetVisible = false,
+            hazeState = hazeState,
+            largeTitle = true,
+            titleVisible = !(resultsGridState.hasScrolled() || groupedListState.hasScrolled()),
             modifier = Modifier.zIndex(1f),
             actions = {
+                GlassActionButton(
+                    onClick = { setResultsLayout(resultsLayout.next) },
+                    hazeState = hazeState,
+                ) {
+                    Icon(resultsLayout.icon, contentDescription = stringResource(resultsLayout.labelRes))
+                }
                 // Same visibility-scope switch as the library/list pages: text button + dropdown
                 Box {
-                    TextButton(onClick = { scopeMenuOpen = true }) {
-                        Icon(
-                            Icons.Filled.Checklist,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(libraryScopeLabel(state.libraryScope, state.libraries))
+                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
+                        Crossfade(
+                            targetState = libraryScopeIcon(state.libraryScope, state.pinnedIds, state.libraries.size),
+                            label = "browseScopeIcon",
+                        ) { icon ->
+                            Icon(icon, contentDescription = libraryScopeLabel(state.libraryScope, state.libraries))
+                        }
                     }
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,
@@ -371,6 +382,8 @@ private fun SearchResults(
     query: String,
     scope: SearchScope,
     layout: BrowseLayout,
+    gridState: LazyGridState,
+    groupedListState: LazyListState,
     onShowMore: (SearchScope) -> Unit,
     onOpenSeries: (Series) -> Unit,
     onOpenBook: (Book) -> Unit,
@@ -386,6 +399,7 @@ private fun SearchResults(
             state = state,
             query = query,
             layout = layout,
+            listState = groupedListState,
             onShowMore = onShowMore,
             onLoadMoreKind = onLoadMoreKind,
             onOpenSeries = onOpenSeries,
@@ -396,7 +410,6 @@ private fun SearchResults(
         )
         return
     }
-    val gridState = rememberLazyGridState()
     // Bottom detection: request the next page once the last visible item enters the final 6;
     // the VM guards against loading/no-more itself.
     val shouldLoadMore by remember(gridState) {
@@ -603,6 +616,7 @@ private fun GroupedSearchResults(
     state: BrowseUiState,
     query: String,
     layout: BrowseLayout,
+    listState: LazyListState,
     onShowMore: (SearchScope) -> Unit,
     onLoadMoreKind: (SearchScope) -> Unit,
     onOpenSeries: (Series) -> Unit,
@@ -618,6 +632,7 @@ private fun GroupedSearchResults(
         DashboardCardKind.Medium.widthDp.dp
     }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp + LocalNavOverlaySpace.current),
     ) {

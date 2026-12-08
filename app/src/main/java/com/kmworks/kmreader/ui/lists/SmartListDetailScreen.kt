@@ -20,7 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
@@ -151,17 +152,18 @@ fun SmartListDetailScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .zIndex(2f),
-                sheetVisible = railScrollState.hasScrolled() || wideListScrollState.hasScrolled() || narrowListScrollState.hasScrolled(),
+                sheetVisible = false,
                 hazeState = barHazeState,
+                showTitle = false,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    GlassActionButton(onClick = onBack, hazeState = barHazeState) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
                 actions = {
                     Box {
-                        IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.common_more))
+                        GlassActionButton(onClick = { menuOpen = true }, hazeState = barHazeState) {
+                            Icon(Icons.Filled.MoreHoriz, contentDescription = stringResource(R.string.common_more))
                         }
                         KmDropdownMenu(
                             expanded = menuOpen,

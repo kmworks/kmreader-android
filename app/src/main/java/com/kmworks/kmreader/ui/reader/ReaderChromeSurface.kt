@@ -1,6 +1,9 @@
 package com.kmworks.kmreader.ui.reader
 
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import com.kmworks.kmreader.ui.components.glassOuterShadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -36,6 +39,15 @@ internal data class ReaderChromeSurface(
     val border: Color,
     val shadowElevation: Dp,
 )
+
+/** Same outer-only shadow model as the app's glass controls, tuned to the reader's compact chrome. */
+internal fun Modifier.readerChromeShadow(surface: ReaderChromeSurface, shape: Shape): Modifier =
+    glassOuterShadow(
+        shape = shape,
+        blurRadius = surface.shadowElevation * 2,
+        offsetY = 1.dp,
+        alpha = 0.10f,
+    )
 
 /** Step the chrome's fill away from a dark page. */
 private const val CHROME_LIFT = 0.10f
@@ -80,12 +92,11 @@ internal fun readerChromeSurface(
         border = contentColor.copy(
             alpha = when {
                 // A dark page can afford a stronger hairline: its fill step is subtle against black.
-                dark && prominent -> 0.30f
-                dark -> 0.20f
-                // Light pages keep the original 0.10 chrome hairline; the pill gets a visible edge
-                // because on that palette the edge is all it has.
+                dark && prominent -> 0.28f
+                dark -> 0.18f
+                // Light pages keep a subtle but visible edge; the pill stays one step stronger.
                 prominent -> 0.20f
-                else -> 0.10f
+                else -> 0.12f
             },
         ),
         shadowElevation = if (prominent) PILL_SHADOW else CHROME_SHADOW,

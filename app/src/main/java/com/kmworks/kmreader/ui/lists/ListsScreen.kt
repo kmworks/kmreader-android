@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -84,7 +85,9 @@ import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
 import com.kmworks.kmreader.ui.components.PullRefreshBox
 import com.kmworks.kmreader.ui.components.readListContextMenuItems
 import com.kmworks.kmreader.ui.components.smartListContextMenuItems
+import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
+import com.kmworks.kmreader.ui.components.libraryScopeIcon
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
@@ -452,10 +455,11 @@ private fun ListsGroupPage(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .zIndex(2f),
-                sheetVisible = gridState.hasScrolled(),
+                sheetVisible = false,
                 hazeState = barHazeState,
+                showTitle = false,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    GlassActionButton(onClick = onBack, hazeState = barHazeState) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = stringResource(R.string.common_back),
@@ -464,7 +468,7 @@ private fun ListsGroupPage(
                 },
                 actions = {
                     if (onCreateSmartList != null) {
-                        IconButton(onClick = onCreateSmartList) {
+                        GlassActionButton(onClick = onCreateSmartList, hazeState = barHazeState) {
                             Icon(
                                 Icons.Filled.Add,
                                 contentDescription = stringResource(R.string.smartlist_new_title),
@@ -711,13 +715,15 @@ private fun ListsTabBody(
         GlassTopBar(
             title = stringResource(R.string.lists_tab_title),
             modifier = Modifier.zIndex(1f),
-            sheetVisible = pageListState.hasScrolled(),
+            sheetVisible = false,
             hazeState = hazeState,
+            largeTitle = true,
+            titleVisible = !pageListState.hasScrolled(),
             actions = {
                 // New Smart List (kmrs capability): the strip hides itself when there are none, so the
                 // tab needs its own entry instead of relying on the group page being reachable.
                 if (onCreateSmartList != null) {
-                    IconButton(onClick = onCreateSmartList) {
+                    GlassActionButton(onClick = onCreateSmartList, hazeState = hazeState) {
                         Icon(
                             Icons.Filled.Add,
                             contentDescription = stringResource(R.string.smartlist_new_title),
@@ -726,14 +732,13 @@ private fun ListsTabBody(
                 }
                 // LibraryScopeMenu: all libraries / pinned / single library
                 Box {
-                    TextButton(onClick = { scopeMenuOpen = true }) {
-                        Icon(
-                            Icons.Filled.Checklist,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(libraryScopeLabel(state.libraryScope, state.libraries))
+                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
+                        Crossfade(
+                            targetState = libraryScopeIcon(state.libraryScope, state.pinnedIds, state.libraries.size),
+                            label = "listsScopeIcon",
+                        ) { icon ->
+                            Icon(icon, contentDescription = libraryScopeLabel(state.libraryScope, state.libraries))
+                        }
                     }
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,

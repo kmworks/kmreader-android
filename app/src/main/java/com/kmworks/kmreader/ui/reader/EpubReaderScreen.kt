@@ -97,7 +97,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -2271,7 +2270,7 @@ private fun RealEpubReader(
                             Box(
                                 modifier = Modifier
                                     .matchParentSize()
-                                    .shadow(chromeSurface.shadowElevation, RoundedCornerShape(22.dp))
+                                    .readerChromeShadow(chromeSurface, RoundedCornerShape(22.dp))
                                     .readerGlassBlur(activeReaderGlassBackdrop, RoundedCornerShape(22.dp))
                                     .background(
                                         readerGlassTint(chromeSurface.background, activeReaderGlassBackdrop),
@@ -2421,7 +2420,7 @@ private fun RealEpubReader(
                     .align(Alignment.BottomStart)
                     .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
                     .padding(start = 16.dp, bottom = 16.dp)
-                    .shadow(returnSurface.shadowElevation, CircleShape)
+                    .readerChromeShadow(returnSurface, CircleShape)
                     .readerGlassBlur(activeReaderGlassBackdrop, CircleShape)
                     .background(readerGlassTint(returnSurface.background, activeReaderGlassBackdrop), CircleShape)
                     .border(1.dp, returnSurface.border, CircleShape)
@@ -2740,8 +2739,8 @@ private fun FloatingChromeButton(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(44.dp)
-            // shadow() clips to the shape it draws, so the disc is already a circle here
-            .shadow(surface.shadowElevation, CircleShape)
+            // Outer-only shadow follows the circular disc without showing through its fill.
+            .readerChromeShadow(surface, CircleShape)
             .readerGlassBlur(backdrop, CircleShape)
             .background(readerGlassTint(surface.background, backdrop), CircleShape)
             .border(1.dp, surface.border, CircleShape)
@@ -2776,7 +2775,7 @@ private fun QuickActionCapsule(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .shadow(surface.shadowElevation, CircleShape)
+            .readerChromeShadow(surface, CircleShape)
             .readerGlassBlur(backdrop, CircleShape)
             .background(readerGlassTint(surface.background, backdrop), CircleShape)
             .border(1.dp, surface.border, CircleShape)

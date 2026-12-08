@@ -10,6 +10,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -23,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
@@ -47,6 +51,14 @@ fun normalizeLibraryScope(scope: String, libraries: List<LibraryDto>): String {
     if (libraries.isEmpty() || !scope.startsWith("library:")) return scope
     val id = scope.removePrefix("library:")
     return if (libraries.any { it.id == id }) scope else AppSettingsStore.SCOPE_ALL
+}
+
+/** Icon-only scope button, with the same state mapping as the iOS LibraryScopeMenu. */
+fun libraryScopeIcon(scope: String, pinnedIds: Set<String>, libraryCount: Int): ImageVector = when {
+    scope == AppSettingsStore.SCOPE_PINNED && pinnedIds.size == 1 && libraryCount > 1 -> Icons.Filled.FilterList
+    scope == AppSettingsStore.SCOPE_PINNED && pinnedIds.isNotEmpty() && pinnedIds.size < libraryCount -> Icons.Filled.Checklist
+    scope == AppSettingsStore.SCOPE_PINNED || scope == AppSettingsStore.SCOPE_ALL -> Icons.Filled.Menu
+    else -> Icons.Filled.FilterList
 }
 
 /** Display name of a library scope (mirrors the iOS LibraryScopeMenu labels). */

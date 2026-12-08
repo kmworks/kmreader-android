@@ -1,11 +1,18 @@
 package com.kmworks.kmreader.ui.components
 
+import android.graphics.BlurMaskFilter
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
+import androidx.core.graphics.withTranslation
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
@@ -18,9 +25,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.outlined.FilterAlt
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,6 +46,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -40,10 +55,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -52,8 +72,10 @@ import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.ui.theme.AppUiStyle
 import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
+import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
@@ -111,6 +133,133 @@ internal fun Modifier.glassBackdropSource(hazeState: HazeState): Modifier {
         onDispose { registry.unregister(hazeState, backdrop) }
     }
     return layerBackdrop(backdrop)
+}
+
+/**
+ * A 40dp frosted circular visual with a full 48dp touch target. The glass samples the same page-owned
+ * backdrop as [GlassTopBar], so pushed pages and wide two-pane layouts keep the correct pixels behind it.
+ */
+@Composable
+fun GlassActionButton(
+    onClick: () -> Unit,
+    hazeState: HazeState?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val backdrop = hazeState?.let { state ->
+        LocalMiuixBackdropRegistry.current?.backdrops?.get(state)
+    }
+    val surface = MaterialTheme.colorScheme.surfaceContainerHigh
+    val blurStyle = rememberGlassBlurStyle()
+    Box(modifier = modifier.size(48.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .glassOuterShadow(shape = CircleShape, blurRadius = 3.dp, offsetY = 1.dp, alpha = 0.12f)
+                .then(
+                    when {
+                        backdrop != null -> Modifier.textureBlur(
+                            backdrop = backdrop,
+                            shape = CircleShape,
+                            blurRadius = 32f,
+                            noiseCoefficient = 0f,
+                            colors = BlurDefaults.blurColors(saturation = 1.4f),
+                        )
+                        hazeState != null -> Modifier.clip(CircleShape).hazeEffect(hazeState, blurStyle)
+                        else -> Modifier
+                    },
+                )
+                .background(
+                    color = surface.copy(alpha = if (backdrop != null || hazeState != null) 0.62f else 0.92f),
+                    shape = CircleShape,
+                )
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                    shape = CircleShape,
+                ),
+        )
+        IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp), content = content)
+    }
+}
+
+/** Filter action switching between outlined and filled funnel icons, with an accessible active count. */
+@Composable
+fun GlassFilterButton(
+    onClick: () -> Unit,
+    hazeState: HazeState?,
+    activeCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    GlassActionButton(onClick = onClick, hazeState = hazeState, modifier = modifier) {
+        Icon(
+            imageVector = if (activeCount > 0) Icons.Filled.FilterAlt else Icons.Outlined.FilterAlt,
+            contentDescription = if (activeCount > 0) {
+                stringResource(R.string.browse_filter_count, activeCount)
+            } else {
+                stringResource(R.string.browse_filter)
+            },
+        )
+    }
+}
+
+/**
+ * Draws a soft shadow outside a glass shape without leaving a grey copy underneath its translucent
+ * interior. A normal elevation shadow is painted behind the whole Surface and becomes visible through
+ * the glass; this offscreen pass clears the shape itself and leaves only the outer falloff.
+ */
+internal fun Modifier.glassOuterShadow(
+    shape: Shape,
+    blurRadius: Dp,
+    offsetY: Dp,
+    alpha: Float,
+): Modifier = drawBehind {
+    if (size.width <= 0f || size.height <= 0f || blurRadius <= 0.dp || alpha <= 0f) return@drawBehind
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val blurPx = blurRadius.toPx()
+    val dy = offsetY.toPx()
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK
+        this.alpha = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
+        maskFilter = BlurMaskFilter(blurPx, BlurMaskFilter.Blur.NORMAL)
+    }
+    drawIntoCanvas { canvas ->
+        val nativeCanvas = canvas.nativeCanvas
+        val spread = blurPx * 4f + kotlin.math.abs(dy)
+        val saveCount = nativeCanvas.saveLayer(
+            RectF(-spread, -spread, size.width + spread, size.height + spread),
+            null,
+        )
+        drawGlassShadowOutline(nativeCanvas, outline, paint, dy)
+        paint.maskFilter = null
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        drawGlassShadowOutline(nativeCanvas, outline, paint, 0f)
+        nativeCanvas.restoreToCount(saveCount)
+    }
+}
+
+private fun drawGlassShadowOutline(
+    canvas: android.graphics.Canvas,
+    outline: Outline,
+    paint: android.graphics.Paint,
+    offsetY: Float,
+) {
+    canvas.withTranslation(y = offsetY) {
+        when (outline) {
+            is Outline.Rectangle -> drawRect(outline.rect.left, outline.rect.top, outline.rect.right, outline.rect.bottom, paint)
+            is Outline.Rounded -> drawRoundRect(
+                outline.roundRect.left,
+                outline.roundRect.top,
+                outline.roundRect.right,
+                outline.roundRect.bottom,
+                outline.roundRect.topLeftCornerRadius.x,
+                outline.roundRect.topLeftCornerRadius.y,
+                paint,
+            )
+            is Outline.Generic -> drawPath(outline.path.asAndroidPath(), paint)
+        }
+    }
 }
 
 /** Status bar inset the bar paints under on edge-to-edge screens. */
@@ -246,6 +395,9 @@ fun GlassTopBar(
     modifier: Modifier = Modifier,
     sheetVisible: Boolean = true,
     hazeState: HazeState? = null,
+    showTitle: Boolean = true,
+    largeTitle: Boolean = false,
+    titleVisible: Boolean = true,
     navigationIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
@@ -280,16 +432,26 @@ fun GlassTopBar(
                 if (navigationIcon != null) {
                     navigationIcon()
                 }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = contentColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = if (navigationIcon == null) 16.dp else 0.dp, end = 4.dp),
-                )
+                if (showTitle) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        val titleAlpha by animateFloatAsState(
+                            targetValue = if (titleVisible) 1f else 0f,
+                            label = "glassTitleAlpha",
+                        )
+                        Text(
+                            text = title,
+                            style = if (largeTitle) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge,
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .graphicsLayer { alpha = titleAlpha }
+                                .padding(start = if (navigationIcon == null) 16.dp else 0.dp, end = 4.dp),
+                        )
+                    }
+                } else {
+                    Box(modifier = Modifier.weight(1f))
+                }
                 actions()
             }
         }
