@@ -178,6 +178,7 @@ internal fun EpubFootnotePopup(
             modifier = Modifier
                 .width(with(density) { popupWidthPx.toDp() })
                 .heightIn(max = with(density) { maxHeightPx.toDp() })
+                .readerChromeShadow(surface, shape)
                 .clip(shape)
                 .background(background)
                 .border(1.dp, border, shape)
