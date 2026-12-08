@@ -3,11 +3,17 @@ package com.kmworks.kmreader.ui
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -85,7 +91,9 @@ import com.kmworks.kmreader.ui.components.AppTab
 import com.kmworks.kmreader.ui.components.LocalDownloadedIndex
 import com.kmworks.kmreader.ui.components.LocalMiuixBackdropRegistry
 import com.kmworks.kmreader.ui.components.glassOuterShadow
+import com.kmworks.kmreader.ui.components.LocalNavOverlayController
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
+import com.kmworks.kmreader.ui.components.NavOverlayController
 import com.kmworks.kmreader.ui.components.OfflineIndicator
 import com.kmworks.kmreader.ui.dashboard.DashboardScreen
 import com.kmworks.kmreader.ui.dashboard.DashboardSectionDetailScreen
@@ -237,6 +245,8 @@ private typealias PageMotion = Animatable<Float, AnimationVector1D>
  * row can scroll clear of the bar; the system bar inset is added on top at the call site.
  */
 private val NavOverlaySpace = 76.dp
+private const val NavOverlayEnterAnimationMillis = 180
+private const val NavOverlayExitAnimationMillis = 120
 
 /**
  * The page a system back gesture drags.
@@ -493,8 +503,19 @@ fun AppRoot(
         // height and scrolls underneath it, reserving only LocalNavOverlaySpace at the bottom. Wide layouts just cap the
         // capsule width instead of switching to a different bar shape (no more NavigationBar row eating ~80dp on phones).
         val navigationInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val navOverlayController = remember { NavOverlayController() }
+        val navOverlaySpace by animateDpAsState(
+            targetValue = if (navOverlayController.selectionActive) {
+                0.dp
+            } else {
+                NavOverlaySpace + navigationInset
+            },
+            animationSpec = tween(NavOverlayEnterAnimationMillis, easing = FastOutSlowInEasing),
+            label = "selectionNavOverlaySpace",
+        )
         CompositionLocalProvider(
-            LocalNavOverlaySpace provides (NavOverlaySpace + navigationInset),
+            LocalNavOverlaySpace provides navOverlaySpace,
+            LocalNavOverlayController provides navOverlayController,
             LocalDownloadedIndex provides downloadedIndex,
         ) {
             // The pages no longer own a Scaffold: the root paints the app background behind their edge-to-edge
@@ -556,21 +577,37 @@ fun AppRoot(
 
                 // Floating capsule navigation: drawn after the tab pages (so it stays above their content) and
                 // before the full-screen overlay stack below (so detail/settings/reader pages still cover it).
-                Box(
+                AnimatedVisibility(
+                    visible = !navOverlayController.selectionActive,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center,
+                        .navigationBarsPadding(),
+                    enter = fadeIn(
+                        tween(120, easing = FastOutSlowInEasing),
+                    ) + slideInVertically(
+                        tween(NavOverlayEnterAnimationMillis, easing = FastOutSlowInEasing),
+                    ) { height -> height / 3 },
+                    exit = fadeOut(
+                        tween(90, easing = FastOutSlowInEasing),
+                    ) + slideOutVertically(
+                        tween(NavOverlayExitAnimationMillis, easing = FastOutSlowInEasing),
+                    ) { height -> height / 3 },
                 ) {
-                    FloatingNavBar(
-                        selected = tab,
-                        // Switching tabs leaves the pages of the previous tab on the stack; the reader is
-                        // the one page that keeps the screen (a backgrounded read is a phone call away).
-                        onSelect = { next -> tab = next },
-                        navBackdrop = if (LocalMiuixBackdropRegistry.current != null) tabBackdrop else null,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        FloatingNavBar(
+                            selected = tab,
+                            // Switching tabs leaves the pages of the previous tab on the stack; the reader is
+                            // the one page that keeps the screen (a backgrounded read is a phone call away).
+                            onSelect = { next -> tab = next },
+                            navBackdrop = if (LocalMiuixBackdropRegistry.current != null) tabBackdrop else null,
+                        )
+                    }
                 }
             }
 

@@ -198,6 +198,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     // JVM org.json for unit tests that exercise org.json.JSONObject based models (EpubOverlayPreferences)
     testImplementation("org.json:json:20250517")
     androidTestImplementation(libs.androidx.test.ext.junit)

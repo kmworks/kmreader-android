@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 完整批次選擇與可選的選取狀態展示。 -->
+<resources>
+    <string name="selection_more_actions">更多動作</string>
+    <string name="selection_delete_files">刪除檔案</string>
+    <string name="selection_batch_progress">正在處理 %1$d / %2$d</string>
+    <string name="selection_batch_failure">%2$d 個項目中有 %1$d 個失敗</string>
+    <string name="selection_item_selected">已選取</string>
+    <string name="selection_select_loaded">全選已載入</string>
+    <string name="selection_deselect_loaded">取消全選已載入</string>
+    <string name="selection_delete_books_title">刪除所選書籍的檔案？</string>
+    <string name="selection_delete_series_title">刪除所選系列的檔案？</string>
+    <string name="selection_delete_files_message">將刪除 %1$d 個所選項目的檔案，此操作無法復原。</string>
+</resources>

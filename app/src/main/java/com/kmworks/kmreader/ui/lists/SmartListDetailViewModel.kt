@@ -5,26 +5,51 @@ import androidx.lifecycle.viewModelScope
 import android.content.Context
 import android.os.SystemClock
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.data.ActionRepository
+import com.kmworks.kmreader.core.data.BatchOperationController
+import com.kmworks.kmreader.core.data.BatchOperationOutcome
+import com.kmworks.kmreader.core.data.BookBatchActions
 import com.kmworks.kmreader.core.data.ContentChange
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.ContentChangeKind
 import com.kmworks.kmreader.core.data.DetailIdRegistry
+import com.kmworks.kmreader.core.data.DetailRepository
+import com.kmworks.kmreader.core.data.ListRepository
 import com.kmworks.kmreader.core.data.SmartListRepository
 import com.kmworks.kmreader.core.data.Paged
 import com.kmworks.kmreader.core.data.PagedFeed
 import com.kmworks.kmreader.core.data.PatchOutcome
+import com.kmworks.kmreader.core.data.SeriesBatchActions
 import com.kmworks.kmreader.core.data.observeChanges
+import com.kmworks.kmreader.core.data.toListEntry
 import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.data.toUiSeries
+import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.server.ServerAdminRepository
+import com.kmworks.kmreader.core.server.ServerFeature
+import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.data.Book
+import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SmartListTarget
+import com.kmworks.kmreader.ui.components.completionMessage
+import com.kmworks.kmreader.ui.components.failureMessage
+import com.kmworks.kmreader.ui.components.notificationMessage
+import com.kmworks.kmreader.ui.detail.BookBatchMetadataLoadResult
+import com.kmworks.kmreader.ui.detail.loadBookBatchMetadata
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -32,6 +57,8 @@ import kotlinx.serialization.json.JsonObject
 /** Smart list detail state; books/series == null keeps the sample demo UI. */
 data class SmartListDetailUiState(
     val hasSession: Boolean = false,
+    /** Active account identity used to invalidate loaded DTO ids and selection on direct A → B switches. */
+    val instanceKey: String? = null,
     val loading: Boolean = false,
     val error: String? = null,
     /** DTO id resolved through the registry (a real list can be edited/deleted). */
@@ -45,6 +72,7 @@ data class SmartListDetailUiState(
     val series: List<Series>? = null,
     val loadingMore: Boolean = false,
     val hasMore: Boolean = false,
+    val total: Long? = null,
     /** Server search document, shown as a filter summary in the editor (null while loading). */
     val search: kotlinx.serialization.json.JsonObject? = null,
     /** Stored sharing; the editor prefills it and only admins can change it. */
@@ -52,6 +80,14 @@ data class SmartListDetailUiState(
     val sharedWithUserIds: List<String> = emptyList(),
     /** Hero thumbnail (smart-list cover endpoint). */
     val heroThumbnail: String? = null,
+    /** Pickers are loaded on demand; membership snapshots disable lists already containing the whole selection. */
+    val collections: List<ListEntry>? = null,
+    val readLists: List<ListEntry>? = null,
+    val collectionMembers: Map<Int, Set<String>> = emptyMap(),
+    val readListMembers: Map<Int, Set<String>> = emptyMap(),
+    /** Batch Delete Files is admin-only; komf additionally requires the server capability. */
+    val isAdmin: Boolean = false,
+    val komfAvailable: Boolean = false,
 )
 
 /** Real smart list detail + hits via the kmrs private endpoints. */
@@ -61,10 +97,25 @@ class SmartListDetailViewModel @Inject constructor(
     private val smartListRepository: SmartListRepository,
     private val sessionManager: SessionManager,
     private val contentChangeBus: ContentChangeBus,
+    private val actionRepository: ActionRepository,
+    private val bookBatchActions: BookBatchActions,
+    private val seriesBatchActions: SeriesBatchActions,
+    private val detailRepository: DetailRepository,
+    private val listRepository: ListRepository,
+    private val serverAdminRepository: ServerAdminRepository,
+    private val serverProfileStore: ServerProfileStore,
+    private val serverReachability: ServerReachability,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SmartListDetailUiState())
     val state = _state.asStateFlow()
+
+    private val batchController = BatchOperationController()
+    val batchState = batchController.state
+    val offline = serverReachability.offline
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
 
     private var loadedId: Int? = null
     /** Entry the current state content belongs to (content resets when the entry changes;
@@ -105,12 +156,49 @@ class SmartListDetailViewModel @Inject constructor(
     private var generation = 0
     private var loadJob: kotlinx.coroutines.Job? = null
     private var contentJob: kotlinx.coroutines.Job? = null
+    private var listTargetsJob: kotlinx.coroutines.Job? = null
 
     /** [SystemClock.elapsedRealtime] of the last read, used to skip a redundant settle re-read. */
     private var lastLoadAtMs = 0L
 
     init {
         observeContentChanges()
+        viewModelScope.launch {
+            // Follow the active session: destructive writes and komf availability must not leak across servers.
+            combine(
+                serverAdminRepository.adminStatus,
+                serverProfileStore.profile,
+            ) { isAdmin, profile ->
+                isAdmin to (isAdmin && profile?.features?.contains(ServerFeature.Komf) == true)
+            }.collect { (isAdmin, komfAvailable) ->
+                _state.update { it.copy(isAdmin = isAdmin, komfAvailable = komfAvailable) }
+            }
+        }
+        viewModelScope.launch {
+            var instanceKey = sessionManager.clients.value?.cacheNamespace
+            sessionManager.clients.collect { clients ->
+                val nextKey = clients?.cacheNamespace
+                if (nextKey == instanceKey) return@collect
+                instanceKey = nextKey
+                val stableId = loadedId
+                // A stable SmartList id may coincidentally exist on both servers. Never keep the old DTO rows
+                // merely because the route id did not change; reload the same route against the new session.
+                loadedId = null
+                contentId = null
+                currentDtoId = null
+                currentSearch = null
+                currentTarget = null
+                listTargetsJob?.cancel()
+                val capabilities = _state.value
+                _state.value = SmartListDetailUiState(
+                    hasSession = clients != null,
+                    instanceKey = nextKey,
+                    isAdmin = capabilities.isAdmin,
+                    komfAvailable = capabilities.komfAvailable,
+                )
+                if (stableId != null) load(stableId)
+            }
+        }
     }
 
     /**
@@ -259,7 +347,14 @@ class SmartListDetailViewModel @Inject constructor(
         val hasSession = sessionManager.clients.value != null
         loadJob?.cancel()
         if (contentId != stableId) {
-            _state.value = SmartListDetailUiState(hasSession = hasSession)
+            listTargetsJob?.cancel()
+            val capabilities = _state.value
+            _state.value = SmartListDetailUiState(
+                hasSession = hasSession,
+                instanceKey = sessionManager.clients.value?.cacheNamespace,
+                isAdmin = capabilities.isAdmin,
+                komfAvailable = capabilities.komfAvailable,
+            )
         }
         if (!hasSession) {
             _state.update { it.copy(hasSession = false, loading = false) }
@@ -334,6 +429,7 @@ class SmartListDetailViewModel @Inject constructor(
                         books = books,
                         series = series,
                         hasMore = if (target == SmartListTarget.Book) booksFeed.hasMore else seriesFeed.hasMore,
+                        total = if (target == SmartListTarget.Book) booksFeed.total else seriesFeed.total,
                         search = detail.search,
                         visibility = detail.visibility,
                         sharedWithUserIds = detail.sharedWithUserIds,
@@ -397,6 +493,324 @@ class SmartListDetailViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Batch actions operate on the loaded rows supplied by the screen. The controller executes DTO ids in display
+     * order, and completion retains only failed or unmapped stable ids so a retry never repeats successful writes.
+     */
+    fun markSelected(
+        stableIds: Set<Int>,
+        read: Boolean,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val target = currentTarget ?: return false
+        val targets = targetsFor(target, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(if (read) R.string.book_mark_read else R.string.book_mark_unread),
+            onComplete = onComplete,
+            revalidateAfter = true,
+        ) {
+            when (target) {
+                SmartListTarget.Book -> bookBatchActions.mark(
+                    targets.map { it.second }, read, batchController,
+                )
+                SmartListTarget.Series -> seriesBatchActions.mark(
+                    targets.map { it.second }, read, batchController,
+                )
+            }
+        }
+    }
+
+    fun deleteSelected(stableIds: Set<Int>, onComplete: (Set<Int>) -> Unit): Boolean {
+        if (!_state.value.isAdmin) return false
+        val target = currentTarget ?: return false
+        val targets = targetsFor(target, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.selection_delete_files),
+            onComplete = onComplete,
+            successMessageRes = when (target) {
+                SmartListTarget.Book -> R.string.batch_books_deleted
+                SmartListTarget.Series -> R.string.batch_series_deleted
+            },
+        ) {
+            when (target) {
+                SmartListTarget.Book -> bookBatchActions.deleteFiles(
+                    targets.map { it.second }, batchController,
+                )
+                SmartListTarget.Series -> seriesBatchActions.deleteFiles(
+                    targets.map { it.second }, batchController,
+                )
+            }
+        }
+    }
+
+    fun matchSelectedWithKomf(stableIds: Set<Int>, onComplete: (Set<Int>) -> Unit): Boolean {
+        if (currentTarget != SmartListTarget.Series || !_state.value.komfAvailable) return false
+        val targets = targetsFor(SmartListTarget.Series, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.komf_match),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_series_komf_queued,
+        ) {
+            seriesBatchActions.matchWithKomf(targets.map { it.second }, batchController) { _, state ->
+                state.notificationMessage(context)?.let { message ->
+                    viewModelScope.launch { _events.emit(message) }
+                }
+            }
+        }
+    }
+
+    /** Real BookDto baselines: display models do not contain the locks and raw metadata needed by the editor. */
+    suspend fun loadSelectedBookMetadata(stableIds: Set<Int>): BookBatchMetadataLoadResult {
+        val dtoIds = selectedBookDtoIds(stableIds)
+        if (sessionManager.clients.value == null || serverReachability.offline.value) {
+            return BookBatchMetadataLoadResult(failedIds = dtoIds)
+        }
+        return detailRepository.loadBookBatchMetadata(dtoIds)
+    }
+
+    fun selectedBookDtoIds(stableIds: Set<Int>): List<String> =
+        targetsFor(SmartListTarget.Book, stableIds).map { it.second }
+
+    fun selectedSeriesDtoIds(stableIds: Set<Int>): List<String> =
+        targetsFor(SmartListTarget.Series, stableIds).map { it.second }
+
+    fun updateSelectedBookMetadata(
+        stableIds: Set<Int>,
+        bodies: Map<String, JsonObject>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(SmartListTarget.Book, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.menu_edit_metadata),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_books_updated,
+        ) {
+            bookBatchActions.updateMetadata(targets.map { it.second }, bodies, batchController)
+        }
+    }
+
+    fun updateSelectedSeriesMetadata(
+        stableIds: Set<Int>,
+        body: JsonObject,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(SmartListTarget.Series, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.menu_edit_metadata),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_series_updated,
+        ) {
+            seriesBatchActions.updateMetadata(targets.map { it.second }, body, batchController)
+        }
+    }
+
+    /** Loads picker targets independently of the smart-list query so opening selection never revalidates members. */
+    fun ensureBatchListsLoaded() {
+        if (sessionManager.clients.value == null || serverReachability.offline.value) return
+        // Refresh on every picker opening; a prior snapshot predating a create/add can otherwise linger forever.
+        listTargetsJob?.cancel()
+        val clients = sessionManager.clients.value ?: return
+        listTargetsJob = viewModelScope.launch {
+            try {
+                val (collectionDtos, readListDtos) = coroutineScope {
+                    val collections = async { listRepository.collections() }
+                    val readLists = async { listRepository.readLists() }
+                    collections.await() to readLists.await()
+                }
+                // A server switch while the picker was loading must not install the previous server's targets.
+                if (sessionManager.clients.value?.cacheNamespace != clients.cacheNamespace) return@launch
+                val collections = collectionDtos.map { it.toListEntry() }
+                val readLists = readListDtos.map { it.toListEntry() }
+                val collectionMembers = collections.zip(collectionDtos).associate { (entry, dto) ->
+                    entry.id to dto.seriesIds.toSet()
+                }
+                val readListMembers = readLists.zip(readListDtos).associate { (entry, dto) ->
+                    entry.id to dto.bookIds.toSet()
+                }
+                _state.update {
+                    it.copy(
+                        collections = collections,
+                        readLists = readLists,
+                        collectionMembers = collectionMembers,
+                        readListMembers = readListMembers,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.emit(
+                    context.getString(
+                        R.string.common_action_failed_retry,
+                        context.getString(R.string.lists_add_to_list_title),
+                    ),
+                )
+            }
+        }
+    }
+
+    fun listsAlreadyContaining(stableIds: Set<Int>): Set<Int> {
+        val target = currentTarget ?: return emptySet()
+        val targets = targetsFor(target, stableIds)
+        if (targets.size != stableIds.size) return emptySet()
+        val selectedDtoIds = targets.map { it.second }.toSet()
+        if (selectedDtoIds.isEmpty()) return emptySet()
+        val members = when (target) {
+            SmartListTarget.Book -> _state.value.readListMembers
+            SmartListTarget.Series -> _state.value.collectionMembers
+        }
+        return members.filterValues { it.containsAll(selectedDtoIds) }.keys
+    }
+
+    /** List membership is one bulk read-modify-write, not one request per selected row. */
+    fun addSelectedBooksToReadList(
+        entry: ListEntry,
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        if (!canWriteSelection()) return false
+        val readListDtoId = detailRepository.readListDtoId(entry.id) ?: return false
+        val targets = targetsFor(SmartListTarget.Book, stableIds)
+        if (targets.isEmpty()) return false
+        viewModelScope.launch {
+            val outcome = batchController.run(listOf(readListDtoId)) {
+                if (!actionRepository.addBooksToReadList(readListDtoId, targets.map { it.second })) {
+                    throw IllegalStateException("Read list membership update failed")
+                }
+            }
+            val ok = outcome.failed.isEmpty()
+            if (!ok) {
+                val action = context.getString(R.string.menu_add_to_read_list)
+                _events.emit(context.getString(R.string.common_action_failed_retry, action))
+            }
+            onComplete(if (ok) stableIds - targets.map { it.first }.toSet() else stableIds)
+        }
+        return true
+    }
+
+    /** List membership is one bulk read-modify-write, not one request per selected row. */
+    fun addSelectedSeriesToCollection(
+        entry: ListEntry,
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        if (!canWriteSelection()) return false
+        val collectionDtoId = detailRepository.collectionDtoId(entry.id) ?: return false
+        val targets = targetsFor(SmartListTarget.Series, stableIds)
+        if (targets.isEmpty()) return false
+        viewModelScope.launch {
+            val outcome = batchController.run(listOf(collectionDtoId)) {
+                if (!actionRepository.addSeriesToCollection(collectionDtoId, targets.map { it.second })) {
+                    throw IllegalStateException("Collection membership update failed")
+                }
+            }
+            val ok = outcome.failed.isEmpty()
+            if (!ok) {
+                val action = context.getString(R.string.menu_add_to_collection)
+                _events.emit(context.getString(R.string.common_action_failed_retry, action))
+            }
+            onComplete(if (ok) stableIds - targets.map { it.first }.toSet() else stableIds)
+        }
+        return true
+    }
+
+    /** Create a collection already holding the selected series, as the shared picker expects. */
+    fun createCollectionEntry(
+        name: String,
+        ordered: Boolean,
+        selection: ListSelection,
+        onDone: (ListEntry?) -> Unit,
+    ) {
+        if (!canWriteSelection()) {
+            onDone(null)
+            return
+        }
+        viewModelScope.launch {
+            onDone(newCollectionEntry(listRepository, detailRepository, name, ordered, selection.seriesIds))
+        }
+    }
+
+    /** Create a read list already holding the selected books, as the shared picker expects. */
+    fun createReadListEntry(
+        name: String,
+        summary: String,
+        ordered: Boolean,
+        selection: ListSelection,
+        onDone: (ListEntry?) -> Unit,
+    ) {
+        if (!canWriteSelection()) {
+            onDone(null)
+            return
+        }
+        viewModelScope.launch {
+            onDone(newReadListEntry(listRepository, detailRepository, name, summary, ordered, selection))
+        }
+    }
+
+    private fun targetsFor(target: SmartListTarget, stableIds: Set<Int>): List<Pair<Int, String>> =
+        when (target) {
+            SmartListTarget.Book -> _state.value.books.orEmpty()
+                .filter { it.id in stableIds }
+                .mapNotNull { book -> detailRepository.bookDtoId(book.id)?.let { book.id to it } }
+            SmartListTarget.Series -> _state.value.series.orEmpty()
+                .filter { it.id in stableIds }
+                .mapNotNull { series -> detailRepository.seriesDtoId(series.id)?.let { series.id to it } }
+        }
+
+    private fun canWriteSelection(): Boolean = _state.value.isAdmin &&
+        sessionManager.clients.value != null &&
+        _state.value.instanceKey == sessionManager.clients.value?.cacheNamespace &&
+        !serverReachability.offline.value &&
+        _state.value.hasRealSmartList
+
+    private fun startBatch(
+        selectedIds: Set<Int>,
+        targets: List<Pair<Int, String>>,
+        actionLabel: String,
+        onComplete: (Set<Int>) -> Unit,
+        revalidateAfter: Boolean = false,
+        successMessageRes: Int? = null,
+        operation: suspend () -> BatchOperationOutcome,
+    ): Boolean {
+        if (targets.isEmpty() || !canWriteSelection()) return false
+        val batchListDtoId = currentDtoId
+        viewModelScope.launch {
+            val outcome = operation()
+            if (batchListDtoId != currentDtoId) {
+                onComplete(emptySet())
+                return@launch
+            }
+            val message = successMessageRes?.let { outcome.completionMessage(context, it) }
+                ?: outcome.failureMessage(context)
+            message?.let { _events.emit("$actionLabel\n$it") }
+            val visibleIds = buildSet {
+                addAll(_state.value.books.orEmpty().map { it.id })
+                addAll(_state.value.series.orEmpty().map { it.id })
+            }
+            val retryInput = selectedIds.filter { it in visibleIds }.toSet()
+            val mappedIds = targets.map { it.first }.toSet()
+            val failedDtoIds = outcome.failed.toSet()
+            val failedStableIds = targets.filter { it.second in failedDtoIds && it.first in visibleIds }.map { it.first }
+            // Unmapped visible rows stay; rows removed by revalidation are not reintroduced.
+            onComplete((retryInput - mappedIds) + failedStableIds)
+            if (revalidateAfter && !serverReachability.offline.value) {
+                // Stored smart-list predicates may be read-status based even when the visible overlay is not.
+                // Revalidate the server query so departed rows disappear and newly matching rows can arrive.
+                reloadDetail()
+            }
+        }
+        return true
     }
 
     /** Update name/summary/conditions; the write signal re-reads the detail and hits. */

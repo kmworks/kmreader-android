@@ -4,9 +4,11 @@ import com.kmworks.kmreader.core.api.model.BookMetadataUpdateDto
 import com.kmworks.kmreader.core.api.model.CollectionUpdateDto
 import com.kmworks.kmreader.core.api.model.ReadListUpdateDto
 import com.kmworks.kmreader.core.api.model.ReadProgressUpdateDto
+import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.SessionManager
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -23,30 +25,58 @@ class ActionRepository @Inject constructor(
     private val contentChangeBus: ContentChangeBus,
 ) {
 
-    suspend fun markSeriesRead(seriesDtoId: String): Boolean {
-        val clients = sessionManager.clients.value ?: return false
-        val ok = clients.series.markSeriesAsRead(seriesDtoId).awaitSuccess()
-        return notifyOn(ok) { seriesChanged(listOf(seriesDtoId), ContentChangeKind.ReadStateChanged, read = true) }
+    suspend fun markSeriesRead(seriesDtoId: String): Boolean = actionOrFalse {
+        markSeriesReadOrThrow(seriesDtoId)
     }
 
-    suspend fun markSeriesUnread(seriesDtoId: String): Boolean {
-        val clients = sessionManager.clients.value ?: return false
-        val ok = clients.series.markSeriesAsUnread(seriesDtoId).awaitSuccess()
-        return notifyOn(ok) { seriesChanged(listOf(seriesDtoId), ContentChangeKind.ReadStateChanged, read = false) }
+    suspend fun markSeriesReadOrThrow(seriesDtoId: String) {
+        val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
+        clients.series.markSeriesAsRead(seriesDtoId).awaitSuccessOrThrow()
+        ensureCurrentSession(clients)
+        contentChangeBus.notify(
+            seriesChanged(listOf(seriesDtoId), ContentChangeKind.ReadStateChanged, read = true),
+        )
     }
 
-    suspend fun markBookRead(bookDtoId: String): Boolean {
-        val clients = sessionManager.clients.value ?: return false
-        val ok = clients.books
+    suspend fun markSeriesUnread(seriesDtoId: String): Boolean = actionOrFalse {
+        markSeriesUnreadOrThrow(seriesDtoId)
+    }
+
+    suspend fun markSeriesUnreadOrThrow(seriesDtoId: String) {
+        val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
+        clients.series.markSeriesAsUnread(seriesDtoId).awaitSuccessOrThrow()
+        ensureCurrentSession(clients)
+        contentChangeBus.notify(
+            seriesChanged(listOf(seriesDtoId), ContentChangeKind.ReadStateChanged, read = false),
+        )
+    }
+
+    suspend fun markBookRead(bookDtoId: String): Boolean = actionOrFalse {
+        markBookReadOrThrow(bookDtoId)
+    }
+
+    suspend fun markBookReadOrThrow(bookDtoId: String) {
+        val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
+        clients.books
             .markBookReadProgress(bookDtoId, ReadProgressUpdateDto(completed = true))
-            .awaitSuccess()
-        return notifyOn(ok) { booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = true) }
+            .awaitSuccessOrThrow()
+        ensureCurrentSession(clients)
+        contentChangeBus.notify(
+            booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = true),
+        )
     }
 
-    suspend fun markBookUnread(bookDtoId: String): Boolean {
-        val clients = sessionManager.clients.value ?: return false
-        val ok = clients.books.deleteBookReadProgress(bookDtoId).awaitSuccess()
-        return notifyOn(ok) { booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = false) }
+    suspend fun markBookUnread(bookDtoId: String): Boolean = actionOrFalse {
+        markBookUnreadOrThrow(bookDtoId)
+    }
+
+    suspend fun markBookUnreadOrThrow(bookDtoId: String) {
+        val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
+        clients.books.deleteBookReadProgress(bookDtoId).awaitSuccessOrThrow()
+        ensureCurrentSession(clients)
+        contentChangeBus.notify(
+            booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = false),
+        )
     }
 
     /** Not broadcast: the reader reports progress on every settled page, so callers get the debounced SSE path. */
@@ -74,14 +104,27 @@ class ActionRepository @Inject constructor(
         contentChangeBus.notify(change)
     }
 
-    suspend fun addSeriesToCollection(collectionDtoId: String, seriesDtoId: String): Boolean {
+    suspend fun addSeriesToCollection(collectionDtoId: String, seriesDtoId: String): Boolean =
+        addSeriesToCollection(collectionDtoId, listOf(seriesDtoId))
+
+    /**
+     * Batch-add in selection/display order with one read-modify-write cycle. Repeating the old
+     * single-series call would GET and PATCH the same collection once per selected row, multiplying
+     * both requests and the chance of overwriting a concurrent membership change.
+     */
+    suspend fun addSeriesToCollection(
+        collectionDtoId: String,
+        seriesDtoIds: Collection<String>,
+    ): Boolean {
         val clients = sessionManager.clients.value ?: return false
         val current = clients.collections.getCollectionById(collectionDtoId).awaitBody() ?: return false
-        if (seriesDtoId in current.seriesIds) return true
-        val ids = current.seriesIds + seriesDtoId
+        val newIds = memberIdsToAppend(current.seriesIds, seriesDtoIds)
+        if (newIds.isEmpty()) return true
+        val ids = current.seriesIds + newIds
         val ok = clients.collections
             .updateCollectionById(collectionDtoId, CollectionUpdateDto(seriesIds = ids))
             .awaitSuccess()
+        if (ok && sessionManager.clients.value !== clients) return false
         return notifyOn(ok) { collectionsChanged(listOf(collectionDtoId), ContentChangeKind.MembershipChanged) }
     }
 
@@ -93,12 +136,13 @@ class ActionRepository @Inject constructor(
     suspend fun addBooksToReadList(readListDtoId: String, bookDtoIds: List<String>): Boolean {
         val clients = sessionManager.clients.value ?: return false
         val current = clients.readlists.getReadListById(readListDtoId).awaitBody() ?: return false
-        val newIds = bookDtoIds.distinct().filterNot { it in current.bookIds }
+        val newIds = memberIdsToAppend(current.bookIds, bookDtoIds)
         if (newIds.isEmpty()) return true
         val ids = current.bookIds + newIds
         val ok = clients.readlists
             .updateReadListById(readListDtoId, ReadListUpdateDto(bookIds = ids))
             .awaitSuccess()
+        if (ok && sessionManager.clients.value !== clients) return false
         return notifyOn(ok) { readListsChanged(listOf(readListDtoId), ContentChangeKind.MembershipChanged) }
     }
 
@@ -131,17 +175,27 @@ class ActionRepository @Inject constructor(
     }
 
     /** Delete the series file (DELETE /api/v1/series/{seriesId}/file, admin). */
-    suspend fun deleteSeries(seriesDtoId: String): Boolean {
-        val clients = sessionManager.clients.value ?: return false
-        val ok = clients.series.deleteSeriesFile(seriesDtoId).awaitSuccess()
-        return notifyOn(ok) { seriesChanged(listOf(seriesDtoId), ContentChangeKind.Deleted) }
+    suspend fun deleteSeries(seriesDtoId: String): Boolean = actionOrFalse {
+        deleteSeriesOrThrow(seriesDtoId)
+    }
+
+    suspend fun deleteSeriesOrThrow(seriesDtoId: String) {
+        val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
+        clients.series.deleteSeriesFile(seriesDtoId).awaitSuccessOrThrow()
+        ensureCurrentSession(clients)
+        contentChangeBus.notify(seriesChanged(listOf(seriesDtoId), ContentChangeKind.Deleted))
     }
 
     /** Komga's book deletion maps to deleting the book file (DELETE /api/v1/books/{bookId}/file). */
-    suspend fun deleteBook(bookDtoId: String): Boolean {
-        val clients = sessionManager.clients.value ?: return false
-        val ok = clients.books.deleteBookFile(bookDtoId).awaitSuccess()
-        return notifyOn(ok) { booksChanged(listOf(bookDtoId), ContentChangeKind.Deleted) }
+    suspend fun deleteBook(bookDtoId: String): Boolean = actionOrFalse {
+        deleteBookOrThrow(bookDtoId)
+    }
+
+    suspend fun deleteBookOrThrow(bookDtoId: String) {
+        val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
+        clients.books.deleteBookFile(bookDtoId).awaitSuccessOrThrow()
+        ensureCurrentSession(clients)
+        contentChangeBus.notify(booksChanged(listOf(bookDtoId), ContentChangeKind.Deleted))
     }
 
     /** Update book metadata (PATCH /api/v1/books/{bookId}/metadata; only locked fields are sent). */
@@ -151,16 +205,33 @@ class ActionRepository @Inject constructor(
         return notifyOn(ok) { booksChanged(listOf(bookDtoId), ContentChangeKind.MetadataChanged) }
     }
 
+    /** JSON body variant that preserves the difference between an omitted field and an explicit clear. */
+    suspend fun updateBookMetadata(bookDtoId: String, body: JsonObject): Boolean = actionOrFalse {
+        updateBookMetadataOrThrow(bookDtoId, body)
+    }
+
+    suspend fun updateBookMetadataOrThrow(bookDtoId: String, body: JsonObject) {
+        val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
+        clients.metadata.updateBookMetadata(bookDtoId, body).awaitSuccessOrThrow()
+        ensureCurrentSession(clients)
+        contentChangeBus.notify(booksChanged(listOf(bookDtoId), ContentChangeKind.MetadataChanged))
+    }
+
     /**
      * Update series metadata (PATCH /api/v1/series/{seriesId}/metadata; only locked fields are sent).
      *
      * The body is already JSON: Komga reads an explicit null as "unset this field" and an omitted
      * field as "leave it alone", and the typed DTO cannot express the former. See [MetadataApi].
      */
-    suspend fun updateSeriesMetadata(seriesDtoId: String, body: JsonObject): Boolean {
-        val clients = sessionManager.clients.value ?: return false
-        val ok = clients.metadata.updateSeriesMetadata(seriesDtoId, body).awaitSuccess()
-        return notifyOn(ok) { seriesChanged(listOf(seriesDtoId), ContentChangeKind.MetadataChanged) }
+    suspend fun updateSeriesMetadata(seriesDtoId: String, body: JsonObject): Boolean = actionOrFalse {
+        updateSeriesMetadataOrThrow(seriesDtoId, body)
+    }
+
+    suspend fun updateSeriesMetadataOrThrow(seriesDtoId: String, body: JsonObject) {
+        val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
+        clients.metadata.updateSeriesMetadata(seriesDtoId, body).awaitSuccessOrThrow()
+        ensureCurrentSession(clients)
+        contentChangeBus.notify(seriesChanged(listOf(seriesDtoId), ContentChangeKind.MetadataChanged))
     }
 
     suspend fun removeSeriesFromCollection(collectionDtoId: String, seriesDtoIds: List<String>): Boolean {
@@ -168,9 +239,12 @@ class ActionRepository @Inject constructor(
         val current = clients.collections.getCollectionById(collectionDtoId).awaitBody() ?: return false
         val ids = current.seriesIds.filterNot { it in seriesDtoIds }
         if (ids.size == current.seriesIds.size) return true
+        // Use the same snapshot as the PATCH for the kmweb/iOS guard against emptying the collection.
+        if (current.seriesIds.isNotEmpty() && ids.isEmpty()) return false
         val ok = clients.collections
             .updateCollectionById(collectionDtoId, CollectionUpdateDto(seriesIds = ids))
             .awaitSuccess()
+        if (ok && sessionManager.clients.value !== clients) return false
         return notifyOn(ok) { collectionsChanged(listOf(collectionDtoId), ContentChangeKind.MembershipChanged) }
     }
 
@@ -179,10 +253,29 @@ class ActionRepository @Inject constructor(
         val current = clients.readlists.getReadListById(readListDtoId).awaitBody() ?: return false
         val ids = current.bookIds.filterNot { it in bookDtoIds }
         if (ids.size == current.bookIds.size) return true
+        if (current.bookIds.isNotEmpty() && ids.isEmpty()) return false
         val ok = clients.readlists
             .updateReadListById(readListDtoId, ReadListUpdateDto(bookIds = ids))
             .awaitSuccess()
+        if (ok && sessionManager.clients.value !== clients) return false
         return notifyOn(ok) { readListsChanged(listOf(readListDtoId), ContentChangeKind.MembershipChanged) }
+    }
+
+    /** Do not publish an old account's completed write into a newly active account's screens. */
+    private fun ensureCurrentSession(clients: ApiClients) {
+        if (sessionManager.clients.value !== clients) {
+            throw IllegalStateException("Active server changed while the write was in flight")
+        }
+    }
+
+    /** Preserve the legacy Boolean API for single-item menus without swallowing coroutine cancellation. */
+    private suspend fun actionOrFalse(action: suspend () -> Unit): Boolean = try {
+        action()
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
     }
 
     /**
@@ -193,4 +286,6 @@ class ActionRepository @Inject constructor(
         if (ok) contentChangeBus.notify(change())
         return ok
     }
+
+    private class NoActiveSessionException : IllegalStateException("No active server session")
 }

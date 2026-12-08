@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="batch_books_edit_title">
+        <item quantity="one">Edit metadata for %1$d book</item>
+        <item quantity="other">Edit metadata for %1$d books</item>
+    </plurals>
+    <plurals name="batch_series_edit_title">
+        <item quantity="one">Edit metadata for %1$d series</item>
+        <item quantity="other">Edit metadata for %1$d series</item>
+    </plurals>
+    <plurals name="batch_books_shared_hint">
+        <item quantity="one">Enabled fields are applied to %1$d book.</item>
+        <item quantity="other">Enabled fields are applied to all %1$d books.</item>
+    </plurals>
+    <plurals name="batch_series_shared_hint">
+        <item quantity="one">Enabled fields are applied to %1$d series.</item>
+        <item quantity="other">Enabled fields are applied to all %1$d series.</item>
+    </plurals>
+
+    <string name="batch_tab_shared_fields">Shared Fields</string>
+    <string name="batch_tab_per_book">Per Book</string>
+    <string name="batch_metadata_empty_clears">An empty value clears this metadata.</string>
+    <string name="batch_metadata_replaces_all">This list replaces all existing entries. An empty list clears them.</string>
+    <string name="batch_books_per_book_hint">Only edited values and touched locks are submitted. Per-book release dates and ISBNs override shared values.</string>
+    <string name="batch_books_copy_sort_to_number">Copy sort number to number</string>
+    <string name="batch_books_decrement_all">Decrement all sort numbers</string>
+    <string name="batch_books_increment_all">Increment all sort numbers</string>
+    <string name="batch_save_progress">Saving %1$d/%2$d</string>
+    <string name="batch_author_role">Role</string>
+    <string name="batch_entity_kind">Kind</string>
+    <string name="batch_reading_direction_not_set">Not Set</string>
+    <string name="batch_series_direction_not_set_hint">Choose Not Set to clear the reading direction.</string>
+    <string name="batch_validation_invalid">Some values are invalid. Check dates, ISBNs, links, titles, numbers, and sort numbers.</string>
+    <string name="batch_isbn_invalid">Enter a valid ISBN-13 with a 978/979 prefix and checksum, or leave it empty.</string>
+    <string name="batch_title_required">Title cannot be blank.</string>
+    <string name="batch_number_required">Number cannot be blank.</string>
+    <string name="batch_number_sort_invalid">Enter a finite number.</string>
+    <string name="batch_age_rating_invalid">Age rating must be a non-negative integer or empty.</string>
+    <string name="batch_books_load_failed">Some books could not be loaded. Shared fields still apply to every selected book; only their per-book fields are unavailable.</string>
+    <string name="batch_books_updated">%1$d books updated</string>
+    <string name="batch_series_updated">%1$d series updated</string>
+    <string name="batch_books_deleted">%1$d books deleted</string>
+    <string name="batch_series_deleted">%1$d series deleted</string>
+    <string name="batch_series_komf_queued">%1$d komf jobs queued</string>
+</resources>

@@ -38,6 +38,7 @@ class RetrofitBodylessTest {
 
         // What the repositories check instead:
         assertTrue(api.deleteCollection().awaitSuccess())
+        api.deleteCollection().awaitSuccessOrThrow()
     }
 
     @Test

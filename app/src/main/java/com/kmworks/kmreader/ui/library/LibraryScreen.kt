@@ -31,9 +31,11 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.StarBorder
@@ -77,6 +79,7 @@ import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.Series
+import com.kmworks.kmreader.ui.components.BatchSelectionToolbar
 import com.kmworks.kmreader.ui.components.EmptyState
 import com.kmworks.kmreader.ui.components.resolveLibraryScopeIds
 import com.kmworks.kmreader.ui.components.BookGridCard
@@ -110,9 +113,12 @@ import com.kmworks.kmreader.ui.components.deviceBrowseLayoutDefault
 import com.kmworks.kmreader.ui.components.rememberPersistentBrowseLayout
 import com.kmworks.kmreader.ui.components.bookContextMenuItems
 import com.kmworks.kmreader.ui.components.seriesContextMenuItems
+import com.kmworks.kmreader.ui.detail.BookBatchEditSheet
+import com.kmworks.kmreader.ui.detail.BookBatchMetadataRow
 import com.kmworks.kmreader.ui.detail.BookEditSheet
 import com.kmworks.kmreader.ui.detail.KomfSeriesContextDialogs
 import com.kmworks.kmreader.ui.detail.KomfSeriesViewModel
+import com.kmworks.kmreader.ui.detail.SeriesBatchEditSheet
 import com.kmworks.kmreader.ui.detail.SeriesEditSheet
 import com.kmworks.kmreader.ui.lists.AddToListSheet
 import com.kmworks.kmreader.ui.lists.ListSelection
@@ -170,6 +176,7 @@ fun LibraryScreen(
     val layout = if (contentType == LibraryContentType.Series) seriesLayout else booksLayout
     val setLayout = if (contentType == LibraryContentType.Series) setSeriesLayout else setBooksLayout
     var scopeMenuOpen by remember { mutableStateOf(false) }
+    var actionsMenuOpen by remember { mutableStateOf(false) }
     var showPinSheet by remember { mutableStateOf(false) }
     // Target of the "Add to Collection/Read List" sheet
     var addTarget by remember { mutableStateOf<Any?>(null) }
@@ -187,19 +194,78 @@ fun LibraryScreen(
     var editBook by remember { mutableStateOf<Book?>(null) }
     var deleteSeriesTarget by remember { mutableStateOf<Series?>(null) }
     var deleteBookTarget by remember { mutableStateOf<Book?>(null) }
+    // null = selection off; empty = selection on with nothing checked. Selection is deliberately
+    // page-local and covers only loaded rows, mirroring the iOS browse/Dashboard loaded-window scope.
+    var selectedIds by remember { mutableStateOf<Set<Int>?>(null) }
+    var batchAddOpen by remember { mutableStateOf(false) }
+    var batchEditOpen by remember { mutableStateOf(false) }
+    var batchDeleteOpen by remember { mutableStateOf(false) }
+    var batchEditLoading by remember { mutableStateOf(false) }
+    var batchBookRows by remember { mutableStateOf<List<BookBatchMetadataRow>>(emptyList()) }
+    var batchBookLoadError by remember { mutableStateOf<String?>(null) }
     // True while the pull-to-refresh control is up: its own indicator already says a reload is running,
     // so the list-wide loading bar below would only duplicate it.
     var pulling by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // Shown from the save-result callback; stringResource is composable, so resolve it here.
     val saveFailedMsg = stringResource(R.string.detail_save_failed)
+    val batchBooksLoadFailedMsg = stringResource(R.string.batch_books_load_failed)
+    val actionMarkRead = stringResource(R.string.book_mark_read)
+    val actionMarkUnread = stringResource(R.string.book_mark_unread)
+    val actionEditMetadata = stringResource(R.string.menu_edit_metadata)
+    val actionKomfMatch = stringResource(R.string.komf_match)
+    val actionDeleteFiles = stringResource(R.string.selection_delete_files)
+    val actionAddToCollection = stringResource(R.string.menu_add_to_collection)
+    val actionAddToReadList = stringResource(R.string.menu_add_to_read_list)
 
     val state by viewModel.state.collectAsState()
     val komfState by komfViewModel.uiState.collectAsState()
+    val batchState by viewModel.batchState.collectAsState()
+    val offline by viewModel.offline.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     LaunchedEffect(komfViewModel) {
         komfViewModel.events.collect { snackbarHostState.showSnackbar(it) }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { snackbarHostState.showSnackbar(it) }
+    }
+    val reportActionFailure: (String) -> Unit = { action ->
+        scope.launch {
+            // The action label is resolved in composition; only the parameterized template is deferred.
+            @Suppress("LocalContextGetResourceValueCall")
+            snackbarHostState.showSnackbar(context.getString(R.string.common_action_failed_retry, action))
+        }
+    }
+    // Missing baselines disable only per-book fields. Shared edits still target every selected DTO id,
+    // and a retry replaces the partial result in place without dismissing the editor or discarding edits.
+    val loadBatchBookMetadata: (Set<Int>, Boolean) -> Unit = { selection, openEditor ->
+        if (!batchEditLoading) {
+            if (viewModel.selectedBookDtoIds(selection).isEmpty()) {
+                if (openEditor) reportActionFailure(actionEditMetadata)
+            } else {
+                if (openEditor) {
+                    batchBookRows = emptyList()
+                    batchBookLoadError = null
+                }
+                batchEditLoading = true
+                scope.launch {
+                    val result = viewModel.loadSelectedBookMetadata(selection)
+                    batchEditLoading = false
+                    if (selectedIds == selection &&
+                        contentType == LibraryContentType.Books &&
+                        !offline &&
+                        !batchState.isRunning
+                    ) {
+                        batchBookRows = result.rows
+                        batchBookLoadError = batchBooksLoadFailedMsg.takeIf { result.failedIds.isNotEmpty() }
+                        if (openEditor) batchEditOpen = true
+                    } else if (openEditor && selectedIds == selection && !offline && !batchState.isRunning) {
+                        reportActionFailure(actionEditMetadata)
+                    }
+                }
+            }
+        }
     }
     // real content only; empty state when there is no session or nothing loaded
     val series = state.series ?: emptyList()
@@ -207,6 +273,38 @@ fun LibraryScreen(
     // Nothing to show for the active tab yet: the loading row only belongs above an empty list, never above
     // rows that are already on screen (inserting it shifted the whole list by one row on every re-read).
     val activeListEmpty = if (contentType == LibraryContentType.Series) series.isEmpty() else allBooks.isEmpty()
+    val loadedIds = if (contentType == LibraryContentType.Series) series.map { it.id } else allBooks.map { it.id }
+    LaunchedEffect(loadedIds) {
+        val visibleIds = loadedIds.toSet()
+        selectedIds = selectedIds?.let { it.intersect(visibleIds) }
+    }
+    val selectionBottomReserve = if (selectedIds != null) 112.dp else 0.dp
+    val toggleSelected: (Int) -> Unit = { id ->
+        selectedIds = selectedIds?.let { selected -> if (id in selected) selected - id else selected + id }
+    }
+    val changeContentType: (LibraryContentType) -> Unit = {
+        if (!batchState.isRunning) {
+            selectedIds = null
+            batchAddOpen = false
+            batchEditOpen = false
+            batchDeleteOpen = false
+            contentType = it
+        }
+    }
+    LaunchedEffect(state.scope, activeFilter?.route, state.seriesBrowseOptions, state.booksBrowseOptions) {
+        if (!batchState.isRunning) selectedIds = null
+    }
+    LaunchedEffect(offline) {
+        if (offline && !batchState.isRunning) selectedIds = null
+    }
+    LaunchedEffect(state.isAdmin, batchState.isRunning) {
+        if (!state.isAdmin && !batchState.isRunning) {
+            selectedIds = null
+            batchAddOpen = false
+            batchEditOpen = false
+            batchDeleteOpen = false
+        }
+    }
     // Display name of the current scope (mirrors iOS LibraryScopeMenu)
     val scopeLabel = libraryScopeLabel(state.scope, state.libraries)
 
@@ -287,7 +385,7 @@ fun LibraryScreen(
                     modifier = Modifier.fillMaxSize().glassBackdropSource(hazeState),
                     contentPadding = PaddingValues(
                         top = glassTopBarTopPadding() + 4.dp,
-                        bottom = 8.dp + LocalNavOverlaySpace.current,
+                        bottom = 8.dp + LocalNavOverlaySpace.current + selectionBottomReserve,
                     ),
                 ) {
                     if (state.loading && !pulling && activeListEmpty) {
@@ -301,20 +399,22 @@ fun LibraryScreen(
                     item(key = "library-header") {
                         LibraryHeader(
                             contentType = contentType,
-                            onContentTypeChange = { contentType = it },
+                            onContentTypeChange = changeContentType,
                             seriesCount = state.seriesTotal ?: series.size.toLong(),
                             booksCount = state.booksTotal ?: allBooks.size.toLong(),
                             activeFilter = activeFilter?.route,
                             onClearFilter = {
-                                viewModel.clearMetadataRoute()
-                                activeFilter = null
+                                if (!batchState.isRunning) {
+                                    viewModel.clearMetadataRoute()
+                                    activeFilter = null
+                                }
                             },
                             sortOptions = when (contentType) {
                                 LibraryContentType.Series -> state.seriesBrowseOptions
                                 LibraryContentType.Books -> state.booksBrowseOptions
                             },
                             sortContentType = browseContentType,
-                            onOpenSort = { showOptionsSheet = true },
+                            onOpenSort = { if (!batchState.isRunning) showOptionsSheet = true },
                             horizontalPadding = 16.dp,
                         )
                     }
@@ -323,16 +423,22 @@ fun LibraryScreen(
                             val item = series[index]
                             SeriesListRow(
                                 series = item,
-                                onClick = { onOpenSeries(item) },
-                                onLongClick = { menuSeries = item },
+                                onClick = {
+                                    if (selectedIds != null) toggleSelected(item.id) else onOpenSeries(item)
+                                },
+                                onLongClick = if (selectedIds == null) ({ menuSeries = item }) else null,
+                                selected = selectedIds?.contains(item.id) == true,
                             )
                         }
                         LibraryContentType.Books -> items(allBooks.size, key = { allBooks[it].id }) { index ->
                             val book = allBooks[index]
                             BookListRow(
                                 book = book,
-                                onClick = { onReadBook(book, false) },
-                                onLongClick = { menuBook = book },
+                                onClick = {
+                                    if (selectedIds != null) toggleSelected(book.id) else onReadBook(book, false)
+                                },
+                                onLongClick = if (selectedIds == null) ({ menuBook = book }) else null,
+                                selected = selectedIds?.contains(book.id) == true,
                             )
                         }
                     }
@@ -358,7 +464,7 @@ fun LibraryScreen(
                         start = 16.dp,
                         top = glassTopBarTopPadding() + 4.dp,
                         end = 16.dp,
-                        bottom = 16.dp + LocalNavOverlaySpace.current,
+                        bottom = 16.dp + LocalNavOverlaySpace.current + selectionBottomReserve,
                     ),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -376,20 +482,22 @@ fun LibraryScreen(
                     item(key = "library-header", span = { GridItemSpan(maxLineSpan) }) {
                         LibraryHeader(
                             contentType = contentType,
-                            onContentTypeChange = { contentType = it },
+                            onContentTypeChange = changeContentType,
                             seriesCount = state.seriesTotal ?: series.size.toLong(),
                             booksCount = state.booksTotal ?: allBooks.size.toLong(),
                             activeFilter = activeFilter?.route,
                             onClearFilter = {
-                                viewModel.clearMetadataRoute()
-                                activeFilter = null
+                                if (!batchState.isRunning) {
+                                    viewModel.clearMetadataRoute()
+                                    activeFilter = null
+                                }
                             },
                             sortOptions = when (contentType) {
                                 LibraryContentType.Series -> state.seriesBrowseOptions
                                 LibraryContentType.Books -> state.booksBrowseOptions
                             },
                             sortContentType = browseContentType,
-                            onOpenSort = { showOptionsSheet = true },
+                            onOpenSort = { if (!batchState.isRunning) showOptionsSheet = true },
                             horizontalPadding = 0.dp,
                         )
                     }
@@ -397,17 +505,23 @@ fun LibraryScreen(
                         LibraryContentType.Series -> items(series, key = { it.id }) { item ->
                             SeriesGridCard(
                                 series = item,
-                                onClick = { onOpenSeries(item) },
+                                onClick = {
+                                    if (selectedIds != null) toggleSelected(item.id) else onOpenSeries(item)
+                                },
                                 modifier = Modifier.fillMaxWidth(),
-                                onLongClick = { menuSeries = item },
+                                onLongClick = if (selectedIds == null) ({ menuSeries = item }) else null,
+                                selected = selectedIds?.contains(item.id) == true,
                             )
                         }
                         LibraryContentType.Books -> items(allBooks, key = { it.id }) { book ->
                             BookGridCard(
                                 book = book,
-                                onClick = { onReadBook(book, false) },
+                                onClick = {
+                                    if (selectedIds != null) toggleSelected(book.id) else onReadBook(book, false)
+                                },
                                 modifier = Modifier.fillMaxWidth(),
-                                onLongClick = { menuBook = book },
+                                onLongClick = if (selectedIds == null) ({ menuBook = book }) else null,
+                                selected = selectedIds?.contains(book.id) == true,
                             )
                         }
                     }
@@ -451,13 +565,14 @@ fun LibraryScreen(
                 }
             },
             actions = {
-                GlassActionButton(onClick = { setLayout(layout.next) }, hazeState = hazeState) {
-                    Icon(layout.icon, contentDescription = stringResource(layout.labelRes))
-                }
                 // The menu must live inside the same Box as its anchor button: a DropdownMenu placed directly in
                 // the actions Row anchors its popup to that full-width Row and opens against the screen's left edge.
                 Box {
-                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
+                    GlassActionButton(
+                        onClick = { scopeMenuOpen = true },
+                        hazeState = hazeState,
+                        enabled = !batchState.isRunning,
+                    ) {
                         Crossfade(
                             targetState = libraryScopeIcon(state.scope, state.pinnedIds, state.libraries.size),
                             label = "libraryScopeIcon",
@@ -512,18 +627,128 @@ fun LibraryScreen(
                 GlassFilterButton(
                     onClick = { showOptionsSheet = true },
                     hazeState = hazeState,
+                    enabled = !batchState.isRunning,
                     activeCount = when (contentType) {
                         LibraryContentType.Series -> state.seriesBrowseOptions
                         LibraryContentType.Books -> state.booksBrowseOptions
                     }.activeFilterLabels(browseContentType).size,
                 )
+                Box {
+                    GlassActionButton(
+                        onClick = { actionsMenuOpen = true },
+                        hazeState = hazeState,
+                        enabled = !batchState.isRunning,
+                    ) {
+                        Icon(
+                            Icons.Filled.MoreHoriz,
+                            contentDescription = stringResource(R.string.common_more),
+                        )
+                    }
+                    KmDropdownMenu(
+                        expanded = actionsMenuOpen,
+                        onDismissRequest = { actionsMenuOpen = false },
+                    ) {
+                        listOf(BrowseLayout.LargeGrid, BrowseLayout.Grid, BrowseLayout.List).forEach { option ->
+                            AppMenuItem(
+                                text = stringResource(option.labelRes),
+                                leadingIcon = { Icon(option.icon, contentDescription = null) },
+                                onClick = {
+                                    actionsMenuOpen = false
+                                    setLayout(option)
+                                },
+                            )
+                        }
+                        if (selectedIds == null && state.isAdmin && state.hasSession && !offline && loadedIds.isNotEmpty()) {
+                            HorizontalDivider()
+                            AppMenuItem(
+                                text = stringResource(R.string.detail_multi_select),
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.CheckCircle, contentDescription = null)
+                                },
+                                onClick = {
+                                    actionsMenuOpen = false
+                                    selectedIds = emptySet()
+                                },
+                            )
+                        }
+                    }
+                }
             },
         )
+        selectedIds?.let { selection ->
+            BatchSelectionToolbar(
+                selectedCount = selection.size,
+                totalCount = loadedIds.size,
+                overallTotalCount = if (contentType == LibraryContentType.Series) {
+                    state.seriesTotal
+                } else {
+                    state.booksTotal
+                },
+                operationState = batchState,
+                addToListLabel = stringResource(
+                    if (contentType == LibraryContentType.Series) {
+                        R.string.menu_add_to_collection
+                    } else {
+                        R.string.menu_add_to_read_list
+                    },
+                ),
+                onSelectAll = {
+                    selectedIds = if (selection.size == loadedIds.size && loadedIds.isNotEmpty()) {
+                        emptySet()
+                    } else {
+                        loadedIds.toSet()
+                    }
+                },
+                onMarkRead = {
+                    val started = viewModel.markSelected(contentType, selection, read = true) { failed ->
+                        selectedIds = failed.takeIf { it.isNotEmpty() }
+                    }
+                    if (!started) reportActionFailure(actionMarkRead)
+                },
+                onMarkUnread = {
+                    val started = viewModel.markSelected(contentType, selection, read = false) { failed ->
+                        selectedIds = failed.takeIf { it.isNotEmpty() }
+                    }
+                    if (!started) reportActionFailure(actionMarkUnread)
+                },
+                onAddToList = { if (selection.isNotEmpty()) batchAddOpen = true },
+                onEditMetadata = {
+                    if (selection.isNotEmpty() && !batchEditLoading) {
+                        if (contentType == LibraryContentType.Books) {
+                            loadBatchBookMetadata(selection, true)
+                        } else {
+                            batchEditOpen = true
+                        }
+                    }
+                },
+                onKomfMatch = if (contentType == LibraryContentType.Series && state.komfAvailable) {
+                    {
+                        val started = viewModel.matchSelectedWithKomf(selection) { failed ->
+                            selectedIds = failed.takeIf { it.isNotEmpty() }
+                        }
+                        if (!started) reportActionFailure(actionKomfMatch)
+                    }
+                } else {
+                    null
+                },
+                onDeleteFiles = if (state.isAdmin) {
+                    { if (selection.isNotEmpty()) batchDeleteOpen = true }
+                } else {
+                    null
+                },
+                onCancel = { selectedIds = null },
+                // Fixed at the real bottom from the first frame. Do not animate this with the
+                // disappearing tab-capsule reserve, or the bar visibly drops into place.
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(2f),
+            )
+        }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = LocalNavOverlaySpace.current + 8.dp),
+                .padding(bottom = LocalNavOverlaySpace.current + selectionBottomReserve + 8.dp),
         )
     }
 
@@ -597,7 +822,7 @@ fun LibraryScreen(
                 onShare = {
                     viewModel.seriesWebUrl(series.id)?.let { url -> shareText(context, url) }
                 },
-                onDelete = { deleteSeriesTarget = series },
+                onDelete = if (state.isAdmin) ({ deleteSeriesTarget = series }) else null,
             ),
             onDismiss = { menuSeries = null },
         )
@@ -630,7 +855,7 @@ fun LibraryScreen(
                 onShare = {
                     viewModel.bookWebUrl(book.id)?.let { url -> shareText(context, url) }
                 },
-                onDelete = { deleteBookTarget = book },
+                onDelete = if (state.isAdmin) ({ deleteBookTarget = book }) else null,
             ),
             onDismiss = { menuBook = null },
         )
@@ -748,6 +973,113 @@ fun LibraryScreen(
             )
             else -> Unit
         }
+    }
+    if (batchAddOpen) {
+        val ids = selectedIds.orEmpty()
+        val orderedIds = loadedIds.filter { it in ids }
+        AddToListSheet(
+            collections = if (contentType == LibraryContentType.Series) state.collections.orEmpty() else emptyList(),
+            readLists = if (contentType == LibraryContentType.Books) state.readLists.orEmpty() else emptyList(),
+            alreadyInIds = viewModel.listsAlreadyContaining(contentType, ids),
+            selection = if (contentType == LibraryContentType.Series) {
+                ListSelection(seriesIds = orderedIds)
+            } else {
+                ListSelection(bookIds = orderedIds)
+            },
+            onCreateCollection = if (contentType == LibraryContentType.Series) {
+                viewModel::createCollectionEntry
+            } else {
+                null
+            },
+            onCreateReadList = if (contentType == LibraryContentType.Books) {
+                viewModel::createReadListEntry
+            } else {
+                null
+            },
+            onSelect = { entry ->
+                val started = if (contentType == LibraryContentType.Series) {
+                    viewModel.addSelectedSeriesToCollection(entry, ids) { ok ->
+                        if (ok) selectedIds = null
+                    }
+                } else {
+                    viewModel.addSelectedBooksToReadList(entry, ids) { ok ->
+                        if (ok) selectedIds = null
+                    }
+                }
+                if (!started) {
+                    reportActionFailure(
+                        if (contentType == LibraryContentType.Series) actionAddToCollection else actionAddToReadList,
+                    )
+                }
+                batchAddOpen = false
+            },
+            onDismiss = { batchAddOpen = false },
+        )
+    }
+    if (batchEditOpen) {
+        val ids = selectedIds.orEmpty()
+        when (contentType) {
+            LibraryContentType.Books -> {
+                val selectedBookIds = viewModel.selectedBookDtoIds(ids)
+                BookBatchEditSheet(
+                    books = batchBookRows,
+                    selectedBookIds = selectedBookIds,
+                    saving = batchState.isRunning,
+                    completedCount = batchState.completedCount,
+                    totalCount = if (batchState.isRunning) batchState.totalCount else selectedBookIds.size,
+                    loadError = batchBookLoadError,
+                    onRetryLoad = { loadBatchBookMetadata(ids, false) },
+                    onSave = { bodies ->
+                        val started = viewModel.updateSelectedBookMetadata(ids, bodies) { failed ->
+                            selectedIds = failed.takeIf { it.isNotEmpty() }
+                            batchEditOpen = false
+                        }
+                        if (!started) {
+                            reportActionFailure(actionEditMetadata)
+                            batchEditOpen = false
+                        }
+                    },
+                    onDismiss = { batchEditOpen = false },
+                )
+            }
+            LibraryContentType.Series -> SeriesBatchEditSheet(
+                seriesIds = viewModel.selectedSeriesDtoIds(ids),
+                saving = batchState.isRunning,
+                completedCount = batchState.completedCount,
+                totalCount = if (batchState.isRunning) batchState.totalCount else ids.size,
+                onSave = { body ->
+                    val started = viewModel.updateSelectedSeriesMetadata(ids, body) { failed ->
+                        selectedIds = failed.takeIf { it.isNotEmpty() }
+                        batchEditOpen = false
+                    }
+                    if (!started) {
+                        reportActionFailure(actionEditMetadata)
+                        batchEditOpen = false
+                    }
+                },
+                onDismiss = { batchEditOpen = false },
+            )
+        }
+    }
+    if (batchDeleteOpen) {
+        val ids = selectedIds.orEmpty()
+        ConfirmDeleteDialog(
+            title = stringResource(
+                if (contentType == LibraryContentType.Series) {
+                    R.string.selection_delete_series_title
+                } else {
+                    R.string.selection_delete_books_title
+                },
+            ),
+            message = stringResource(R.string.selection_delete_files_message, ids.size),
+            onConfirm = {
+                val started = viewModel.deleteSelected(contentType, ids) { failed ->
+                    selectedIds = failed.takeIf { it.isNotEmpty() }
+                }
+                if (!started) reportActionFailure(actionDeleteFiles)
+            },
+            onDismiss = { batchDeleteOpen = false },
+        )
     }
     KomfSeriesContextDialogs(
         identifyTarget = komfIdentifyTarget,

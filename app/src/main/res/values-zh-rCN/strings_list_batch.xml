@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="list_batch_edit_members">管理成员</string>
+    <string name="list_batch_remove_from_read_list">从阅读列表移除</string>
+    <string name="list_batch_remove_from_collection">从收藏中移除</string>
+</resources>

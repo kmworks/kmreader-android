@@ -363,6 +363,7 @@ fun OneshotEditSheet(
                             linksLocked = linksLocked,
                             notableEntities = notableEntities.toList(),
                             notableEntitiesLocked = notableEntitiesLocked,
+                            baseline = meta,
                         )
                         // Series side: fields not edited by this sheet pass the initial value + initial lock state (lock submission is null, nothing is touched)
                         val seriesDto = buildSeriesPatchBody(

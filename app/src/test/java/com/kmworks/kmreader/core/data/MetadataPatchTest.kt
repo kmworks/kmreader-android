@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.core.data
 
+import com.kmworks.kmreader.core.api.model.BookMetadataUpdateDto
 import com.kmworks.kmreader.core.api.model.SeriesMetadataUpdateDto
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -51,5 +52,29 @@ class MetadataPatchTest {
         val body = SeriesMetadataUpdateDto(titleLock = false).toPatchJson()
 
         assertEquals(JsonPrimitive(false), body["titleLock"])
+    }
+
+    @Test
+    fun `book metadata omits fields that are not being updated`() {
+        val body = BookMetadataUpdateDto().toPatchJson()
+
+        assertTrue(body.isEmpty())
+    }
+
+    @Test
+    fun `book metadata keeps changed values locks and explicit clears apart`() {
+        val body = BookMetadataUpdateDto(
+            summary = "Shared summary",
+            summaryLock = true,
+            titleLock = false,
+        ).toPatchJson(setOf("releaseDate", "isbn"))
+
+        assertEquals(JsonPrimitive("Shared summary"), body["summary"])
+        assertEquals(JsonPrimitive(true), body["summaryLock"])
+        assertEquals(JsonPrimitive(false), body["titleLock"])
+        assertEquals(JsonNull, body["releaseDate"])
+        assertEquals(JsonNull, body["isbn"])
+        assertNull(body["title"])
+        assertNull(body["number"])
     }
 }

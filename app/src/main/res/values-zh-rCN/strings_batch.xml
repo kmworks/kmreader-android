@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="batch_books_edit_title">
+        <item quantity="one">编辑 %1$d 本书的元数据</item>
+        <item quantity="other">编辑 %1$d 本书的元数据</item>
+    </plurals>
+    <plurals name="batch_series_edit_title">
+        <item quantity="one">编辑 %1$d 个系列的元数据</item>
+        <item quantity="other">编辑 %1$d 个系列的元数据</item>
+    </plurals>
+    <plurals name="batch_books_shared_hint">
+        <item quantity="one">已启用的字段将应用到 %1$d 本书。</item>
+        <item quantity="other">已启用的字段将应用到全部 %1$d 本书。</item>
+    </plurals>
+    <plurals name="batch_series_shared_hint">
+        <item quantity="one">已启用的字段将应用到 %1$d 个系列。</item>
+        <item quantity="other">已启用的字段将应用到全部 %1$d 个系列。</item>
+    </plurals>
+
+    <string name="batch_tab_shared_fields">共享字段</string>
+    <string name="batch_tab_per_book">每本书</string>
+    <string name="batch_metadata_empty_clears">留空将清除此元数据。</string>
+    <string name="batch_metadata_replaces_all">此列表将替换所有现有条目，空列表会将其全部清除。</string>
+    <string name="batch_books_per_book_hint">仅提交已编辑的值和已切换的锁。每本书的发布日期和 ISBN 会覆盖共享值。</string>
+    <string name="batch_books_copy_sort_to_number">将排序编号复制到编号</string>
+    <string name="batch_books_decrement_all">所有排序编号减一</string>
+    <string name="batch_books_increment_all">所有排序编号加一</string>
+    <string name="batch_save_progress">正在保存 %1$d/%2$d</string>
+    <string name="batch_author_role">角色</string>
+    <string name="batch_entity_kind">类型</string>
+    <string name="batch_reading_direction_not_set">未设置</string>
+    <string name="batch_series_direction_not_set_hint">选择“未设置”可清除阅读方向。</string>
+    <string name="batch_validation_invalid">部分值无效，请检查日期、ISBN、链接、标题、编号和排序编号。</string>
+    <string name="batch_isbn_invalid">请输入具有 978/979 前缀且校验位正确的 ISBN-13，或留空。</string>
+    <string name="batch_title_required">标题不能为空。</string>
+    <string name="batch_number_required">编号不能为空。</string>
+    <string name="batch_number_sort_invalid">请输入有限数值。</string>
+    <string name="batch_age_rating_invalid">年龄分级必须是非负整数或留空。</string>
+    <string name="batch_books_load_failed">部分书籍加载失败。共享字段仍会应用于所有选中书籍，但这些书籍无法使用逐书字段。</string>
+    <string name="batch_books_updated">已更新 %1$d 本书籍</string>
+    <string name="batch_series_updated">已更新 %1$d 个系列</string>
+    <string name="batch_books_deleted">已删除 %1$d 本书籍</string>
+    <string name="batch_series_deleted">已删除 %1$d 个系列</string>
+    <string name="batch_series_komf_queued">已将 %1$d 个 komf 任务加入队列</string>
+</resources>

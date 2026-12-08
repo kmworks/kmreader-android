@@ -191,8 +191,9 @@ fun GlassFilterButton(
     hazeState: HazeState?,
     activeCount: Int,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
-    GlassActionButton(onClick = onClick, hazeState = hazeState, modifier = modifier) {
+    GlassActionButton(onClick = onClick, hazeState = hazeState, modifier = modifier, enabled = enabled) {
         Icon(
             imageVector = if (activeCount > 0) Icons.Filled.FilterAlt else Icons.Outlined.FilterAlt,
             contentDescription = if (activeCount > 0) {

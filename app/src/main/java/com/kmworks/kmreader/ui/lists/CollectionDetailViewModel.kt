@@ -1,34 +1,54 @@
 package com.kmworks.kmreader.ui.lists
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.ActionRepository
+import com.kmworks.kmreader.core.data.BatchOperationController
+import com.kmworks.kmreader.core.data.BatchOperationOutcome
 import com.kmworks.kmreader.core.data.ContentChange
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.ContentRowRefresher
 import com.kmworks.kmreader.core.data.ContentChangeKind
+import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.ListRepository
 import com.kmworks.kmreader.core.data.Paged
 import com.kmworks.kmreader.core.data.PagedFeed
 import com.kmworks.kmreader.core.data.PatchOutcome
+import com.kmworks.kmreader.core.data.SeriesBatchActions
+import com.kmworks.kmreader.core.data.StableIds
+import com.kmworks.kmreader.core.data.canRemoveSelectedMembers
 import com.kmworks.kmreader.core.data.observeChanges
 import com.kmworks.kmreader.core.data.toListEntry
 import com.kmworks.kmreader.core.data.toUiSeries
 import com.kmworks.kmreader.core.download.DownloadRepository
+import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.server.ServerAdminRepository
+import com.kmworks.kmreader.core.server.ServerFeature
+import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.Series
+import com.kmworks.kmreader.ui.components.completionMessage
+import com.kmworks.kmreader.ui.components.failureMessage
+import com.kmworks.kmreader.ui.components.notificationMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 
 /** Collection detail state; the UI falls back to sample data while series is null. */
 data class CollectionDetailUiState(
@@ -38,12 +58,20 @@ data class CollectionDetailUiState(
     val name: String? = null,
     val ordered: Boolean? = null,
     val series: List<Series>? = null,
+    /** Full ordered collection membership, independent of loaded/filtered grid rows. */
+    val seriesDtoIds: List<String> = emptyList(),
+    /** Picker target stable id to its complete series membership; partial batches are not disabled. */
+    val collectionMembers: Map<Int, Set<String>> = emptyMap(),
     val loadingMore: Boolean = false,
     val hasMore: Boolean = false,
     /** Collection cover (server thumbnail endpoint). */
     val heroThumbnail: String? = null,
     val createdDate: String? = null,
     val lastModifiedDate: String? = null,
+    val isAdmin: Boolean = false,
+    /** komf is an admin-only server capability; no Match action is rendered without it. */
+    val komfAvailable: Boolean = false,
+    val memberRemovalRunning: Boolean = false,
 )
 
 /** Collection detail data: resolves the collection DTO, members fetched via GET api/v1/collections/{id}/series. */
@@ -53,17 +81,28 @@ class CollectionDetailViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val detailRepository: DetailRepository,
     private val actionRepository: ActionRepository,
+    private val seriesBatchActions: SeriesBatchActions,
     private val listRepository: ListRepository,
     private val downloadRepository: DownloadRepository,
     private val contentChangeBus: ContentChangeBus,
     private val contentRowRefresher: ContentRowRefresher,
+    private val serverAdminRepository: ServerAdminRepository,
+    private val serverProfileStore: ServerProfileStore,
+    private val serverReachability: ServerReachability,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(CollectionDetailUiState())
     val uiState: StateFlow<CollectionDetailUiState> = _uiState.asStateFlow()
 
-    private val _readLists = MutableStateFlow<List<ListEntry>?>(null)
-    val readLists: StateFlow<List<ListEntry>?> = _readLists.asStateFlow()
+    private val batchController = BatchOperationController()
+    val batchState = batchController.state
+    val offline = serverReachability.offline
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private val _collections = MutableStateFlow<List<ListEntry>?>(null)
+    val collections: StateFlow<List<ListEntry>?> = _collections.asStateFlow()
 
     private var loadedId: Int? = null
     /** Entry the current state content belongs to (content resets when the entry changes;
@@ -89,8 +128,19 @@ class CollectionDetailViewModel @Inject constructor(
     private var generation = 0
     private var loadJob: kotlinx.coroutines.Job? = null
     private var contentJob: kotlinx.coroutines.Job? = null
+    private var listTargetsJob: kotlinx.coroutines.Job? = null
 
     init {
+        viewModelScope.launch {
+            combine(
+                serverAdminRepository.adminStatus,
+                serverProfileStore.profile,
+            ) { isAdmin, profile ->
+                isAdmin to (isAdmin && profile?.features?.contains(ServerFeature.Komf) == true)
+            }.collect { (isAdmin, komfAvailable) ->
+                _uiState.update { it.copy(isAdmin = isAdmin, komfAvailable = komfAvailable) }
+            }
+        }
         observeContentChanges()
     }
 
@@ -206,14 +256,19 @@ class CollectionDetailViewModel @Inject constructor(
         val dtoId = detailRepository.collectionDtoId(stableId)
         loadJob?.cancel()
         if (contentId != stableId) {
-            _uiState.value = CollectionDetailUiState(hasSession = clients != null)
-            _readLists.value = null
+            val capabilities = _uiState.value.let { it.isAdmin to it.komfAvailable }
+            _uiState.value = CollectionDetailUiState(
+                hasSession = clients != null,
+                isAdmin = capabilities.first,
+                komfAvailable = capabilities.second,
+            )
+            _collections.value = null
         }
+        currentDtoId = dtoId
         if (clients == null || dtoId == null) {
             _uiState.update { it.copy(hasSession = clients != null, loading = false) }
             return
         }
-        currentDtoId = dtoId
         // A reload of the same collection keeps the rows and the pages it already loaded; the loading flag alone
         // must not blank the grid (that flashed the whole list on every server-side change).
         val sameContent = contentId == stableId
@@ -229,12 +284,20 @@ class CollectionDetailViewModel @Inject constructor(
                 }
                 val series = seriesFeed.reload(current, keepPages, newQuery = !sameContent)
                 if (gen != generation) return@launch
+                // Selection belongs to the DTO's complete ordered membership, not this paging window.
+                val memberIds = if (collection.seriesIds.isEmpty() && series.isNotEmpty()) {
+                    detailRepository.collectionSeries(dtoId, unpaged = true).items.map { it.id }
+                } else {
+                    collection.seriesIds
+                }
+                registerMembers(memberIds)
                 _uiState.update {
                     it.copy(
                         loading = false,
                         name = collection.name,
                         ordered = collection.ordered,
                         series = series,
+                        seriesDtoIds = memberIds,
                         hasMore = seriesFeed.hasMore,
                         heroThumbnail = detailRepository.collectionThumbnailUrl(dtoId),
                         createdDate = collection.createdDate,
@@ -282,110 +345,298 @@ class CollectionDetailViewModel @Inject constructor(
         }
     }
 
-    /** Mark the selected series read/unread in batch. */
-    fun markSeriesRead(stableIds: Set<Int>, read: Boolean, onDone: (Boolean) -> Unit) {
-        val seriesDtoIds = stableIds.mapNotNull { detailRepository.seriesDtoId(it) }
-        if (seriesDtoIds.size != stableIds.size) return onDone(false)
-        viewModelScope.launch {
-            var ok = true
-            seriesDtoIds.forEach { dtoId ->
-                ok = (if (read) actionRepository.markSeriesRead(dtoId) else actionRepository.markSeriesUnread(dtoId)) && ok
+    /** Sequential full-membership read/unread batch with failed-only selection retention. */
+    fun markSelectedSeries(
+        stableIds: Set<Int>,
+        read: Boolean,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(if (read) R.string.book_mark_read else R.string.book_mark_unread),
+            onComplete = onComplete,
+            after = { outcome ->
+                val succeeded = outcome.succeeded.toSet()
+                val succeededStableIds = targets.filter { it.second in succeeded }.map { it.first }.toSet()
+                patchSeriesRead(succeededStableIds, read)
+            },
+        ) {
+            seriesBatchActions.mark(targets.map { it.second }, read, batchController)
+        }
+    }
+
+    /** Download full selections, resolving books directly from each selected series DTO id. */
+    fun downloadSelectedSeries(
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.lists_add_to_download_queue),
+            onComplete = onComplete,
+        ) {
+            batchController.run(targets.map { it.second }) { seriesDtoId ->
+                val books = detailRepository.seriesBooks(seriesDtoId)
+                if (books.isEmpty()) throw IllegalStateException("Series $seriesDtoId has no downloadable books")
+                books.forEach { book ->
+                    downloadRepository.enqueueBook(
+                        book.id,
+                        book.metadata.title.ifBlank { book.name },
+                        book.media.pagesCount,
+                        mediaType = book.media.mediaType,
+                        epubDivinaCompatible = book.media.epubDivinaCompatible,
+                        seriesDtoId = seriesDtoId,
+                        seriesBookCount = books.size,
+                    )
+                }
             }
-            if (ok) {
-                _uiState.update { state ->
-                    state.copy(
-                        series = state.series.orEmpty().map { series ->
-                            if (series.id in stableIds) {
-                                series.copy(
-                                    progress = if (read) 1f else 0f,
-                                    unreadCount = if (read) 0 else series.bookCount,
-                                )
-                            } else series
+        }
+    }
+
+    /**
+     * Refresh collection targets on every picker opening, including their full series membership.
+     * A snapshot from before a create/add must not decide whether the next batch can use that target.
+     */
+    fun ensureCollectionsLoaded() {
+        val clients = sessionManager.clients.value
+        if (clients == null || serverReachability.offline.value) return
+        listTargetsJob?.cancel()
+        listTargetsJob = viewModelScope.launch {
+            try {
+                val dtos = listRepository.collections()
+                if (sessionManager.clients.value?.cacheNamespace != clients.cacheNamespace) return@launch
+                val entries = dtos.map { it.toListEntry() }
+                val members = entries.zip(dtos).associate { (entry, dto) ->
+                    entry.id to dto.seriesIds.toSet()
+                }
+                _uiState.update { it.copy(collectionMembers = members) }
+                _collections.value = entries
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the last usable snapshot; opening the picker again always attempts a refresh.
+            }
+        }
+    }
+
+    /** A target is disabled only when every selected series is already in that collection. */
+    fun listsAlreadyContaining(stableIds: Set<Int>): Set<Int> {
+        val targets = targetsFor(stableIds)
+        if (targets.size != stableIds.size) return emptySet()
+        val selectedDtoIds = targets.map { it.second }.toSet()
+        if (selectedDtoIds.isEmpty()) return emptySet()
+        return _uiState.value.collectionMembers.filterValues { it.containsAll(selectedDtoIds) }.keys
+    }
+
+    /** Add selected DTO ids in collection/display order; no loaded Series row is required. */
+    fun addSelectedSeriesToCollection(
+        entry: ListEntry,
+        stableIds: Set<Int>,
+        onComplete: (Boolean) -> Unit,
+    ): Boolean {
+        if (!_uiState.value.isAdmin || sessionManager.clients.value == null || serverReachability.offline.value) return false
+        val collectionDtoId = detailRepository.collectionDtoId(entry.id) ?: return false
+        val targets = targetsFor(stableIds)
+        if (targets.isEmpty() || targets.size != stableIds.size) return false
+        viewModelScope.launch {
+            val outcome = batchController.run(listOf(collectionDtoId)) {
+                if (!actionRepository.addSeriesToCollection(collectionDtoId, targets.map { it.second })) {
+                    throw IllegalStateException("Collection membership update failed")
+                }
+            }
+            val ok = outcome.failed.isEmpty()
+            if (!ok) {
+                val action = context.getString(R.string.menu_add_to_collection)
+                _events.emit(context.getString(R.string.common_action_failed_retry, action))
+            }
+            onComplete(ok)
+        }
+        return true
+    }
+
+    fun selectedSeriesDtoIds(stableIds: Set<Int>): List<String> = targetsFor(stableIds).map { it.second }
+
+    /** Stable ids in member order for a new collection seeded by the picker. */
+    fun selectedSeriesInCollectionOrder(stableIds: Set<Int>): List<Int> = targetsFor(stableIds).map { it.first }
+
+    fun updateSelectedSeriesMetadata(
+        stableIds: Set<Int>,
+        body: JsonObject,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.menu_edit_metadata),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_series_updated,
+        ) {
+            seriesBatchActions.updateMetadata(targets.map { it.second }, body, batchController)
+        }
+    }
+
+    fun matchSelectedWithKomf(stableIds: Set<Int>, onComplete: (Set<Int>) -> Unit): Boolean {
+        if (!_uiState.value.komfAvailable) return false
+        val targets = targetsFor(stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.komf_match),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_series_komf_queued,
+        ) {
+            seriesBatchActions.matchWithKomf(targets.map { it.second }, batchController) { _, state ->
+                state.notificationMessage(context)?.let { message ->
+                    viewModelScope.launch { _events.emit(message) }
+                }
+            }
+        }
+    }
+
+    /** Delete Files belongs only to full batch mode, never to member management. */
+    fun deleteSelectedSeries(stableIds: Set<Int>, onComplete: (Set<Int>) -> Unit): Boolean {
+        if (!_uiState.value.isAdmin) return false
+        val targets = targetsFor(stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.selection_delete_files),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_series_deleted,
+            after = { outcome ->
+                val succeeded = outcome.succeeded.toSet()
+                val removedStableIds = targets.filter { it.second in succeeded }.map { it.first }.toSet()
+                if (removedStableIds.isNotEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            series = it.series?.filterNot { series -> series.id in removedStableIds },
+                            seriesDtoIds = it.seriesDtoIds.filterNot { dtoId ->
+                                StableIds.series(dtoId) in removedStableIds
+                            },
+                        )
+                    }
+                }
+            },
+        ) {
+            seriesBatchActions.deleteFiles(targets.map { it.second }, batchController)
+        }
+    }
+
+    /**
+     * ADMIN membership removal. Fresh full membership is guarded in the ViewModel as well as the
+     * toolbar; failed requests leave every row visible and selected for retry.
+     */
+    fun removeSelectedSeries(stableIds: Set<Int>, onComplete: (Boolean) -> Unit): Boolean {
+        val collectionDtoId = currentDtoId ?: return false
+        val state = _uiState.value
+        if (!state.isAdmin || state.memberRemovalRunning || stableIds.isEmpty()) return false
+        _uiState.update { it.copy(memberRemovalRunning = true) }
+        viewModelScope.launch {
+            val ok = try {
+                val detail = detailRepository.collectionDetail(collectionDtoId)
+                if (detail == null) {
+                    false
+                } else {
+                    val fullMemberIds = detail.seriesIds
+                    registerMembers(fullMemberIds)
+                    if (currentDtoId == collectionDtoId) {
+                        _uiState.update { it.copy(seriesDtoIds = fullMemberIds) }
+                    }
+                    val targets = targetsFor(stableIds)
+                    val selectedDtoIds = targets.map { it.second }
+                    if (targets.size != stableIds.size ||
+                        !canRemoveSelectedMembers(fullMemberIds, selectedDtoIds)
+                    ) {
+                        false
+                    } else {
+                        actionRepository.removeSeriesFromCollection(collectionDtoId, selectedDtoIds)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (ok && currentDtoId == collectionDtoId) {
+                _uiState.update {
+                    it.copy(
+                        series = it.series?.filterNot { series -> series.id in stableIds },
+                        seriesDtoIds = it.seriesDtoIds.filterNot { dtoId ->
+                            StableIds.series(dtoId) in stableIds
                         },
                     )
                 }
             }
-            onDone(ok)
+            if (currentDtoId == collectionDtoId) {
+                _uiState.update { it.copy(memberRemovalRunning = false) }
+            }
+            if (!ok) {
+                _events.emit(
+                    context.getString(
+                        R.string.common_action_failed_retry,
+                        context.getString(R.string.list_batch_remove_from_collection),
+                    ),
+                )
+            }
+            onComplete(ok)
+        }
+        return true
+    }
+
+    private fun registerMembers(memberIds: List<String>) {
+        memberIds.forEach { dtoId ->
+            DetailIdRegistry.registerSeries(StableIds.series(dtoId), dtoId)
         }
     }
 
-    /** Download the selected series in batch: fetch the real book lists first, then enqueue each book. */
-    fun downloadSeries(stableIds: Set<Int>, onDone: (Boolean) -> Unit) {
-        if (sessionManager.clients.value == null) return onDone(false)
-        val seriesDtoIds = stableIds.mapNotNull { detailRepository.seriesDtoId(it) }
-        if (seriesDtoIds.size != stableIds.size) return onDone(false)
+    /** Full current membership is authoritative; never registry-resolve a former member by stale stable id. */
+    private fun targetsFor(stableIds: Set<Int>): List<Pair<Int, String>> = buildList {
+        _uiState.value.seriesDtoIds.forEach { dtoId ->
+            val stableId = StableIds.series(dtoId)
+            if (stableId in stableIds) add(stableId to dtoId)
+        }
+    }
+
+    private fun startBatch(
+        selectedIds: Set<Int>,
+        targets: List<Pair<Int, String>>,
+        actionLabel: String,
+        onComplete: (Set<Int>) -> Unit,
+        @StringRes successMessageRes: Int? = null,
+        after: (BatchOperationOutcome) -> Unit = {},
+        operation: suspend () -> BatchOperationOutcome,
+    ): Boolean {
+        if (!_uiState.value.isAdmin || selectedIds.isEmpty() || targets.isEmpty() || sessionManager.clients.value == null ||
+            serverReachability.offline.value
+        ) {
+            return false
+        }
         viewModelScope.launch {
-            var enqueued = false
-            var failed = false
-            seriesDtoIds.forEach { seriesDtoId ->
-                try {
-                    val books = detailRepository.seriesBooks(seriesDtoId)
-                    books.forEach { book ->
-                        downloadRepository.enqueueBook(
-                            book.id,
-                            book.name,
-                            book.media.pagesCount,
-                            mediaType = book.media.mediaType,
-                            epubDivinaCompatible = book.media.epubDivinaCompatible,
-                            seriesDtoId = seriesDtoId,
-                            seriesBookCount = books.size,
-                        )
-                        enqueued = true
-                    }
-                } catch (_: Exception) {
-                    failed = true
+            val outcome = operation()
+            after(outcome)
+            val currentMembers = _uiState.value.seriesDtoIds.map(StableIds::series).toSet()
+            val retryInput = selectedIds.filter { it in currentMembers }.toSet()
+            val mappedIds = targets.map { it.first }.toSet()
+            val failedDtoIds = outcome.failed.toSet()
+            val failedStableIds = targets.filter { it.second in failedDtoIds && it.first in currentMembers }
+                .map { it.first }
+            val retained = (retryInput - mappedIds) + failedStableIds
+            if (successMessageRes != null) {
+                // Full success reports its count; partial failure reports only the detailed failure.
+                outcome.completionMessage(context, successMessageRes)?.let { _events.emit(it) }
+            } else {
+                outcome.failureMessage(context)?.let { message ->
+                    _events.emit("$actionLabel\n$message")
                 }
             }
-            onDone(enqueued && !failed)
+            onComplete(retained)
         }
-    }
-
-    /** Load the real read lists for the batch "add to" picker. */
-    fun ensureReadListsLoaded() {
-        if (_readLists.value != null || sessionManager.clients.value == null) return
-        viewModelScope.launch {
-            try {
-                _readLists.value = listRepository.readLists().map { it.toListEntry() }
-            } catch (_: Exception) {
-                _readLists.value = emptyList()
-            }
-        }
-    }
-
-    /** Add the books of the selected series to a read list (batch append at the end of the original order). */
-    fun addSeriesToReadList(entry: ListEntry, stableIds: Set<Int>, onDone: (Boolean) -> Unit) {
-        if (sessionManager.clients.value == null) return onDone(false)
-        val readListDtoId = detailRepository.readListDtoId(entry.id) ?: return onDone(false)
-        val seriesDtoIds = stableIds.mapNotNull { detailRepository.seriesDtoId(it) }
-        if (seriesDtoIds.size != stableIds.size) return onDone(false)
-        viewModelScope.launch {
-            try {
-                val bookIds = seriesDtoIds
-                    .flatMap { detailRepository.seriesBooks(it) }
-                    .map { it.id }
-                    .distinct()
-                val ok = bookIds.isNotEmpty() && actionRepository.addBooksToReadList(readListDtoId, bookIds)
-                onDone(ok)
-            } catch (_: Exception) {
-                onDone(false)
-            }
-        }
-    }
-
-    /** Remove the selected series (stableId set) from the collection; returns false when there is no DTO mapping. */
-    fun removeSeries(stableIds: Set<Int>, onDone: (Boolean) -> Unit) {
-        val collectionDtoId = currentDtoId ?: return onDone(false)
-        val seriesDtoIds = stableIds.mapNotNull { detailRepository.seriesDtoId(it) }
-        if (seriesDtoIds.size != stableIds.size) return onDone(false)
-        viewModelScope.launch {
-            val ok = actionRepository.removeSeriesFromCollection(collectionDtoId, seriesDtoIds)
-            if (ok) {
-                _uiState.update { state ->
-                    state.copy(series = state.series.orEmpty().filterNot { it.id in stableIds })
-                }
-            }
-            onDone(ok)
-        }
+        return true
     }
 
     /**
@@ -407,16 +658,18 @@ class CollectionDetailViewModel @Inject constructor(
         viewModelScope.launch { onDone(listRepository.deleteCollection(dtoId)) }
     }
 
-    /** Create a read list from the picker's selection (its books, or the books of its series); returns the new entry. */
-    fun createReadListEntry(
+    /**
+     * Create a collection already seeded with the selected series. AddToListSheet subsequently selects
+     * the new entry; ActionRepository's idempotent append makes that follow-up a no-op, not a duplicate.
+     */
+    fun createCollectionEntry(
         name: String,
-        summary: String,
         ordered: Boolean,
         selection: ListSelection,
         onDone: (ListEntry?) -> Unit,
     ) {
         viewModelScope.launch {
-            onDone(newReadListEntry(listRepository, detailRepository, name, summary, ordered, selection))
+            onDone(newCollectionEntry(listRepository, detailRepository, name, ordered, selection.seriesIds))
         }
     }
 

@@ -1,40 +1,56 @@
 package com.kmworks.kmreader.ui.lists
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.ActionRepository
+import com.kmworks.kmreader.core.data.BatchOperationController
+import com.kmworks.kmreader.core.data.BatchOperationOutcome
+import com.kmworks.kmreader.core.data.BookBatchActions
 import com.kmworks.kmreader.core.data.ContentChange
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.ContentRowRefresher
 import com.kmworks.kmreader.core.data.ContentChangeKind
+import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.ListRepository
 import com.kmworks.kmreader.core.data.Paged
 import com.kmworks.kmreader.core.data.PagedFeed
 import com.kmworks.kmreader.core.data.PatchOutcome
 import com.kmworks.kmreader.core.data.StableIds
+import com.kmworks.kmreader.core.data.canRemoveSelectedMembers
 import com.kmworks.kmreader.core.download.DownloadRepository
-import com.kmworks.kmreader.core.data.hueFor
 import com.kmworks.kmreader.core.data.observeChanges
+import com.kmworks.kmreader.core.data.toListEntry
 import com.kmworks.kmreader.core.data.toUiBook
+import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
 import com.kmworks.kmreader.data.SampleData.ListEntry
+import com.kmworks.kmreader.ui.components.completionMessage
+import com.kmworks.kmreader.ui.components.failureMessage
+import com.kmworks.kmreader.ui.detail.BookBatchMetadataLoadResult
 import com.kmworks.kmreader.ui.detail.BookMetadataDraft
+import com.kmworks.kmreader.ui.detail.loadBookBatchMetadata
 import com.kmworks.kmreader.ui.detail.toBookDetailMeta
 import com.kmworks.kmreader.ui.detail.toUpdateDto
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
 
 /** Read list detail state; the UI falls back to sample data while books is null. */
 data class ReadListDetailUiState(
@@ -47,12 +63,18 @@ data class ReadListDetailUiState(
     val createdDate: String? = null,
     val lastModifiedDate: String? = null,
     val books: List<Book>? = null,
+    /** Full server membership in read-list order, including books outside the loaded paging window. */
+    val bookDtoIds: List<String> = emptyList(),
+    /** Picker target stable id to its complete book membership; partial batches are not disabled. */
+    val readListMembers: Map<Int, Set<String>> = emptyMap(),
     val loadingMore: Boolean = false,
     val hasMore: Boolean = false,
     /** Read list cover (server thumbnail endpoint). */
     val heroThumbnail: String? = null,
-    /** Whether the current account is an admin (gates metadata edit/analyze/refresh and add-to-list actions). */
+    /** Whether the current account is an admin (gates file deletion and member management). */
     val isAdmin: Boolean = false,
+    /** A membership PATCH is in flight; rows are changed only after its server result arrives. */
+    val memberRemovalRunning: Boolean = false,
 )
 
 /** Read list detail data: resolves the DTO; books are fetched in order via
@@ -63,15 +85,24 @@ class ReadListDetailViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val detailRepository: DetailRepository,
     private val actionRepository: ActionRepository,
+    private val bookBatchActions: BookBatchActions,
     private val listRepository: ListRepository,
     private val downloadRepository: DownloadRepository,
     private val contentChangeBus: ContentChangeBus,
     private val contentRowRefresher: ContentRowRefresher,
     private val serverAdminRepository: ServerAdminRepository,
+    private val serverReachability: ServerReachability,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ReadListDetailUiState())
     val uiState: StateFlow<ReadListDetailUiState> = _uiState.asStateFlow()
+
+    private val batchController = BatchOperationController()
+    val batchState = batchController.state
+    val offline = serverReachability.offline
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
 
     private val _readLists = MutableStateFlow<List<ListEntry>?>(null)
     val readLists: StateFlow<List<ListEntry>?> = _readLists.asStateFlow()
@@ -100,6 +131,7 @@ class ReadListDetailViewModel @Inject constructor(
     private var generation = 0
     private var loadJob: kotlinx.coroutines.Job? = null
     private var contentJob: kotlinx.coroutines.Job? = null
+    private var listTargetsJob: kotlinx.coroutines.Job? = null
 
     init {
         viewModelScope.launch {
@@ -226,14 +258,15 @@ class ReadListDetailViewModel @Inject constructor(
         val dtoId = detailRepository.readListDtoId(stableId)
         loadJob?.cancel()
         if (contentId != stableId) {
-            _uiState.value = ReadListDetailUiState(hasSession = clients != null)
+            val isAdmin = _uiState.value.isAdmin
+            _uiState.value = ReadListDetailUiState(hasSession = clients != null, isAdmin = isAdmin)
             _readLists.value = null
         }
+        currentDtoId = dtoId
         if (clients == null || dtoId == null) {
             _uiState.update { it.copy(hasSession = clients != null, loading = false) }
             return
         }
-        currentDtoId = dtoId
         // A reload of the same read list keeps the rows and pages it already loaded; the loading flag alone must
         // not blank the list (that flashed the whole list on every server-side change).
         val sameContent = contentId == stableId
@@ -249,6 +282,14 @@ class ReadListDetailViewModel @Inject constructor(
                 }
                 val books = booksFeed.reload(current, keepPages, newQuery = !sameContent)
                 if (gen != generation) return@launch
+                // The detail DTO is the authoritative ordered membership, not the filtered/paged rows.
+                // Older/projection-style responses without ids fall back to the unpaged member endpoint.
+                val memberIds = if (readList.bookIds.isEmpty() && books.isNotEmpty()) {
+                    detailRepository.readListBooks(dtoId, unpaged = true).items.map { it.id }
+                } else {
+                    readList.bookIds
+                }
+                registerMembers(memberIds)
                 _uiState.update {
                     it.copy(
                         loading = false,
@@ -258,6 +299,7 @@ class ReadListDetailViewModel @Inject constructor(
                         createdDate = readList.createdDate,
                         lastModifiedDate = readList.lastModifiedDate,
                         books = books,
+                        bookDtoIds = memberIds,
                         hasMore = booksFeed.hasMore,
                         heroThumbnail = detailRepository.readListThumbnailUrl(dtoId),
                     )
@@ -303,24 +345,213 @@ class ReadListDetailViewModel @Inject constructor(
         }
     }
 
-    /** Remove the selected books (stableId set) from the list; returns false when there is
-     *  no DTO mapping (demo data, handled locally by the UI). */
-    fun removeBooks(stableIds: Set<Int>): Boolean {
-        val readListDtoId = loadedId?.let { detailRepository.readListDtoId(it) } ?: return false
-        val bookDtoIds = stableIds.mapNotNull { detailRepository.bookDtoId(it) }
-        if (bookDtoIds.isEmpty()) return false
+    /**
+     * ADMIN member management, deliberately separate from Delete Files. The server detail is
+     * re-read before the guard so a stale loaded window can never remove the final member.
+     * No row or membership id is hidden until the PATCH has succeeded.
+     */
+    fun removeSelectedBooks(stableIds: Set<Int>, onComplete: (Boolean) -> Unit): Boolean {
+        val readListDtoId = currentDtoId ?: return false
+        val state = _uiState.value
+        if (!state.isAdmin || state.memberRemovalRunning || stableIds.isEmpty()) return false
+        _uiState.update { it.copy(memberRemovalRunning = true) }
         viewModelScope.launch {
-            if (actionRepository.removeBooksFromReadList(readListDtoId, bookDtoIds)) {
-                _uiState.update { st ->
-                    st.copy(books = st.books?.filterNot { it.id in stableIds })
+            val ok = try {
+                val detail = detailRepository.readListDetail(readListDtoId)
+                if (detail == null) {
+                    false
+                } else {
+                    val fullMemberIds = detail.bookIds
+                    registerMembers(fullMemberIds)
+                    if (currentDtoId == readListDtoId) {
+                        _uiState.update { it.copy(bookDtoIds = fullMemberIds) }
+                    }
+                    val targets = targetsFor(stableIds)
+                    val selectedDtoIds = targets.map { it.second }
+                    if (targets.size != stableIds.size ||
+                        !canRemoveSelectedMembers(fullMemberIds, selectedDtoIds)
+                    ) {
+                        false
+                    } else {
+                        actionRepository.removeBooksFromReadList(readListDtoId, selectedDtoIds)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (ok && currentDtoId == readListDtoId) {
+                _uiState.update {
+                    it.copy(
+                        books = it.books?.filterNot { book -> book.id in stableIds },
+                        bookDtoIds = it.bookDtoIds.filterNot { dtoId ->
+                            StableIds.book(dtoId) in stableIds
+                        },
+                    )
                 }
             }
+            if (currentDtoId == readListDtoId) {
+                _uiState.update { it.copy(memberRemovalRunning = false) }
+            }
+            if (!ok) {
+                _events.emit(
+                    context.getString(
+                        R.string.common_action_failed_retry,
+                        context.getString(R.string.list_batch_remove_from_read_list),
+                    ),
+                )
+            }
+            // Completion is deliberately after the server answer: failure retains every selected row.
+            onComplete(ok)
         }
         return true
     }
 
-    /** Mark read/unread in batch and update local state immediately; returns false when there
-     *  is no DTO mapping (demo data). */
+    /** Sequential full-membership read/unread batch; only failed or unmapped ids stay selected. */
+    fun markSelectedBooks(
+        stableIds: Set<Int>,
+        read: Boolean,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(if (read) R.string.book_mark_read else R.string.book_mark_unread),
+            onComplete = onComplete,
+            after = { outcome ->
+                val succeeded = outcome.succeeded.toSet()
+                val succeededStableIds = targets.filter { it.second in succeeded }.map { it.first }.toSet()
+                patchBooksRead(succeededStableIds, read)
+            },
+        ) {
+            bookBatchActions.mark(targets.map { it.second }, read, batchController)
+        }
+    }
+
+    /** Downloads also cover selected members whose rows have not been paged into the UI yet. */
+    fun downloadSelectedBooks(
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.lists_download_selected_books),
+            onComplete = onComplete,
+        ) {
+            batchController.run(targets.map { it.second }) { bookDtoId ->
+                val book = detailRepository.bookDetail(bookDtoId)
+                    ?: throw IllegalStateException("Book $bookDtoId was not found")
+                downloadRepository.enqueueBook(
+                    book.id,
+                    book.metadata.title.ifBlank { book.name },
+                    book.media.pagesCount,
+                    mediaType = book.media.mediaType,
+                    epubDivinaCompatible = book.media.epubDivinaCompatible,
+                    seriesDtoId = book.seriesId,
+                )
+            }
+        }
+    }
+
+    /** Batch-add in read-list order with one repository read-modify-write cycle. */
+    fun addSelectedBooksToReadList(
+        entry: ListEntry,
+        stableIds: Set<Int>,
+        onComplete: (Boolean) -> Unit,
+    ): Boolean {
+        if (!_uiState.value.isAdmin || sessionManager.clients.value == null || serverReachability.offline.value) return false
+        val readListDtoId = detailRepository.readListDtoId(entry.id) ?: return false
+        val targets = targetsFor(stableIds)
+        // A single PATCH cannot report an unmapped subset; retain the whole selection instead of dropping it.
+        if (targets.isEmpty() || targets.size != stableIds.size) return false
+        viewModelScope.launch {
+            val outcome = batchController.run(listOf(readListDtoId)) {
+                if (!actionRepository.addBooksToReadList(readListDtoId, targets.map { it.second })) {
+                    throw IllegalStateException("Read list membership update failed")
+                }
+            }
+            val ok = outcome.failed.isEmpty()
+            if (!ok) {
+                val action = context.getString(R.string.menu_add_to_read_list)
+                _events.emit(context.getString(R.string.common_action_failed_retry, action))
+            }
+            onComplete(ok)
+        }
+        return true
+    }
+
+    /**
+     * Real DTO baselines, including selected books outside the composed rows. Failed loads stay
+     * addressable by shared fields and are reported separately so the editor can offer an in-place retry.
+     */
+    suspend fun loadSelectedBookMetadata(stableIds: Set<Int>): BookBatchMetadataLoadResult {
+        val dtoIds = targetsFor(stableIds).map { it.second }
+        return try {
+            detailRepository.loadBookBatchMetadata(dtoIds)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            BookBatchMetadataLoadResult(failedIds = dtoIds)
+        }
+    }
+
+    fun updateSelectedBookMetadata(
+        stableIds: Set<Int>,
+        bodies: Map<String, JsonObject>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.menu_edit_metadata),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_books_updated,
+        ) {
+            bookBatchActions.updateMetadata(targets.map { it.second }, bodies, batchController)
+        }
+    }
+
+    /** Delete Files is a full-batch action; it never stands in for membership removal. */
+    fun deleteSelectedBooks(stableIds: Set<Int>, onComplete: (Set<Int>) -> Unit): Boolean {
+        if (!_uiState.value.isAdmin) return false
+        val targets = targetsFor(stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.selection_delete_files),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_books_deleted,
+            after = { outcome ->
+                val succeeded = outcome.succeeded.toSet()
+                val removedStableIds = targets.filter { it.second in succeeded }.map { it.first }.toSet()
+                if (removedStableIds.isNotEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            books = it.books?.filterNot { book -> book.id in removedStableIds },
+                            bookDtoIds = it.bookDtoIds.filterNot { dtoId ->
+                                StableIds.book(dtoId) in removedStableIds
+                            },
+                        )
+                    }
+                }
+            },
+        ) {
+            bookBatchActions.deleteFiles(targets.map { it.second }, batchController)
+        }
+    }
+
+    /** Stable ids in full member/display order for the picker's seeded-create flow. */
+    fun selectedBooksInListOrder(stableIds: Set<Int>): List<Int> = targetsFor(stableIds).map { it.first }
+
+    /** Every selected DTO id in list order, including books whose edit baseline failed to load. */
+    fun selectedBookDtoIds(stableIds: Set<Int>): List<String> = targetsFor(stableIds).map { it.second }
+
+    /** Mark one row read/unread; demo data keeps its existing local fallback in the screen. */
     fun markBooksRead(stableIds: Set<Int>, read: Boolean): Boolean {
         val bookDtoIds = stableIds.mapNotNull { detailRepository.bookDtoId(it) }
         if (bookDtoIds.isEmpty()) return false
@@ -340,7 +571,7 @@ class ReadListDetailViewModel @Inject constructor(
         return true
     }
 
-    /** Download the selected books in batch; returns false when any book cannot be mapped to a server DTO. */
+    /** Download one row from its context menu. Full selection uses [downloadSelectedBooks]. */
     fun downloadBooks(stableIds: Set<Int>, onDone: (Boolean) -> Unit) {
         val books = _uiState.value.books.orEmpty().filter { it.id in stableIds }
         if (books.size != stableIds.size) return onDone(false)
@@ -365,14 +596,61 @@ class ReadListDetailViewModel @Inject constructor(
         }
     }
 
-    /** Add the selected books to another read list in batch. */
-    fun addBooksToReadList(entry: ListEntry, stableIds: Set<Int>, onDone: (Boolean) -> Unit) {
-        val readListDtoId = detailRepository.readListDtoId(entry.id)
-        val bookDtoIds = stableIds.mapNotNull { detailRepository.bookDtoId(it) }
-        if (readListDtoId == null || bookDtoIds.size != stableIds.size) return onDone(false)
-        viewModelScope.launch {
-            onDone(actionRepository.addBooksToReadList(readListDtoId, bookDtoIds))
+    /** Register deterministic ids for unloaded members too, so seeded list creation loses no selection. */
+    private fun registerMembers(memberIds: List<String>) {
+        memberIds.forEach { dtoId ->
+            DetailIdRegistry.registerBook(StableIds.book(dtoId), dtoId)
         }
+    }
+
+    /**
+     * Resolve only against authoritative full membership. A global-registry fallback could resurrect
+     * an id removed by another client and let a stale Delete Files action mutate that former member.
+     */
+    private fun targetsFor(stableIds: Set<Int>): List<Pair<Int, String>> = buildList {
+        _uiState.value.bookDtoIds.forEach { dtoId ->
+            val stableId = StableIds.book(dtoId)
+            if (stableId in stableIds) add(stableId to dtoId)
+        }
+    }
+
+    private fun startBatch(
+        selectedIds: Set<Int>,
+        targets: List<Pair<Int, String>>,
+        actionLabel: String,
+        onComplete: (Set<Int>) -> Unit,
+        @StringRes successMessageRes: Int? = null,
+        after: (BatchOperationOutcome) -> Unit = {},
+        operation: suspend () -> BatchOperationOutcome,
+    ): Boolean {
+        if (!_uiState.value.isAdmin || selectedIds.isEmpty() || targets.isEmpty() || sessionManager.clients.value == null ||
+            serverReachability.offline.value
+        ) {
+            return false
+        }
+        viewModelScope.launch {
+            val outcome = operation()
+            after(outcome)
+            val currentMembers = _uiState.value.bookDtoIds.map(StableIds::book).toSet()
+            val retryInput = selectedIds.filter { it in currentMembers }.toSet()
+            val mappedIds = targets.map { it.first }.toSet()
+            val failedDtoIds = outcome.failed.toSet()
+            val failedStableIds = targets.filter { it.second in failedDtoIds && it.first in currentMembers }
+                .map { it.first }
+            val retained = (retryInput - mappedIds) + failedStableIds
+            if (successMessageRes != null) {
+                // Metadata/delete completion follows iOS: count a full success, but keep a partial
+                // failure focused on its detailed diagnostic rather than adding an action/success line.
+                outcome.completionMessage(context, successMessageRes)?.let { _events.emit(it) }
+            } else {
+                outcome.failureMessage(context)?.let { message ->
+                    _events.emit("$actionLabel\n$message")
+                }
+            }
+            // Former members and unmapped rows that disappeared are never reintroduced into retry selection.
+            onComplete(retained)
+        }
+        return true
     }
 
     /** Resolve the stableId of the series a book belongs to, for the iOS BooksListView "Open Series". */
@@ -382,21 +660,40 @@ class ReadListDetailViewModel @Inject constructor(
         }
     }
 
-    /** Load read lists on demand (for the "Add to Read List" picker). */
+    /**
+     * Refresh read-list targets on every picker opening. The full membership snapshot makes a target
+     * disabled only when it contains the entire selection, and cannot linger after an earlier create/add.
+     */
     fun ensureReadListsLoaded() {
-        if (_readLists.value != null) return
-        viewModelScope.launch {
-            val dtos = runCatching { listRepository.readLists() }.getOrElse { return@launch }
-            _readLists.value = dtos.map { dto ->
-                ListEntry(
-                    id = StableIds.readList(dto.id),
-                    title = dto.name,
-                    count = dto.bookIds.size,
-                    hue = hueFor(dto.id),
-                    pinned = false,
-                )
+        val clients = sessionManager.clients.value
+        if (clients == null || serverReachability.offline.value) return
+        listTargetsJob?.cancel()
+        listTargetsJob = viewModelScope.launch {
+            try {
+                val dtos = listRepository.readLists()
+                if (sessionManager.clients.value?.cacheNamespace != clients.cacheNamespace) return@launch
+                // The mapper registers stableId → DTO id; hand-built entries make add calls unresolvable.
+                val entries = dtos.map { it.toListEntry() }
+                val members = entries.zip(dtos).associate { (entry, dto) ->
+                    entry.id to dto.bookIds.toSet()
+                }
+                _uiState.update { it.copy(readListMembers = members) }
+                _readLists.value = entries
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the last usable snapshot; opening the picker again always attempts a refresh.
             }
         }
+    }
+
+    /** Targets containing only part of the selection remain enabled for an idempotent full-batch add. */
+    fun listsAlreadyContaining(stableIds: Set<Int>): Set<Int> {
+        val targets = targetsFor(stableIds)
+        if (targets.size != stableIds.size) return emptySet()
+        val selectedDtoIds = targets.map { it.second }.toSet()
+        if (selectedDtoIds.isEmpty()) return emptySet()
+        return _uiState.value.readListMembers.filterValues { it.containsAll(selectedDtoIds) }.keys
     }
 
     /** Add a book to another read list; returns false when there is no DTO mapping. */
@@ -451,7 +748,8 @@ class ReadListDetailViewModel @Inject constructor(
      *  succeeds immediately when nothing changed; the write signal re-reads the list. */
     fun saveBookMetadata(stableId: Int, baseTitle: String, draft: BookMetadataDraft, onDone: (Boolean) -> Unit) {
         val dtoId = detailRepository.bookDtoId(stableId) ?: return onDone(false)
-        val body = draft.toUpdateDto(baseTitle, null) ?: return onDone(true)
+        val original = draft.baseline ?: return onDone(false)
+        val body = draft.toUpdateDto(baseTitle, original) ?: return onDone(true)
         viewModelScope.launch {
             onDone(actionRepository.updateBookMetadata(dtoId, body))
         }

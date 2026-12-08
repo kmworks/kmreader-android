@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="batch_books_edit_title">
+        <item quantity="one">編輯 %1$d 本書的後設資料</item>
+        <item quantity="other">編輯 %1$d 本書的後設資料</item>
+    </plurals>
+    <plurals name="batch_series_edit_title">
+        <item quantity="one">編輯 %1$d 個系列的後設資料</item>
+        <item quantity="other">編輯 %1$d 個系列的後設資料</item>
+    </plurals>
+    <plurals name="batch_books_shared_hint">
+        <item quantity="one">已啟用的欄位將套用至 %1$d 本書。</item>
+        <item quantity="other">已啟用的欄位將套用至全部 %1$d 本書。</item>
+    </plurals>
+    <plurals name="batch_series_shared_hint">
+        <item quantity="one">已啟用的欄位將套用至 %1$d 個系列。</item>
+        <item quantity="other">已啟用的欄位將套用至全部 %1$d 個系列。</item>
+    </plurals>
+
+    <string name="batch_tab_shared_fields">共享欄位</string>
+    <string name="batch_tab_per_book">每本書</string>
+    <string name="batch_metadata_empty_clears">留空將清除此後設資料。</string>
+    <string name="batch_metadata_replaces_all">此列表將取代所有現有條目，空列表會將其全部清除。</string>
+    <string name="batch_books_per_book_hint">僅提交已編輯的值和已切換的鎖。每本書的發行日期和 ISBN 會覆寫共享值。</string>
+    <string name="batch_books_copy_sort_to_number">將排序編號複製到編號</string>
+    <string name="batch_books_decrement_all">所有排序編號減一</string>
+    <string name="batch_books_increment_all">所有排序編號加一</string>
+    <string name="batch_save_progress">正在儲存 %1$d/%2$d</string>
+    <string name="batch_author_role">角色</string>
+    <string name="batch_entity_kind">類型</string>
+    <string name="batch_reading_direction_not_set">未設定</string>
+    <string name="batch_series_direction_not_set_hint">選擇「未設定」可清除閱讀方向。</string>
+    <string name="batch_validation_invalid">部分值無效，請檢查日期、ISBN、連結、標題、編號和排序編號。</string>
+    <string name="batch_isbn_invalid">請輸入具有 978/979 前綴且校驗位正確的 ISBN-13，或留空。</string>
+    <string name="batch_title_required">標題不能為空白。</string>
+    <string name="batch_number_required">編號不能為空白。</string>
+    <string name="batch_number_sort_invalid">請輸入有限數值。</string>
+    <string name="batch_age_rating_invalid">年齡分級必須是非負整數或留空。</string>
+    <string name="batch_books_load_failed">部分書籍載入失敗。共享欄位仍會套用至所有選取書籍，但這些書籍無法使用逐書欄位。</string>
+    <string name="batch_books_updated">已更新 %1$d 本書籍</string>
+    <string name="batch_series_updated">已更新 %1$d 個系列</string>
+    <string name="batch_books_deleted">已刪除 %1$d 本書籍</string>
+    <string name="batch_series_deleted">已刪除 %1$d 個系列</string>
+    <string name="batch_series_komf_queued">已將 %1$d 個 komf 工作加入佇列</string>
+</resources>

@@ -7,6 +7,10 @@ import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.data.ActionRepository
+import com.kmworks.kmreader.core.data.BatchOperationController
+import com.kmworks.kmreader.core.data.BatchOperationOutcome
+import com.kmworks.kmreader.core.data.BookBatchActions
+import com.kmworks.kmreader.core.data.SeriesBatchActions
 import com.kmworks.kmreader.ui.lists.ListSelection
 import com.kmworks.kmreader.ui.lists.newCollectionEntry
 import com.kmworks.kmreader.ui.lists.newReadListEntry
@@ -43,9 +47,14 @@ import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.BookDetailMeta
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.Series
+import com.kmworks.kmreader.ui.components.completionMessage
+import com.kmworks.kmreader.ui.components.failureMessage
+import com.kmworks.kmreader.ui.components.notificationMessage
 import com.kmworks.kmreader.ui.components.resolveLibraryScopeIds
+import com.kmworks.kmreader.ui.detail.BookBatchMetadataLoadResult
 import com.kmworks.kmreader.ui.detail.BookMetadataDraft
 import com.kmworks.kmreader.ui.detail.SeriesEditValues
+import com.kmworks.kmreader.ui.detail.loadBookBatchMetadata
 import com.kmworks.kmreader.ui.detail.toBookDetailMeta
 import com.kmworks.kmreader.ui.detail.toEditValues
 import com.kmworks.kmreader.ui.detail.toUpdateDto
@@ -56,7 +65,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -96,6 +108,9 @@ data class LibraryUiState(
     val booksBrowseOptions: BrowseOptions = defaultBrowseOptions(BrowseContentType.Books),
     val collections: List<ListEntry>? = null,
     val readLists: List<ListEntry>? = null,
+    /** Full member ids by stable list id, used to disable a picker only when it contains every selected id. */
+    val collectionMembers: Map<Int, Set<String>> = emptyMap(),
+    val readListMembers: Map<Int, Set<String>> = emptyMap(),
     /** Whether the current account is an admin (gates the analyze/refresh-metadata/add-to-list menu items). */
     val isAdmin: Boolean = false,
     /** kmf capability: admin + server feature; when false the three komf menu items are not rendered. */
@@ -111,6 +126,8 @@ class LibraryViewModel @Inject constructor(
     private val libraryRepository: LibraryRepository,
     private val searchRepository: SearchRepository,
     private val actionRepository: ActionRepository,
+    private val bookBatchActions: BookBatchActions,
+    private val seriesBatchActions: SeriesBatchActions,
     private val contentChangeBus: ContentChangeBus,
     private val listRepository: ListRepository,
     private val detailRepository: DetailRepository,
@@ -128,6 +145,13 @@ class LibraryViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(LibraryUiState())
     val state = _state.asStateFlow()
+
+    private val batchController = BatchOperationController()
+    val batchState = batchController.state
+    val offline = serverReachability.offline
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
 
     // The two tabs filter independently (the original keeps separate SeriesBrowseOptions and
     // BookBrowseOptions), so each tab owns one flow; either change re-queries both lists.
@@ -654,6 +678,12 @@ class LibraryViewModel @Inject constructor(
             // would silently drop every row once the cache replaces kinds instead of upserting them.
             val collections = collectionDtos.map { it.toListEntry() }
             val readLists = readListDtos.map { it.toListEntry() }
+            val collectionMembers = collections.zip(collectionDtos).associate { (entry, dto) ->
+                entry.id to dto.seriesIds.toSet()
+            }
+            val readListMembers = readLists.zip(readListDtos).associate { (entry, dto) ->
+                entry.id to dto.bookIds.toSet()
+            }
             _state.update {
                 it.copy(
                     loading = false,
@@ -669,6 +699,8 @@ class LibraryViewModel @Inject constructor(
                     libraryCount = libraries.size,
                     collections = collections,
                     readLists = readLists,
+                    collectionMembers = collectionMembers,
+                    readListMembers = readListMembers,
                 )
             }
             // Persist the first page for the same query (ids + card rows), plus the Lists rows.
@@ -813,6 +845,229 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    /** Full-batch selection actions operate on the loaded window supplied by the screen. */
+    fun markSelected(
+        contentType: LibraryContentType,
+        stableIds: Set<Int>,
+        read: Boolean,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(contentType, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(if (read) R.string.book_mark_read else R.string.book_mark_unread),
+            onComplete = onComplete,
+        ) {
+            when (contentType) {
+                LibraryContentType.Books -> bookBatchActions.mark(
+                    targets.map { it.second }, read, batchController,
+                )
+                LibraryContentType.Series -> seriesBatchActions.mark(
+                    targets.map { it.second }, read, batchController,
+                )
+            }
+        }
+    }
+
+    fun deleteSelected(
+        contentType: LibraryContentType,
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(contentType, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.common_delete),
+            onComplete = onComplete,
+            successMessageRes = when (contentType) {
+                LibraryContentType.Books -> R.string.batch_books_deleted
+                LibraryContentType.Series -> R.string.batch_series_deleted
+            },
+        ) {
+            when (contentType) {
+                LibraryContentType.Books -> bookBatchActions.deleteFiles(
+                    targets.map { it.second }, batchController,
+                )
+                LibraryContentType.Series -> seriesBatchActions.deleteFiles(
+                    targets.map { it.second }, batchController,
+                )
+            }
+        }
+    }
+
+    fun matchSelectedWithKomf(
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(LibraryContentType.Series, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.komf_match),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_series_komf_queued,
+        ) {
+            seriesBatchActions.matchWithKomf(targets.map { it.second }, batchController) { _, state ->
+                state.notificationMessage(context)?.let { message ->
+                    viewModelScope.launch { _events.emit(message) }
+                }
+            }
+        }
+    }
+
+    suspend fun loadSelectedBookMetadata(stableIds: Set<Int>): BookBatchMetadataLoadResult =
+        detailRepository.loadBookBatchMetadata(selectedBookDtoIds(stableIds))
+
+    fun selectedBookDtoIds(stableIds: Set<Int>): List<String> =
+        targetsFor(LibraryContentType.Books, stableIds).map { it.second }
+
+    fun selectedSeriesDtoIds(stableIds: Set<Int>): List<String> =
+        targetsFor(LibraryContentType.Series, stableIds).map { it.second }
+
+    fun listsAlreadyContaining(
+        contentType: LibraryContentType,
+        stableIds: Set<Int>,
+    ): Set<Int> {
+        val targets = targetsFor(contentType, stableIds)
+        if (targets.size != stableIds.size) return emptySet()
+        val selectedDtoIds = targets.map { it.second }.toSet()
+        if (selectedDtoIds.isEmpty()) return emptySet()
+        val members = when (contentType) {
+            LibraryContentType.Books -> _state.value.readListMembers
+            LibraryContentType.Series -> _state.value.collectionMembers
+        }
+        return members.filterValues { it.containsAll(selectedDtoIds) }.keys
+    }
+
+    fun updateSelectedBookMetadata(
+        stableIds: Set<Int>,
+        bodies: Map<String, JsonObject>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(LibraryContentType.Books, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.menu_edit_metadata),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_books_updated,
+        ) {
+            bookBatchActions.updateMetadata(targets.map { it.second }, bodies, batchController)
+        }
+    }
+
+    fun updateSelectedSeriesMetadata(
+        stableIds: Set<Int>,
+        body: JsonObject,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(LibraryContentType.Series, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.menu_edit_metadata),
+            onComplete = onComplete,
+            successMessageRes = R.string.batch_series_updated,
+        ) {
+            seriesBatchActions.updateMetadata(targets.map { it.second }, body, batchController)
+        }
+    }
+
+    fun addSelectedBooksToReadList(
+        entry: ListEntry,
+        stableIds: Set<Int>,
+        onComplete: (Boolean) -> Unit,
+    ): Boolean {
+        val readListDtoId = detailRepository.readListDtoId(entry.id) ?: return false
+        val targets = targetsFor(LibraryContentType.Books, stableIds)
+        if (!_state.value.isAdmin || targets.size != stableIds.size || targets.isEmpty()) return false
+        viewModelScope.launch {
+            val outcome = batchController.run(listOf(readListDtoId)) {
+                if (!actionRepository.addBooksToReadList(readListDtoId, targets.map { it.second })) {
+                    throw IllegalStateException("Read list membership update failed")
+                }
+            }
+            val ok = outcome.failed.isEmpty()
+            if (!ok) {
+                val action = context.getString(R.string.menu_add_to_read_list)
+                _events.emit(context.getString(R.string.common_action_failed_retry, action))
+            }
+            onComplete(ok)
+        }
+        return true
+    }
+
+    fun addSelectedSeriesToCollection(
+        entry: ListEntry,
+        stableIds: Set<Int>,
+        onComplete: (Boolean) -> Unit,
+    ): Boolean {
+        val collectionDtoId = detailRepository.collectionDtoId(entry.id) ?: return false
+        val targets = targetsFor(LibraryContentType.Series, stableIds)
+        if (!_state.value.isAdmin || targets.size != stableIds.size || targets.isEmpty()) return false
+        viewModelScope.launch {
+            val outcome = batchController.run(listOf(collectionDtoId)) {
+                if (!actionRepository.addSeriesToCollection(collectionDtoId, targets.map { it.second })) {
+                    throw IllegalStateException("Collection membership update failed")
+                }
+            }
+            val ok = outcome.failed.isEmpty()
+            if (!ok) {
+                val action = context.getString(R.string.menu_add_to_collection)
+                _events.emit(context.getString(R.string.common_action_failed_retry, action))
+            }
+            onComplete(ok)
+        }
+        return true
+    }
+
+    private fun targetsFor(
+        contentType: LibraryContentType,
+        stableIds: Set<Int>,
+    ): List<Pair<Int, String>> = when (contentType) {
+        LibraryContentType.Books -> _state.value.books.orEmpty()
+            .filter { it.id in stableIds }
+            .mapNotNull { book -> detailRepository.bookDtoId(book.id)?.let { book.id to it } }
+        LibraryContentType.Series -> _state.value.series.orEmpty()
+            .filter { it.id in stableIds }
+            .mapNotNull { series -> detailRepository.seriesDtoId(series.id)?.let { series.id to it } }
+    }
+
+    private fun startBatch(
+        selectedIds: Set<Int>,
+        targets: List<Pair<Int, String>>,
+        actionLabel: String,
+        onComplete: (Set<Int>) -> Unit,
+        successMessageRes: Int? = null,
+        operation: suspend () -> BatchOperationOutcome,
+    ): Boolean {
+        if (targets.isEmpty() || !_state.value.isAdmin) return false
+        val sessionKey = filterInstanceKey
+        viewModelScope.launch {
+            val outcome = operation()
+            if (sessionKey != filterInstanceKey) {
+                onComplete(emptySet())
+                return@launch
+            }
+            val message = successMessageRes?.let { outcome.completionMessage(context, it) }
+                ?: outcome.failureMessage(context)
+            message?.let { _events.emit("$actionLabel\n$it") }
+            val visibleIds = buildSet {
+                addAll(_state.value.books.orEmpty().map { it.id })
+                addAll(_state.value.series.orEmpty().map { it.id })
+            }
+            val retryInput = selectedIds.filter { it in visibleIds }.toSet()
+            val mappedIds = targets.map { it.first }.toSet()
+            val failedDtoIds = outcome.failed.toSet()
+            val failedStableIds = targets.filter { it.second in failedDtoIds && it.first in visibleIds }.map { it.first }
+            // Unmapped visible rows never reached the server; rows removed meanwhile are not reintroduced.
+            onComplete((retryInput - mappedIds) + failedStableIds)
+        }
+        return true
+    }
+
     /** Mark a series read/unread and update local state immediately; silently ignored without a DTO
      *  mapping (demo data). */
     fun markSeriesRead(series: Series, read: Boolean) {
@@ -918,19 +1173,15 @@ class LibraryViewModel @Inject constructor(
     /** Save the book metadata edit (only changed fields are submitted); an unchanged draft succeeds
      *  immediately. */
     fun saveBookMetadata(stableId: Int, baseTitle: String, draft: BookMetadataDraft, onDone: (Boolean) -> Unit) {
-        val body = draft.toUpdateDto(baseTitle, null)
-        if (body == null) {
-            onDone(true)
-            return
-        }
         val dtoId = detailRepository.bookDtoId(stableId)
         if (dtoId == null) {
             onDone(false)
             return
         }
+        val original = draft.baseline ?: return onDone(false)
+        val body = draft.toUpdateDto(baseTitle, original) ?: return onDone(true)
         viewModelScope.launch {
-            val ok = actionRepository.updateBookMetadata(dtoId, body)
-            onDone(ok)
+            onDone(actionRepository.updateBookMetadata(dtoId, body))
         }
     }
 

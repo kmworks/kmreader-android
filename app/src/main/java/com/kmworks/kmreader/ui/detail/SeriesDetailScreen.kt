@@ -17,10 +17,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -104,6 +108,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.kmworks.kmreader.R
@@ -152,7 +157,7 @@ import com.kmworks.kmreader.ui.components.bookContextMenuItems
 import com.kmworks.kmreader.ui.components.rememberBrowseFilterSuggestions
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
-import com.kmworks.kmreader.ui.components.SelectionToolbar
+import com.kmworks.kmreader.ui.components.BatchSelectionToolbar
 import com.kmworks.kmreader.ui.components.MetaChip
 import com.kmworks.kmreader.ui.components.DetailAlternateTitles
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
@@ -201,6 +206,8 @@ fun SeriesDetailScreen(
     // Real data: on entry, resolve the DTO id through the registry and load the series and its books;
     // fall back to the demo data when there is no session or the series is not registered
     val state by viewModel.uiState.collectAsState()
+    val bookBatchState by viewModel.bookBatchState.collectAsState()
+    val offline by viewModel.offline.collectAsState()
     LaunchedEffect(series.id) { viewModel.load(series.id) }
     // Instant local feedback for "mark as read"/"mark as unread" on the demo data (no session)
     var demoReadOverride by remember(series.id) { mutableStateOf<Boolean?>(null) }
@@ -239,6 +246,10 @@ fun SeriesDetailScreen(
     // Selection state: null = selection mode off; once on, tapping a book toggles it
     // (mirrors BooksListViewForSeries selection mode)
     var selectedIds by remember { mutableStateOf<Set<Int>?>(null) }
+    LaunchedEffect(books) {
+        val visibleIds = books.map { it.id }.toSet()
+        selectedIds = selectedIds?.let { it.intersect(visibleIds) }
+    }
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showEditSheet by remember { mutableStateOf(false) }
     var showKomfSheet by remember { mutableStateOf(false) }
@@ -250,6 +261,11 @@ fun SeriesDetailScreen(
     var addSeriesToReadListOpen by remember { mutableStateOf(false) }
     var addSelectedToReadListOpen by remember { mutableStateOf(false) }
     var deleteSelectedOpen by remember { mutableStateOf(false) }
+    var batchEditOpen by remember { mutableStateOf(false) }
+    var batchEditLoading by remember { mutableStateOf(false) }
+    var batchBookRows by remember { mutableStateOf<List<BookBatchMetadataRow>>(emptyList()) }
+    var batchBookIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    var batchBookLoadError by remember { mutableStateOf<String?>(null) }
     // Book long-press menu (mirrors iOS: long-pressing in the grid shows BookContextMenu; entering
     // multi-select goes through the toolbar button)
     var menuBook by remember { mutableStateOf<Book?>(null) }
@@ -264,6 +280,8 @@ fun SeriesDetailScreen(
     val markUnreadLabel = stringResource(R.string.book_mark_unread)
     val downloadLabel = stringResource(R.string.common_download)
     val addToReadListLabel = stringResource(R.string.book_add_to_readlist)
+    val editMetadataLabel = stringResource(R.string.menu_edit_metadata)
+    val batchBooksLoadFailedMessage = stringResource(R.string.batch_books_load_failed)
     val shareFailedMsg = stringResource(R.string.detail_share_failed)
     val analyzeFailedMsg = stringResource(R.string.detail_analyze_failed)
     val refreshFailedMsg = stringResource(R.string.detail_refresh_failed)
@@ -286,6 +304,18 @@ fun SeriesDetailScreen(
 
     // In-page snackbar (shared by komf jobs and multi-select failure notices)
     val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(series.id) { selectedIds = null }
+    LaunchedEffect(offline) {
+        if (offline && !bookBatchState.isRunning) selectedIds = null
+    }
+    LaunchedEffect(state.isAdmin, bookBatchState.isRunning) {
+        if (!state.isAdmin && !bookBatchState.isRunning) {
+            selectedIds = null
+            batchEditOpen = false
+            deleteSelectedOpen = false
+            addSelectedToReadListOpen = false
+        }
+    }
 
     // Long-pressing a book while multi-select is off enters multi-select with that book
     // (mirrors the original long-press gesture)
@@ -309,9 +339,10 @@ fun SeriesDetailScreen(
     val onSelectedMarkRead: (Boolean) -> Unit = { read ->
         val ids = selectedIds.orEmpty()
         if (ids.isNotEmpty()) {
-            if (viewModel.markBooksRead(ids, read)) {
-                selectedIds = null
-            } else {
+            val started = viewModel.markBooksRead(ids, read) { failedIds ->
+                selectedIds = failedIds.takeIf { it.isNotEmpty() }
+            }
+            if (!started) {
                 scope.launch { selectionFailure(if (read) markReadLabel else markUnreadLabel) }
             }
         }
@@ -333,10 +364,32 @@ fun SeriesDetailScreen(
         }
     }
     val onSelectedDelete: () -> Unit = {
-        if (!selectedIds.isNullOrEmpty()) deleteSelectedOpen = true
+        if (state.isAdmin && !selectedIds.isNullOrEmpty()) deleteSelectedOpen = true
+    }
+    val onSelectedEditMetadata: () -> Unit = {
+        val selection = selectedIds.orEmpty()
+        if (selection.isNotEmpty() && !batchEditLoading) {
+            val selectedBookIds = viewModel.selectedBookDtoIds(selection)
+            batchEditLoading = true
+            scope.launch {
+                val result = viewModel.loadSelectedBookMetadata(selection)
+                batchEditLoading = false
+                if (selectedIds != selection || offline || bookBatchState.isRunning) return@launch
+                if (selectedBookIds.isNotEmpty()) {
+                    batchBookIds = selectedBookIds
+                    batchBookRows = result.rows
+                    batchBookLoadError = batchBooksLoadFailedMessage.takeIf {
+                        result.failedIds.isNotEmpty()
+                    }
+                    batchEditOpen = true
+                } else {
+                    selectionFailure(editMetadataLabel)
+                }
+            }
+        }
     }
 
-    // One-shot komf job notifications (in-page snackbar, mirrors ErrorManager notifications)
+    // One-shot komf and selection-batch notifications (in-page snackbar, mirrors ErrorManager notifications)
     LaunchedEffect(viewModel) {
         viewModel.komfEvents.collect { snackbarHostState.showSnackbar(it) }
     }
@@ -360,6 +413,8 @@ fun SeriesDetailScreen(
     // Bar bottom edge in the same viewport coordinate space: the page box starts at the top of the
     // window (the Scaffold insets the status bar out), so this is the bar's height plus the insets.
     val barBottomPx = with(density) { glassTopBarTopPadding().toPx() }
+    val systemNavigationBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val selectionContentReserve = if (selectedIds != null) 112.dp else 0.dp
 
     // The content box has to start under the status bar: if the Scaffold insets it instead, the
     // scrollers stop at the status bar and the bar has no backdrop for that strip (hard seam).
@@ -370,25 +425,36 @@ fun SeriesDetailScreen(
         bottomBar = {
             val selection = selectedIds
             if (selection != null) {
-                SelectionToolbar(
+                BatchSelectionToolbar(
                     selectedCount = selection.size,
                     totalCount = books.size,
+                    operationState = bookBatchState,
+                    addToListLabel = stringResource(R.string.menu_add_to_read_list),
                     onSelectAll = toggleSelectAll,
                     onMarkRead = { onSelectedMarkRead(true) },
                     onMarkUnread = { onSelectedMarkRead(false) },
+                    onAddToList = if (state.isAdmin) onSelectedAddToReadList else null,
+                    onEditMetadata = if (state.isAdmin) onSelectedEditMetadata else null,
+                    onDeleteFiles = if (state.isAdmin) onSelectedDelete else null,
                     onDownload = onSelectedDownload,
-                    onAddToReadList = onSelectedAddToReadList,
-                    onDelete = onSelectedDelete,
-                    onDone = { selectedIds = null },
+                    onCancel = { selectedIds = null },
                 )
             }
         },
         contentWindowInsets = glassPageContentWindowInsets(),
     ) { padding ->
+        val contentLayoutDirection = LocalLayoutDirection.current
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                // Keep the FAB's parent height independent of Scaffold.bottomBar. System navigation
+                // space is added to scrollers/FAB explicitly below instead of resizing this container.
+                .padding(
+                    start = padding.calculateLeftPadding(contentLayoutDirection),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateRightPadding(contentLayoutDirection),
+                    bottom = 0.dp,
+                )
                 // Reference frame for the floating capsule's anchor measurement (does not scroll)
                 .onGloballyPositioned { readPageCoords = it },
         ) {
@@ -627,7 +693,7 @@ fun SeriesDetailScreen(
                                 start = 24.dp,
                                 end = 24.dp,
                                 top = glassTopBarTopPadding() + 16.dp,
-                                bottom = 16.dp,
+                                bottom = 16.dp + systemNavigationBottom + selectionContentReserve,
                             ),
                     ) {
                         DetailHero(
@@ -666,7 +732,7 @@ fun SeriesDetailScreen(
                         state = booksListState,
                         contentPadding = PaddingValues(
                             top = glassTopBarTopPadding() + 8.dp,
-                            bottom = 8.dp,
+                            bottom = 8.dp + systemNavigationBottom + selectionContentReserve,
                         ),
                     ) {
                         item(key = "books-toolbar") {
@@ -677,6 +743,7 @@ fun SeriesDetailScreen(
                                 onOpenOptions = { showOptionsSheet = true },
                                 onCycleLayout = { setBooksLayout(booksLayout.next) },
                                 selectionMode = selectedIds != null,
+                                selectionEnabled = state.isAdmin && state.hasSession && !offline && books.isNotEmpty(),
                                 onEnterSelection = { selectedIds = emptySet() },
                             )
                         }
@@ -703,7 +770,10 @@ fun SeriesDetailScreen(
                         .fillMaxSize()
                         .glassBackdropSource(barHazeState)
                         .verticalScroll(narrowScrollState)
-                        .padding(top = glassTopBarTopPadding() + 16.dp, bottom = 16.dp),
+                        .padding(
+                            top = glassTopBarTopPadding() + 16.dp,
+                            bottom = 16.dp + systemNavigationBottom + selectionContentReserve,
+                        ),
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp),
@@ -761,6 +831,7 @@ fun SeriesDetailScreen(
                         onOpenOptions = { showOptionsSheet = true },
                         onCycleLayout = { setBooksLayout(booksLayout.next) },
                         selectionMode = selectedIds != null,
+                        selectionEnabled = state.isAdmin && state.hasSession && !offline && books.isNotEmpty(),
                         onEnterSelection = { selectedIds = emptySet() },
                     )
                     BooksSection(
@@ -789,6 +860,7 @@ fun SeriesDetailScreen(
                     visible = showReadFab,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
                         .padding(
                             end = if (maxWidth < 600.dp) 16.dp else 24.dp,
                             bottom = 16.dp,
@@ -917,17 +989,18 @@ fun SeriesDetailScreen(
     }
     if (addSelectedToReadListOpen) {
         val ids = selectedIds.orEmpty()
+        val orderedIds = books.map { it.id }.filter { it in ids }
         AddToListSheet(
             collections = emptyList(),
             readLists = readLists ?: emptyList(),
-            selection = ListSelection(bookIds = ids.toList()),
+            alreadyInIds = viewModel.listsAlreadyContaining(ids),
+            selection = ListSelection(bookIds = orderedIds),
             onCreateReadList = viewModel::createReadListEntry,
             onSelect = { entry ->
-                if (viewModel.addBooksToReadList(entry, ids)) {
-                    selectedIds = null
-                } else {
-                    scope.launch { selectionFailure(addToReadListLabel) }
+                val started = viewModel.addBooksToReadList(entry, ids) { ok ->
+                    if (ok) selectedIds = null
                 }
+                if (!started) scope.launch { selectionFailure(addToReadListLabel) }
                 addSelectedToReadListOpen = false
             },
             onDismiss = { addSelectedToReadListOpen = false },
@@ -998,7 +1071,7 @@ fun SeriesDetailScreen(
                         }
                     }
                 },
-                onDelete = { deleteBookConfirm = target },
+                onDelete = if (state.isAdmin) ({ deleteBookConfirm = target }) else null,
             ),
             onDismiss = { menuBook = null },
         )
@@ -1028,6 +1101,54 @@ fun SeriesDetailScreen(
             },
             onDismiss = { editBook = null },
         )
+    }
+    if (batchEditOpen) {
+        selectedIds?.let { ids ->
+            val selectedBookIds = batchBookIds
+            if (selectedBookIds.isNotEmpty()) {
+                BookBatchEditSheet(
+                    books = batchBookRows,
+                    selectedBookIds = selectedBookIds,
+                    saving = bookBatchState.isRunning,
+                    completedCount = bookBatchState.completedCount,
+                    totalCount = if (bookBatchState.isRunning) {
+                        bookBatchState.totalCount
+                    } else {
+                        selectedBookIds.size
+                    },
+                    loadError = batchBookLoadError,
+                    onRetryLoad = {
+                        if (!batchEditLoading && selectedIds == ids && !offline && !bookBatchState.isRunning) {
+                            batchEditLoading = true
+                            scope.launch {
+                                val result = viewModel.loadSelectedBookMetadata(ids)
+                                batchEditLoading = false
+                                // A retry owns the same editor session; newer rows merge with dirty edits in the sheet.
+                                if (selectedIds == ids && batchEditOpen && batchBookIds == selectedBookIds &&
+                                    !offline && !bookBatchState.isRunning
+                                ) {
+                                    batchBookRows = result.rows
+                                    batchBookLoadError = batchBooksLoadFailedMessage.takeIf {
+                                        result.failedIds.isNotEmpty()
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onSave = { bodies ->
+                        val started = viewModel.updateSelectedBookMetadata(ids, bodies) { failed ->
+                            selectedIds = failed.takeIf { it.isNotEmpty() }
+                            batchEditOpen = false
+                        }
+                        if (!started) {
+                            scope.launch { selectionFailure(editMetadataLabel) }
+                            batchEditOpen = false
+                        }
+                    },
+                    onDismiss = { batchEditOpen = false },
+                )
+            }
+        }
     }
     // Delete book files confirmation (red button; on Komga deleting a book deletes its files, irreversible)
     deleteBookConfirm?.let { book ->
@@ -1069,16 +1190,8 @@ fun SeriesDetailScreen(
                 ids.size,
             ),
             onConfirm = {
-                viewModel.deleteBooks(ids) { ok ->
-                    if (ok) {
-                        selectedIds = null
-                    } else {
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                deleteFailedMsg,
-                            )
-                        }
-                    }
+                viewModel.deleteBooks(ids) { failedIds ->
+                    selectedIds = failedIds.takeIf { it.isNotEmpty() }
                 }
             },
             onDismiss = { deleteSelectedOpen = false },
@@ -1641,6 +1754,7 @@ private fun BooksToolbar(
     onOpenOptions: () -> Unit,
     onCycleLayout: () -> Unit,
     selectionMode: Boolean,
+    selectionEnabled: Boolean,
     onEnterSelection: () -> Unit,
 ) {
     Row(
@@ -1659,7 +1773,7 @@ private fun BooksToolbar(
         }
         // Hidden while a selection is active: the pinned bar owns the selection actions, and a second
         // entry here would just re-enter the mode the page is already in.
-        if (!selectionMode) {
+        if (!selectionMode && selectionEnabled) {
             IconButton(onClick = onEnterSelection) {
                 Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.detail_multi_select))
             }
