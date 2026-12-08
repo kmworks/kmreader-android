@@ -4,6 +4,7 @@ import android.graphics.BlurMaskFilter
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import androidx.core.graphics.withTranslation
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -244,22 +245,21 @@ private fun drawGlassShadowOutline(
     paint: android.graphics.Paint,
     offsetY: Float,
 ) {
-    canvas.save()
-    canvas.translate(0f, offsetY)
-    when (outline) {
-        is Outline.Rectangle -> canvas.drawRect(outline.rect.left, outline.rect.top, outline.rect.right, outline.rect.bottom, paint)
-        is Outline.Rounded -> canvas.drawRoundRect(
-            outline.roundRect.left,
-            outline.roundRect.top,
-            outline.roundRect.right,
-            outline.roundRect.bottom,
-            outline.roundRect.topLeftCornerRadius.x,
-            outline.roundRect.topLeftCornerRadius.y,
-            paint,
-        )
-        is Outline.Generic -> canvas.drawPath(outline.path.asAndroidPath(), paint)
+    canvas.withTranslation(y = offsetY) {
+        when (outline) {
+            is Outline.Rectangle -> drawRect(outline.rect.left, outline.rect.top, outline.rect.right, outline.rect.bottom, paint)
+            is Outline.Rounded -> drawRoundRect(
+                outline.roundRect.left,
+                outline.roundRect.top,
+                outline.roundRect.right,
+                outline.roundRect.bottom,
+                outline.roundRect.topLeftCornerRadius.x,
+                outline.roundRect.topLeftCornerRadius.y,
+                paint,
+            )
+            is Outline.Generic -> drawPath(outline.path.asAndroidPath(), paint)
+        }
     }
-    canvas.restore()
 }
 
 /** Status bar inset the bar paints under on edge-to-edge screens. */
