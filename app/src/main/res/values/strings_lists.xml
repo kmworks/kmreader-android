@@ -63,7 +63,6 @@
     <string name="smartlist_save">Save Smart List</string>
     <string name="smartlist_delete_message">\"%1$s\" will be deleted. Matched items will remain in your library.</string>
     <string name="smartlist_target_type">Target</string>
-    <string name="smartlist_target_meta">Target: %1$s · %2$d items</string>
     <string name="smartlist_filter_row">Filter</string>
     <string name="smartlist_filters">Filters</string>
     <string name="smartlist_filters_search_text">Search text</string>

@@ -63,7 +63,6 @@
     <string name="series_read_fab_description">%1$s：第 %2$s 卷 · %3$s</string>
     <string name="series_add_to_collection">加入收藏…</string>
     <string name="series_download">下載本系列</string>
-    <string name="series_started_year">%1$d 年開始連載</string>
     <string name="series_status_partial_read">已讀 %1$d 冊</string>
     <string name="series_status_reading">閱讀中</string>
     <string name="series_status_all_read">全部已讀</string>

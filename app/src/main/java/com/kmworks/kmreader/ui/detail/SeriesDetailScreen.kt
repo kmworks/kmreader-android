@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.RestartAlt
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatTextdirectionLToR
 import androidx.compose.material.icons.automirrored.filled.FormatTextdirectionRToL
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
@@ -56,15 +58,18 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Brush
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Business
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Create
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.Place
@@ -133,8 +138,6 @@ import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.AuthorRole
-import com.kmworks.kmreader.data.NotableEntity
-import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SeriesStatus
 import com.kmworks.kmreader.ui.components.bookCountLineText
@@ -144,6 +147,15 @@ import com.kmworks.kmreader.ui.components.oneshotLineText
 import com.kmworks.kmreader.ui.components.pageLabelText
 import com.kmworks.kmreader.ui.components.subtitleText
 import com.kmworks.kmreader.ui.components.AgeRatingBadge
+import com.kmworks.kmreader.ui.components.CollapsibleDetailChipFlow
+import com.kmworks.kmreader.ui.components.DetailChipItem
+import com.kmworks.kmreader.ui.components.DetailMembershipSection
+import com.kmworks.kmreader.ui.components.DetailTitle
+import com.kmworks.kmreader.ui.components.ExpandableDetailSummary
+import com.kmworks.kmreader.ui.components.combinedSeriesTags
+import com.kmworks.kmreader.ui.components.localizedMetadataSorted
+import com.kmworks.kmreader.ui.components.notableEntityGroups
+import com.kmworks.kmreader.ui.components.sortedDetailCreators
 import com.kmworks.kmreader.ui.components.BookGridCard
 import com.kmworks.kmreader.ui.components.BookListRow
 import com.kmworks.kmreader.ui.components.BrowseFilterChipFlow
@@ -158,7 +170,6 @@ import com.kmworks.kmreader.ui.components.rememberBrowseFilterSuggestions
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.BatchSelectionToolbar
-import com.kmworks.kmreader.ui.components.MetaChip
 import com.kmworks.kmreader.ui.components.DetailAlternateTitles
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.AppMenuItem
@@ -716,14 +727,19 @@ fun SeriesDetailScreen(
                         )
                         DetailSummary(displaySeries)
                         DetailChips(series = displaySeries, onBrowseFilter = onBrowseFilter)
-                        DetailAlternateTitles(items = state.alternateTitles)
-                        DetailMembershipChips(state.collections, onOpen = onOpenCollection)
                         if (state.hasSession && state.trackerSupported) {
                             TrackerSection(
                                 links = state.trackerLinks,
                                 onManage = { showTrackerSheet = true },
                             )
                         }
+                        DetailAlternateTitles(items = state.alternateTitles)
+                        DetailMembershipSection(
+                            titleRes = R.string.browse_scope_collections,
+                            icon = Icons.Outlined.CollectionsBookmark,
+                            entries = state.collections,
+                            onOpen = onOpenCollection,
+                        )
                     }
                     LazyColumn(
                         modifier = Modifier
@@ -811,17 +827,22 @@ fun SeriesDetailScreen(
                         // Left aligned even though the hero above is centered: this block reads as the start of
                         // the list section and continues into the book list below.
                         DetailChips(displaySeries, centered = false, onBrowseFilter = onBrowseFilter)
-                        DetailAlternateTitles(
-                            items = state.alternateTitles,
-                            centered = false,
-                        )
-                        DetailMembershipChips(state.collections, centered = false, onOpen = onOpenCollection)
                         if (state.hasSession && state.trackerSupported) {
                             TrackerSection(
                                 links = state.trackerLinks,
                                 onManage = { showTrackerSheet = true },
                             )
                         }
+                        DetailAlternateTitles(
+                            items = state.alternateTitles,
+                            centered = false,
+                        )
+                        DetailMembershipSection(
+                            titleRes = R.string.browse_scope_collections,
+                            icon = Icons.Outlined.CollectionsBookmark,
+                            entries = state.collections,
+                            onOpen = onOpenCollection,
+                        )
                         Spacer(Modifier.height(16.dp))
                     }
                     BooksToolbar(
@@ -1225,36 +1246,43 @@ private fun DetailHero(
             shadowStyle = CoverShadowStyle.Basic,
         )
         Spacer(Modifier.height(16.dp))
-        Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = series.title,
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            // Mirrors iOS SeriesHeroInfoView: the badge only appears for a rated series (> 0).
-            series.ageRating?.takeIf { it > 0 }?.let { rating ->
-                AgeRatingBadge(rating)
-            }
-        }
+        DetailTitle(
+            title = series.title,
+            centered = centered,
+            trailing = {
+                series.ageRating?.takeIf { it > 0 }?.let { rating ->
+                    Spacer(Modifier.width(8.dp))
+                    AgeRatingBadge(rating)
+                }
+            },
+        )
         Spacer(Modifier.height(12.dp))
-        // SeriesHeroInfoView.creatorItems: publisher (building.2) + authors sorted by role (role.icon),
-        // all tappable and navigating to the series browse page filtered by that metadata;
-        // long flows collapse behind "+N" and expand in place (limit 4).
-        // The chip label is the name; the pair's first element is the internal route token, so the
-        // emitted route stays language independent ("author · X", "publisher · X").
+        // Publisher precedes role/name-sorted authors; every chip opens the matching Series filter.
         val creatorChips = buildList {
-            series.publisher?.let { add(Icons.Outlined.Business to (FILTER_KIND_PUBLISHER to it)) }
-            series.creators.sortedBy { it.role.ordinal }.forEach { creator ->
-                add(creator.role.icon() to (FILTER_KIND_AUTHOR to creator.name))
+            series.publisher?.let {
+                add(
+                    DetailChipItem(
+                        text = it,
+                        icon = Icons.Outlined.Business,
+                        value = "$FILTER_KIND_PUBLISHER · $it",
+                    ),
+                )
+            }
+            sortedDetailCreators(series.creators, LocalConfiguration.current.locales[0]).forEach { creator ->
+                add(
+                    DetailChipItem(
+                        text = creator.name,
+                        icon = creator.role.icon(),
+                        value = "$FILTER_KIND_AUTHOR · ${creator.name}",
+                    ),
+                )
             }
         }
-        CollapsibleMetaChipFlow(
+        CollapsibleDetailChipFlow(
             items = creatorChips,
             limit = 4,
             centered = centered,
-            onClick = { (kind, value) -> onBrowseFilter("$kind · $value") },
+            onClick = { item -> onBrowseFilter(item.value) },
         )
         Spacer(Modifier.height(12.dp))
         // DetailHeroMetadataGroup: the centered layout (phones and the wide rail) uses a horizontal wrapping
@@ -1285,20 +1313,31 @@ private fun HeroMetaItems(series: Series) {
     // Follow the per-app locale rather than Locale.getDefault(), matching the browse filters and
     // recomposing this row when the user changes the app language. The server keeps the original tag.
     val displayLocale = LocalConfiguration.current.locales[0]
-    series.releaseYear?.let {
+    series.releaseDate?.let {
         MetaRow(
             icon = Icons.Filled.DateRange,
-            text = stringResource(R.string.series_started_year, it),
+            text = it,
         )
     }
     series.status?.let { token ->
-        // [Series.status] carries the server token (ENDED/ONGOING/…) or a custom status, never a display
-        // label, so it has to go through the resource table here; hiding the raw token is what made the hero
-        // show English "ONGOING" in every locale. The tint keys off the token for the same reason.
+        // Mirror Series.statusIcon/statusColor: unknown values keep a quiet question-mark treatment.
+        val normalized = token.uppercase()
         MetaRow(
-            icon = null,
+            icon = when (normalized) {
+                "ONGOING" -> Icons.Outlined.Bolt
+                "ENDED" -> Icons.Outlined.CheckCircle
+                "HIATUS" -> Icons.Outlined.Pause
+                "ABANDONED" -> Icons.Outlined.ErrorOutline
+                else -> Icons.AutoMirrored.Outlined.HelpOutline
+            },
             text = seriesStatusLabel(token),
-            tint = if (token == SeriesStatus.Ended.apiName) Color(0xFF4CAF50) else Color(0xFFFFA726),
+            tint = when (normalized) {
+                "ONGOING" -> Color(0xFF007AFF)
+                "ENDED" -> Color(0xFF4CAF50)
+                "HIATUS" -> Color(0xFFFFA726)
+                "ABANDONED" -> Color(0xFFFF3B30)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
         )
     }
     series.language?.let {
@@ -1471,20 +1510,20 @@ private fun ReadingActionButton(
 
 @Composable
 private fun DetailSummary(series: Series) {
-    series.summary?.let {
-        Text(
-            text = it,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 16.dp),
-        )
+    val ownSummary = series.summary?.takeIf { it.isNotEmpty() }
+    val fallbackSummary = series.booksSummary?.takeIf { it.isNotEmpty() }
+    val subtitle = if (ownSummary == null && fallbackSummary != null) {
+        series.booksSummaryNumber?.let { stringResource(R.string.detail_summary_from_book, it) }
+    } else {
+        null
     }
+    ExpandableDetailSummary(
+        summary = ownSummary ?: fallbackSummary,
+        subtitle = subtitle,
+    )
 }
 
-/** Notable entity / genre / tag / link chips, mirrors SeriesDetailChipsView.
- *  Notable entities (character person / team person.2 / location mappin), genres (theatermasks) and tags (tag) are
- *  tappable and jump to the series browse page filtered by that metadata; links open an external URL; long flows
- *  collapse behind "+N" and expand in place (limit 6). */
+/** Notable entity / genre / merged tag / link flows, mirroring SeriesDetailChipsView. */
 @Composable
 private fun DetailChips(
     series: Series,
@@ -1492,126 +1531,69 @@ private fun DetailChips(
     onBrowseFilter: (String) -> Unit,
 ) {
     if (series.notableEntities.isEmpty() && series.genres.isEmpty() &&
-        series.tags.isEmpty() && series.links.isEmpty()
+        series.tags.isEmpty() && series.bookTags.isEmpty() && series.links.isEmpty()
     ) return
     val uriHandler = LocalUriHandler.current
+    val displayLocale = LocalConfiguration.current.locales[0]
     Column(
         modifier = Modifier
-            // Fill the width when left aligned so the flows start at the content edge even inside a centered
-            // parent column (the phone hero above this block is centered).
             .then(if (centered) Modifier else Modifier.fillMaxWidth())
             .padding(top = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (series.notableEntities.isNotEmpty()) {
-            CollapsibleMetaChipFlow(
-                items = series.notableEntities.map { e ->
-                    notableEntityIcon(e.kind) to (e.kind to e.name)
+        notableEntityGroups(series.notableEntities, displayLocale).forEach { group ->
+            CollapsibleDetailChipFlow(
+                items = group.entities.map { entity ->
+                    DetailChipItem(
+                        text = entity.name,
+                        icon = notableEntityIcon(entity.kind),
+                        value = "$FILTER_KIND_NOTABLE · ${entity.kind} · ${entity.name}",
+                    )
                 },
                 limit = 6,
                 centered = centered,
-                // Three-part route format "notable · kind · name" (same as the book detail; LibraryScreen
-                // parses by prefix and localizes the kind for display)
-                onClick = { (kind, value) -> onBrowseFilter("$FILTER_KIND_NOTABLE · $kind · $value") },
+                onClick = { item -> onBrowseFilter(item.value) },
             )
         }
-        if (series.genres.isNotEmpty()) {
-            CollapsibleMetaChipFlow(
-                items = series.genres.map { Icons.Outlined.TheaterComedy to (FILTER_KIND_GENRE to it) },
+        val genres = localizedMetadataSorted(series.genres, displayLocale)
+        if (genres.isNotEmpty()) {
+            CollapsibleDetailChipFlow(
+                items = genres.map {
+                    DetailChipItem(
+                        text = it,
+                        icon = Icons.Outlined.TheaterComedy,
+                        value = "$FILTER_KIND_GENRE · $it",
+                    )
+                },
                 limit = 6,
                 centered = centered,
-                onClick = { (kind, value) -> onBrowseFilter("$kind · $value") },
+                onClick = { item -> onBrowseFilter(item.value) },
             )
         }
-        if (series.tags.isNotEmpty()) {
-            CollapsibleMetaChipFlow(
-                items = series.tags.map { Icons.Outlined.Sell to (FILTER_KIND_TAG to it) },
+        val tags = combinedSeriesTags(series.tags, series.bookTags, displayLocale)
+        if (tags.isNotEmpty()) {
+            CollapsibleDetailChipFlow(
+                items = tags.map {
+                    DetailChipItem(
+                        text = it,
+                        icon = Icons.Outlined.Sell,
+                        value = "$FILTER_KIND_TAG · $it",
+                    )
+                },
                 limit = 6,
                 centered = centered,
-                onClick = { (kind, value) -> onBrowseFilter("$kind · $value") },
+                onClick = { item -> onBrowseFilter(item.value) },
             )
         }
         if (series.links.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(
-                    8.dp,
-                    if (centered) Alignment.CenterHorizontally else Alignment.Start,
-                ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                series.links.forEach { (label, url) ->
-                    MetaChip(
-                        text = label,
-                        icon = Icons.Outlined.Link,
-                        onClick = { uriHandler.openUri(url) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Membership collection chips, mirrors SeriesDetailCollectionsView. */
-@Composable
-private fun DetailMembershipChips(
-    entries: List<ListEntry>,
-    centered: Boolean = false,
-    onOpen: (Int) -> Unit,
-) {
-    if (entries.isEmpty()) return
-    Column(
-        modifier = Modifier
-            // Same as DetailChips: fill the width when left aligned so the title and chips sit at the edge of a
-            // centered parent column.
-            .then(if (centered) Modifier else Modifier.fillMaxWidth())
-            .padding(top = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.browse_scope_collections),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(
-                8.dp,
-                if (centered) Alignment.CenterHorizontally else Alignment.Start,
-            ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            entries.forEach { entry ->
-                MetaChip(
-                    text = entry.title,
-                    icon = Icons.Outlined.CollectionsBookmark,
-                    onClick = { onOpen(entry.id) },
-                )
-            }
-        }
-    }
-}
-
-/** Collapsible metadata chip flow, mirrors DetailChipFlow (the "+N" chip expands in place). */
-@Composable
-private fun CollapsibleMetaChipFlow(
-    items: List<Pair<ImageVector, Pair<String, String>>>,
-    limit: Int,
-    centered: Boolean = false,
-    onClick: (Pair<String, String>) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(
-            8.dp,
-            if (centered) Alignment.CenterHorizontally else Alignment.Start,
-        ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        val visible = if (expanded) items else items.take(limit)
-        visible.forEach { (icon, target) ->
-            MetaChip(text = target.second, icon = icon, onClick = { onClick(target) })
-        }
-        if (!expanded && items.size > limit) {
-            MetaChip(text = "+${items.size - limit}", onClick = { expanded = true })
+            CollapsibleDetailChipFlow(
+                items = series.links.map { (label, url) ->
+                    DetailChipItem(text = label, icon = Icons.Outlined.Link, value = url)
+                },
+                limit = 6,
+                centered = centered,
+                onClick = { item -> runCatching { uriHandler.openUri(item.value) } },
+            )
         }
     }
 }
@@ -1799,10 +1781,12 @@ private fun MetaRow(icon: ImageVector?, text: String, tint: Color = MaterialThem
             )
         }
         Spacer(Modifier.width(8.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = tint,
-        )
+        SelectionContainer {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = tint,
+            )
+        }
     }
 }

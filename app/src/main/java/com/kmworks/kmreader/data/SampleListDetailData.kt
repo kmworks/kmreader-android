@@ -50,7 +50,8 @@ data class BookMetadataLocks(
 
 /** Supplemental book detail metadata (release date/size/format/path/summary/authors/tags, mapped from BookDto). */
 data class BookDetailMeta(
-    val releaseDate: String,
+    /** Nullable like BookMetadata.releaseDate: a missing release date must not fall back to creation time. */
+    val releaseDate: String?,
     val sizeLabel: String,
     val format: String,
     val filePath: String,
@@ -68,7 +69,7 @@ data class BookDetailMeta(
     val locks: BookMetadataLocks = BookMetadataLocks(),
     /** Media comment warning (mirrors iOS BookMediaInfoSection media.localizedComment). */
     val mediaComment: String? = null,
-    /** Server created/last-modified dates (ISO strings; the UI shows the date part only). */
+    /** Server created/last-modified timestamps; the UI renders localized medium dates. */
     val created: String? = null,
     val lastModified: String? = null,
 )

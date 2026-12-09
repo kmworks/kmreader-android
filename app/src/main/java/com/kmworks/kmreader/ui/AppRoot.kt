@@ -655,9 +655,14 @@ fun AppRoot(
                                 // Read list detail stacks above book detail; back returns to book detail
                                 push(ReadListDetailRoute(it))
                             },
+                            onOpenCollection = { push(CollectionDetailRoute(it)) },
                             onBrowseFilter = { filter ->
-                                // Same as series detail, but the book author/tag chips land on the book list
+                                // Ordinary book author/tag chips and every notable entity land on Books.
                                 pushFilteredLibrary(filter, LibraryContentType.Books)
+                            },
+                            onBrowseSeriesFilter = { filter ->
+                                // OneShot publisher/author/genre/tag chips mirror the iOS Series destinations.
+                                pushFilteredLibrary(filter, LibraryContentType.Series)
                             },
                             onOpenSeries = {
                                 scope.launch {
@@ -849,6 +854,9 @@ fun AppRoot(
                             onBrowseFilter = { filter ->
                                 pushFilteredLibrary(filter, LibraryContentType.Books)
                             },
+                            onBrowseSeriesFilter = { filter ->
+                                pushFilteredLibrary(filter, LibraryContentType.Series)
+                            },
                         )
 
                         // PDF (and any other non-EPUB format) opens in the DIVINA comic reader, which
@@ -866,6 +874,9 @@ fun AppRoot(
                             onOpenReadList = { push(ReadListDetailRoute(it)) },
                             onBrowseFilter = { filter ->
                                 pushFilteredLibrary(filter, LibraryContentType.Books)
+                            },
+                            onBrowseSeriesFilter = { filter ->
+                                pushFilteredLibrary(filter, LibraryContentType.Series)
                             },
                             onOpenBook = ::openAdjacent,
                         )

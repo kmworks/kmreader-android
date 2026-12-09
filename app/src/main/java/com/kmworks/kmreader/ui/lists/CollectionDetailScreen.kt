@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -52,6 +53,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -81,6 +83,8 @@ import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
+import com.kmworks.kmreader.ui.components.DetailTitle
+import com.kmworks.kmreader.ui.components.formatDetailDate
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.SelectionToolbar
 import com.kmworks.kmreader.ui.components.SeriesGridCard
@@ -623,6 +627,7 @@ private fun CollectionHero(
     createdDate: String? = null,
     lastModifiedDate: String? = null,
 ) {
+    val displayLocale = LocalConfiguration.current.locales[0]
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -642,10 +647,7 @@ private fun CollectionHero(
             shadowStyle = CoverShadowStyle.Basic,
         )
         Spacer(Modifier.height(16.dp))
-        Text(
-            text = collection.name,
-            style = MaterialTheme.typography.headlineSmall,
-        )
+        DetailTitle(title = collection.name, centered = centered)
         Row(
             modifier = Modifier.padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -672,18 +674,24 @@ private fun CollectionHero(
             }
         }
         collection.summary?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 12.dp),
-            )
+            SelectionContainer {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
         }
         if (createdDate != null || lastModifiedDate != null) {
             Text(
                 text = listOfNotNull(
-                    createdDate?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.lists_created_at, it.take(10)) },
-                    lastModifiedDate?.takeIf { it.isNotBlank() }?.let { stringResource(R.string.lists_modified_at, it.take(10)) },
+                    createdDate?.takeIf { it.isNotBlank() }?.let {
+                        stringResource(R.string.lists_created_at, formatDetailDate(it, displayLocale))
+                    },
+                    lastModifiedDate?.takeIf { it.isNotBlank() }?.let {
+                        stringResource(R.string.lists_modified_at, formatDetailDate(it, displayLocale))
+                    },
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

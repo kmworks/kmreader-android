@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -56,6 +57,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -87,6 +89,8 @@ import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
+import com.kmworks.kmreader.ui.components.DetailTitle
+import com.kmworks.kmreader.ui.components.formatDetailDate
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.SelectionToolbar
 import com.kmworks.kmreader.ui.components.bookContextMenuItems
@@ -796,7 +800,7 @@ private fun AutoLoadMore(
     }
 }
 
-/** Hero: cover + name + book count/ordered + summary + timestamps (mirrors ReadListDetailContentView). */
+/** Hero: cover + name + full summary + book count/ordered + timestamps (mirrors ReadListDetailContentView). */
 @Composable
 private fun ReadListHero(
     readList: ReadListDetail,
@@ -807,6 +811,7 @@ private fun ReadListHero(
     createdDate: String?,
     lastModifiedDate: String?,
 ) {
+    val displayLocale = LocalConfiguration.current.locales[0]
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -825,10 +830,19 @@ private fun ReadListHero(
             followThumbnailPreference = true,
         )
         Spacer(Modifier.height(16.dp))
-        Text(
-            text = readList.name,
-            style = MaterialTheme.typography.headlineSmall,
-        )
+        DetailTitle(title = readList.name, centered = centered)
+        // ReadListHeroInfoView places the full summary before the count/action area, unlike Book's
+        // independently collapsible summary section.
+        readList.summary?.takeIf { it.isNotEmpty() }?.let {
+            SelectionContainer {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+        }
         Row(
             modifier = Modifier.padding(top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -854,17 +868,13 @@ private fun ReadListHero(
                 )
             }
         }
-        readList.summary?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
         val timestamps = listOfNotNull(
-            createdDate?.take(10)?.let { stringResource(R.string.lists_created_at, it) },
-            lastModifiedDate?.take(10)?.let { stringResource(R.string.lists_modified_at, it) },
+            createdDate?.takeIf { it.isNotBlank() }?.let {
+                stringResource(R.string.lists_created_at, formatDetailDate(it, displayLocale))
+            },
+            lastModifiedDate?.takeIf { it.isNotBlank() }?.let {
+                stringResource(R.string.lists_modified_at, formatDetailDate(it, displayLocale))
+            },
         ).joinToString(" · ")
         if (timestamps.isNotEmpty()) {
             Text(

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Traditional Chinese values mirrored from iOS Localizable.xcstrings (zh-Hant). -->
+    <string name="komga_error_1000">分析期間無法訪問檔案</string>
+    <string name="komga_error_1001">不支援的媒體類型</string>
+    <string name="komga_error_1002">不支援加密的 RAR 檔案</string>
+    <string name="komga_error_1003">不支援結實壓縮的 RAR 檔案</string>
+    <string name="komga_error_1004">不支持多卷(分割檔)的 RAR 檔案</string>
+    <string name="komga_error_1005">分析書籍時出現未知錯誤</string>
+    <string name="komga_error_1006">這本書不包含任何頁面</string>
+    <string name="komga_error_1007">無法分析某些條目</string>
+    <string name="komga_error_1008">獲取書籍條目時出現未知錯誤</string>
+    <string name="komga_error_1009">已存在該名稱的閱讀列表</string>
+    <string name="komga_error_1015">反序列化 ComicRack CBL 檔案時出錯</string>
+    <string name="komga_error_1016">目錄不可訪問</string>
+    <string name="komga_error_1017">無法掃描作為現有書庫一部分的資料夾</string>
+    <string name="komga_error_1018">檔案未找到</string>
+    <string name="komga_error_1019">無法匯入屬於現有書庫的檔案</string>
+    <string name="komga_error_1020">要升级的書籍不屬於提供的系列</string>
+    <string name="komga_error_1021">目標檔案已存在</string>
+    <string name="komga_error_1022">無法掃描新匯入的書籍</string>
+    <string name="komga_error_1023">書籍已經在閱讀列表中</string>
+    <string name="komga_error_1024">OAuth2 登入錯誤：沒有 email 屬性</string>
+    <string name="komga_error_1025">OAuth2 登入錯誤：没有使用該電子郵件的本機使用者</string>
+    <string name="komga_error_1026">OpenID Connect 登錄錯誤：電子郵件未驗證</string>
+    <string name="komga_error_1027">OpenID Connect 登入錯誤：没有 email_verified 屬性</string>
+    <string name="komga_error_1028">OpenID Connect 錯誤：没有 email 屬性</string>
+    <string name="komga_error_1029">ComicRack CBL 檔案中没有書籍</string>
+    <string name="komga_error_1030">ComicRack CBL 檔案中没有書名元素</string>
+    <string name="komga_error_1031">ComicRack CBL 檔案中的書籍没有系列或書號</string>
+    <string name="komga_error_1032">EPUB 檔案的媒體類型錯誤</string>
+    <string name="komga_error_1033">部分條目缺失</string>
+    <string name="komga_error_1034">帶有該注譯的 API 金鑰已存在</string>
+    <string name="komga_error_1035">取得 EPUB TOC 時出錯</string>
+    <string name="komga_error_1036">取得 EPUB Landmarks 時出錯</string>
+    <string name="komga_error_1037">取得 EPUB 頁面列表時出錯</string>
+    <string name="komga_error_1038">取得 EPUB divina 頁面時出錯</string>
+    <string name="komga_error_1039">取得 EPUB 位置時出錯</string>
+</resources>

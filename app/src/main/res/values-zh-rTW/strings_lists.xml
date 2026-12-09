@@ -63,7 +63,6 @@
     <string name="smartlist_save">儲存智慧列表</string>
     <string name="smartlist_delete_message">「%1$s」將被刪除，命中內容保留在書庫中。</string>
     <string name="smartlist_target_type">目標型別</string>
-    <string name="smartlist_target_meta">目標：%1$s · %2$d 項</string>
     <string name="smartlist_filter_row">篩選</string>
     <string name="smartlist_filters">篩選</string>
     <string name="smartlist_filters_search_text">搜尋文字</string>

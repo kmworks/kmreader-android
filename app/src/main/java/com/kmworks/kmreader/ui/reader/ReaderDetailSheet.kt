@@ -26,6 +26,7 @@ fun ReaderDetailSheet(
     onVisitSeries: (Book) -> Unit,
     onOpenReadList: (Int) -> Unit,
     onBrowseFilter: (String) -> Unit,
+    onBrowseSeriesFilter: (String) -> Unit = onBrowseFilter,
 ) {
     // Full page content (hero + tabs + scrolling body): the card takes the whole available height,
     // which is the default now that a card grows with its content instead of being square-capped.
@@ -46,6 +47,7 @@ fun ReaderDetailSheet(
             onOpenReadList = onOpenReadList,
             onReadIncognito = { onDismiss() },
             onBrowseFilter = onBrowseFilter,
+            onBrowseSeriesFilter = onBrowseSeriesFilter,
             // Hosted in AppModalDialog: keep the body transparent so the dialog card's
             // surfaceContainerHigh is the visible background (see BookDetailBody.inModal).
             inModal = true,

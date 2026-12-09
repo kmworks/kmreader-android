@@ -71,6 +71,8 @@ fun SeriesDto.toUiSeries(): Series {
     // Keep the raw token: "LEFT_TO_RIGHT" also contains the substring "RIGHT", so a contains() test
     // here used to mark every LTR series as RTL (and VERTICAL/WEBTOON as LTR).
     readingDirection = metadata.readingDirection.ifBlank { "LEFT_TO_RIGHT" },
+    releaseYear = booksMetadata.releaseDate?.take(4)?.toIntOrNull(),
+    releaseDate = booksMetadata.releaseDate,
     totalBookCount = metadata.totalBookCount,
     ageRating = metadata.ageRating,
     creators = booksMetadata.authors.map { it.toCreator() },
@@ -78,6 +80,9 @@ fun SeriesDto.toUiSeries(): Series {
     notableEntities = booksMetadata.notableEntities.map { it.toNotableEntity() },
     genres = metadata.genres.toList(),
     tags = metadata.tags.toList(),
+    bookTags = booksMetadata.tags.toList(),
+    booksSummary = booksMetadata.summary.ifBlank { null },
+    booksSummaryNumber = booksMetadata.summaryNumber.ifBlank { null },
     links = metadata.links.map { it.label to it.url },
     summary = metadata.summary.ifBlank { null },
     oneshot = oneshot,

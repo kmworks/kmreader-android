@@ -78,6 +78,11 @@ data class Series(
     val summary: String? = null,
     /** One-shot (mirrors iOS series.oneshot): the card detail row shows the one-shot line and taps into the one-shot detail. */
     val oneshot: Boolean = false,
+    /** Detail-only aggregate fields appended to preserve positional construction of existing list models. */
+    val releaseDate: String? = null,
+    val bookTags: List<String> = emptyList(),
+    val booksSummary: String? = null,
+    val booksSummaryNumber: String? = null,
 )
 
 /** Book. progress null = unread, 1f = finished. */

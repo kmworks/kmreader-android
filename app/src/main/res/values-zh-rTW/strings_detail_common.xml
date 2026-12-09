@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="detail_show_more">展開更多</string>
+    <string name="detail_show_less">收合</string>
+    <string name="detail_copy_title">複製標題</string>
+    <string name="detail_copied">已複製</string>
+    <string name="detail_summary_from_book">（來自第 %1$s 冊）</string>
+</resources>

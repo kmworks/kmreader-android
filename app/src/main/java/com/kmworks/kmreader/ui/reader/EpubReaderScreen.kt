@@ -1201,6 +1201,7 @@ fun EpubReaderScreen(
     onVisitSeries: (Book) -> Unit = {},
     onOpenReadList: (Int) -> Unit = {},
     onBrowseFilter: (String) -> Unit = {},
+    onBrowseSeriesFilter: (String) -> Unit = onBrowseFilter,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(book.id, incognito, startAtEnd) {
@@ -1219,6 +1220,7 @@ fun EpubReaderScreen(
             onVisitSeries = onVisitSeries,
             onOpenReadList = onOpenReadList,
             onBrowseFilter = onBrowseFilter,
+            onBrowseSeriesFilter = onBrowseSeriesFilter,
         )
     } else {
         // No session: no demo skeleton, just an error-state exit
@@ -1256,6 +1258,7 @@ private fun RealEpubReader(
     onVisitSeries: (Book) -> Unit = {},
     onOpenReadList: (Int) -> Unit = {},
     onBrowseFilter: (String) -> Unit = {},
+    onBrowseSeriesFilter: (String) -> Unit = onBrowseFilter,
 ) {
     // EPUB preferences are persisted globally (mirrors the original @AppStorage epubPreferences), so
     // the reader and the defaults page share the same copy
@@ -2663,6 +2666,7 @@ private fun RealEpubReader(
             onVisitSeries = onVisitSeries,
             onOpenReadList = onOpenReadList,
             onBrowseFilter = onBrowseFilter,
+            onBrowseSeriesFilter = onBrowseSeriesFilter,
         )
     }
 }

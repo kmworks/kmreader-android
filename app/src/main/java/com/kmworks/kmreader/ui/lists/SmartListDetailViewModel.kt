@@ -66,6 +66,7 @@ data class SmartListDetailUiState(
     val name: String? = null,
     val summary: String? = null,
     val target: SmartListTarget? = null,
+    /** Raw server timestamps; SmartListHero applies the locale-aware labels and medium-date formatting. */
     val modifiedLabel: String? = null,
     val createdLabel: String? = null,
     val books: List<Book>? = null,
@@ -420,12 +421,8 @@ class SmartListDetailViewModel @Inject constructor(
                         name = detail.name,
                         summary = detail.summary.ifBlank { null },
                         target = target,
-                        modifiedLabel = context.getString(
-                            R.string.lists_modified_at,
-                            detail.lastModifiedDate.take(10),
-                        ),
-                        createdLabel = detail.createdDate.takeIf { it.isNotBlank() }
-                            ?.let { context.getString(R.string.lists_created_at, it.take(10)) },
+                        modifiedLabel = detail.lastModifiedDate,
+                        createdLabel = detail.createdDate,
                         books = books,
                         series = series,
                         hasMore = if (target == SmartListTarget.Book) booksFeed.hasMore else seriesFeed.hasMore,
