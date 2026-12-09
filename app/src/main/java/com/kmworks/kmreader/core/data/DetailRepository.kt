@@ -128,12 +128,22 @@ class DetailRepository @Inject constructor(
 
     /** Collection members in server order (GET api/v1/collections/{id}/series).
      *  ApiClients does not expose CollectionSeriesApi, so it is built locally via LocalApiFactory. */
-    suspend fun collectionSeries(dtoId: String, page: Int = 0, size: Int = 50): Paged<SeriesDto> {
+    suspend fun collectionSeries(
+        dtoId: String,
+        page: Int = 0,
+        size: Int = 50,
+        unpaged: Boolean = false,
+    ): Paged<SeriesDto> {
         val clients = sessionManager.clients.value ?: return Paged(emptyList(), hasMore = false)
         val api = LocalApiFactory.create(clients, CollectionSeriesApi::class.java)
-        val body = api.getSeriesByCollectionId(dtoId, page = page, size = size).awaitBody()
+        val body = api.getSeriesByCollectionId(
+            id = dtoId,
+            page = page,
+            size = size,
+            unpaged = unpaged.takeIf { it },
+        ).awaitBody()
         val items = body?.content.orEmpty()
-        return Paged(items, hasMore = items.size >= size && body?.last != true)
+        return Paged(items, hasMore = !unpaged && items.size >= size && body?.last != true)
     }
 
     suspend fun readListDetail(dtoId: String): ReadListDto? {
@@ -142,12 +152,22 @@ class DetailRepository @Inject constructor(
     }
 
     /** Read list books in list order (GET api/v1/readlists/{id}/books). */
-    suspend fun readListBooks(dtoId: String, page: Int = 0, size: Int = 50): Paged<BookDto> {
+    suspend fun readListBooks(
+        dtoId: String,
+        page: Int = 0,
+        size: Int = 50,
+        unpaged: Boolean = false,
+    ): Paged<BookDto> {
         val clients = sessionManager.clients.value ?: return Paged(emptyList(), hasMore = false)
         val api = LocalApiFactory.create(clients, ReadlistBooksApi::class.java)
-        val body = api.getBooksByReadListId(dtoId, page = page, size = size).awaitBody()
+        val body = api.getBooksByReadListId(
+            id = dtoId,
+            page = page,
+            size = size,
+            unpaged = unpaged.takeIf { it },
+        ).awaitBody()
         val items = body?.content.orEmpty()
-        return Paged(items, hasMore = items.size >= size && body?.last != true)
+        return Paged(items, hasMore = !unpaged && items.size >= size && body?.last != true)
     }
 
     /** Collections containing the series (empty on failure — ownership display must not block the detail). */

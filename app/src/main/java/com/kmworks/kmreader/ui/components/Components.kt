@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material3.Icon
@@ -114,6 +116,7 @@ private const val PlaceholderFillAlpha = 0.2f
  */
 private val CoverEdgeWidth = 0.5.dp
 private const val CoverEdgeAlpha = 0.15f
+private val SelectedCoverOutlineWidth = 2.dp
 
 /**
  * The [CoverEdgeWidth] ring, stroked *inside* the cover rect.
@@ -134,6 +137,48 @@ private fun Modifier.coverEdgeRing(color: Color): Modifier = drawWithContent {
         size = Size(size.width - w, size.height - w),
         cornerRadius = CornerRadius((CoverCornerRadius.toPx() - w / 2f).coerceAtLeast(0f)),
         style = Stroke(width = w),
+    )
+}
+
+/**
+ * Opt-in selection treatment shared by every book/series card shape.
+ *
+ * This is an overlay on the existing cover slot, not another clickable or a replacement cover: the
+ * parent keeps its normal click/long-click behavior and Coil sees exactly the same request. The
+ * selected ring is deliberately drawn after text/status overlays so it cannot disappear beneath a
+ * grid card's scrim. Both the ring and check use the monochrome on-surface/surface pair.
+ */
+@Composable
+private fun BoxScope.SelectionStateOverlay(selected: Boolean) {
+    if (!selected) return
+    val outlineColor = MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier
+            .matchParentSize()
+            .drawWithContent {
+                drawContent()
+                val width = SelectedCoverOutlineWidth.toPx()
+                drawRoundRect(
+                    color = outlineColor,
+                    topLeft = Offset(width / 2f, width / 2f),
+                    size = Size(size.width - width, size.height - width),
+                    cornerRadius = CornerRadius(
+                        (CoverCornerRadius.toPx() - width / 2f).coerceAtLeast(0f),
+                    ),
+                    style = Stroke(width = width),
+                )
+            },
+    )
+    Icon(
+        imageVector = Icons.Filled.CheckCircle,
+        contentDescription = stringResource(R.string.selection_item_selected),
+        tint = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(6.dp)
+            .background(MaterialTheme.colorScheme.surface, CircleShape)
+            .padding(2.dp)
+            .size(24.dp),
     )
 }
 
@@ -542,6 +587,8 @@ fun SeriesGridCard(
     onLongClick: (() -> Unit)? = null,
     /** Used inside horizontal group rows: reserve the slot even without a progress bar so cards in a row keep the same height (avoids row height jumps when scrolling offscreen). */
     reserveProgressSpace: Boolean = false,
+    /** Opt-in check and cover outline for selection mode; false preserves the regular card exactly. */
+    selected: Boolean = false,
 ) {
     val display = LocalCardDisplay.current
     // A grid card whose text sits on the cover paints that overlay outside CoverArt, so the cover ring has to be
@@ -585,6 +632,7 @@ fun SeriesGridCard(
                         .coverEdgeRing(MaterialTheme.colorScheme.onBackground.copy(alpha = CoverEdgeAlpha)),
                 )
             }
+            SelectionStateOverlay(selected)
         }
         if (display.showProgressBar) {
             val barTopPadding = if (display.textOverlay) 3.dp else 6.dp
@@ -657,6 +705,8 @@ fun BookGridCard(
     onLongClick: (() -> Unit)? = null,
     /** Used inside horizontal group rows: reserve the slot even without a progress bar so cards in a row keep the same height (avoids row height jumps when scrolling offscreen). */
     reserveProgressSpace: Boolean = false,
+    /** Opt-in check and cover outline for selection mode; false preserves the regular card exactly. */
+    selected: Boolean = false,
 ) {
     val display = LocalCardDisplay.current
     // See SeriesGridCard: the ring has to be painted after a text overlay that lives outside CoverArt.
@@ -705,6 +755,7 @@ fun BookGridCard(
                         .coverEdgeRing(MaterialTheme.colorScheme.onBackground.copy(alpha = CoverEdgeAlpha)),
                 )
             }
+            SelectionStateOverlay(selected)
         }
         if (display.showProgressBar) {
             val barTopPadding = if (display.textOverlay) 3.dp else 6.dp
@@ -1296,6 +1347,8 @@ fun BookListRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    /** Opt-in check and cover outline for selection mode; false preserves the regular row exactly. */
+    selected: Boolean = false,
 ) {
     val display = LocalCardDisplay.current
     Row(
@@ -1305,16 +1358,19 @@ fun BookListRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CoverArt(
-            title = book.seriesTitle,
-            hue = book.hue,
-            modifier = Modifier
-                .width(44.dp)
-                .aspectRatio(CoverAspectRatio),
-            stableId = book.id,
-            followThumbnailPreference = true,
-            unread = book.progress == null,
-        )
+        Box {
+            CoverArt(
+                title = book.seriesTitle,
+                hue = book.hue,
+                modifier = Modifier
+                    .width(44.dp)
+                    .aspectRatio(CoverAspectRatio),
+                stableId = book.id,
+                followThumbnailPreference = true,
+                unread = book.progress == null,
+            )
+            SelectionStateOverlay(selected)
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -1371,6 +1427,8 @@ fun SeriesListRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    /** Opt-in check and cover outline for selection mode; false preserves the regular row exactly. */
+    selected: Boolean = false,
 ) {
     val display = LocalCardDisplay.current
     Row(
@@ -1380,16 +1438,19 @@ fun SeriesListRow(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CoverArt(
-            title = series.title,
-            hue = series.hue,
-            modifier = Modifier
-                .width(44.dp)
-                .aspectRatio(CoverAspectRatio),
-            stableId = series.id,
-            followThumbnailPreference = true,
-            unread = series.progress == null,
-        )
+        Box {
+            CoverArt(
+                title = series.title,
+                hue = series.hue,
+                modifier = Modifier
+                    .width(44.dp)
+                    .aspectRatio(CoverAspectRatio),
+                stableId = series.id,
+                followThumbnailPreference = true,
+                unread = series.progress == null,
+            )
+            SelectionStateOverlay(selected)
+        }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

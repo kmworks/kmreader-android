@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.RemoveCircle
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,6 +70,7 @@ import com.kmworks.kmreader.ui.components.hasScrolled
 import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
@@ -79,6 +81,7 @@ import com.kmworks.kmreader.data.TriState
 import com.kmworks.kmreader.ui.components.BrowseFilterChipFlow
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.rememberPersistentBrowseLayout
+import com.kmworks.kmreader.ui.components.BatchSelectionToolbar
 import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
@@ -87,11 +90,19 @@ import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.SelectionToolbar
 import com.kmworks.kmreader.ui.components.bookContextMenuItems
+import com.kmworks.kmreader.ui.detail.BookBatchEditSheet
+import com.kmworks.kmreader.ui.detail.BookBatchMetadataRow
 import com.kmworks.kmreader.ui.detail.BookEditSheet
 import com.kmworks.kmreader.ui.util.shareText
 import kotlinx.coroutines.launch
 
 private val WideLayoutBreakpoint = 960.dp
+
+/** Full batch actions and ADMIN member management intentionally never share a destructive action. */
+private enum class ReadListSelectionMode {
+    Batch,
+    Members,
+}
 
 /** Read list detail page (mirrors ReadListDetailView.swift + ReadListDetailWideLayoutView.swift). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -111,6 +122,8 @@ fun ReadListDetailScreen(
     // Real data: resolves the DTO and fetches each book in bookIds order (with real
     // progress); shows an empty state without a session
     val state by viewModel.uiState.collectAsState()
+    val batchState by viewModel.batchState.collectAsState()
+    val offline by viewModel.offline.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -123,7 +136,12 @@ fun ReadListDetailScreen(
     val refreshMetadataLabel = stringResource(R.string.lists_refresh_metadata)
     val shareBookLabel = stringResource(R.string.lists_share_book)
     val saveBookMetadataLabel = stringResource(R.string.lists_save_book_metadata)
+    val editMetadataLabel = stringResource(R.string.menu_edit_metadata)
+    val deleteFilesLabel = stringResource(R.string.selection_delete_files)
     val addToReadListLabel = stringResource(R.string.lists_add_to_readlist)
+    val markReadLabel = stringResource(R.string.book_mark_read)
+    val markUnreadLabel = stringResource(R.string.book_mark_unread)
+    val removeFromReadListLabel = stringResource(R.string.list_batch_remove_from_read_list)
     val readListSaveLabel = stringResource(R.string.readlist_save)
     val readListDeleteLabel = stringResource(R.string.readlist_delete)
     // The action name only arrives with the event, so the template is formatted at event time;
@@ -131,6 +149,9 @@ fun ReadListDetailScreen(
     val notifyActionFailure: suspend (String) -> Unit = { action ->
         @Suppress("LocalContextGetResourceValueCall")
         snackbarHostState.showSnackbar(context.getString(R.string.common_action_failed_retry, action))
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { snackbarHostState.showSnackbar(it) }
     }
     LaunchedEffect(readList.id) { viewModel.load(readList.id) }
     val displayReadList = readList.copy(
@@ -142,9 +163,13 @@ fun ReadListDetailScreen(
     val (layout, setLayout) = rememberPersistentBrowseLayout("readListDetail", BrowseLayout.List)
     var options by remember { mutableStateOf(defaultBrowseOptions(BrowseContentType.Books)) }
     var optionsOpen by remember { mutableStateOf(false) }
-    var selecting by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf<ReadListSelectionMode?>(null) }
     var selected by remember { mutableStateOf(setOf<Int>()) }
-    var removedIds by remember { mutableStateOf(setOf<Int>()) }
+    var batchEditOpen by remember { mutableStateOf(false) }
+    var batchEditLoading by remember { mutableStateOf(false) }
+    var batchBookRows by remember { mutableStateOf<List<BookBatchMetadataRow>>(emptyList()) }
+    var batchBookLoadFailed by remember { mutableStateOf(false) }
+    var batchDeleteOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var editListOpen by remember { mutableStateOf(false) }
     var editListSaving by remember { mutableStateOf(false) }
@@ -162,7 +187,7 @@ fun ReadListDetailScreen(
     var demoMarks by remember { mutableStateOf(mapOf<Int, Boolean>()) }
     val readLists by viewModel.readLists.collectAsState()
 
-    val visible = sourceBooks.filter { it.id !in removedIds }.map { b ->
+    val visible = sourceBooks.map { b ->
         demoMarks[b.id]?.let { r -> b.copy(progress = if (r) 1f else null) } ?: b
     }
     val books = visible.filter { matchesReadStatus(it, options) }
@@ -170,43 +195,90 @@ fun ReadListDetailScreen(
         .let { if (it < 0) null else it }
     val heroFirst = visible.firstOrNull()
 
-    // Selection actions, hoisted so the pinned bottom bar and the list rows share one implementation.
-    val toggleSelectAll: () -> Unit = {
-        selected = if (selected.size == books.size) emptySet() else books.map { it.id }.toSet()
+    // Full membership is the selection domain. Filters and paging affect only which rows are composed.
+    val fullMemberIds = state.bookDtoIds.map(StableIds::book)
+    LaunchedEffect(fullMemberIds) { selected = selected.intersect(fullMemberIds.toSet()) }
+    val finishBatch: (Set<Int>) -> Unit = { failed ->
+        selected = failed
+        if (failed.isEmpty()) selectionMode = null
     }
     val exitSelection: () -> Unit = {
-        selecting = false
+        selectionMode = null
         selected = emptySet()
     }
-    // Real data goes through the API (updated in the VM); demo data gets local feedback.
-    val onSelectedMarkRead: () -> Unit = {
-        if (!viewModel.markBooksRead(selected, true)) {
-            demoMarks = demoMarks + selected.associateWith { true }
+    LaunchedEffect(readList.id) { exitSelection() }
+    LaunchedEffect(state.hasSession, offline, batchState.isRunning) {
+        if ((!state.hasSession || offline) && !batchState.isRunning &&
+            selectionMode == ReadListSelectionMode.Batch
+        ) {
+            exitSelection()
         }
-        exitSelection()
     }
-    val onSelectedMarkUnread: () -> Unit = {
-        if (!viewModel.markBooksRead(selected, false)) {
-            demoMarks = demoMarks + selected.associateWith { false }
+    LaunchedEffect(state.isAdmin, batchState.isRunning) {
+        if (!state.isAdmin && !batchState.isRunning && selectionMode != null) exitSelection()
+    }
+    val toggleSelectAll: () -> Unit = {
+        if (!state.memberRemovalRunning && !batchState.isRunning) {
+            selected = if (fullMemberIds.isNotEmpty() && selected == fullMemberIds.toSet()) {
+                emptySet()
+            } else {
+                fullMemberIds.toSet()
+            }
         }
-        exitSelection()
+    }
+    val toggleSelected: (Int) -> Unit = { id ->
+        if (!state.memberRemovalRunning && !batchState.isRunning) {
+            selected = if (id in selected) selected - id else selected + id
+        }
+    }
+    val onSelectedMarkRead: (Boolean) -> Unit = { read ->
+        val ids = selected
+        val started = viewModel.markSelectedBooks(ids, read, finishBatch)
+        if (!started) {
+            coroutineScope.launch {
+                notifyActionFailure(if (read) markReadLabel else markUnreadLabel)
+            }
+        }
     }
     val onSelectedDownload: () -> Unit = {
-        viewModel.downloadBooks(selected) { ok ->
-            if (!ok) coroutineScope.launch { notifyActionFailure(downloadSelectedLabel) }
-        }
-        exitSelection()
+        val started = viewModel.downloadSelectedBooks(selected, finishBatch)
+        if (!started) coroutineScope.launch { notifyActionFailure(downloadSelectedLabel) }
     }
     val onSelectedAddToReadList: () -> Unit = {
-        viewModel.ensureReadListsLoaded()
-        addSelectedToReadListOpen = true
+        if (selected.isNotEmpty()) {
+            viewModel.ensureReadListsLoaded()
+            addSelectedToReadListOpen = true
+        }
+    }
+    val loadBatchBookMetadata: (Set<Int>) -> Unit = { ids ->
+        if (ids.isNotEmpty() && !batchEditLoading) {
+            batchEditLoading = true
+            coroutineScope.launch {
+                val result = viewModel.loadSelectedBookMetadata(ids)
+                batchEditLoading = false
+                // Partial and even completely failed baselines still open: shared edits target every id.
+                if (selected == ids) {
+                    batchBookRows = result.rows
+                    batchBookLoadFailed = result.failedIds.isNotEmpty()
+                    batchEditOpen = true
+                }
+            }
+        }
     }
     val onSelectedRemove: () -> Unit = {
-        if (!viewModel.removeBooks(selected)) {
-            removedIds = removedIds + selected
+        val ids = selected
+        val started = viewModel.removeSelectedBooks(ids) { ok ->
+            // Do not exit, clear, or hide anything before the server's membership result.
+            if (ok) {
+                onRemoveBooks(ids.toList())
+                exitSelection()
+            }
         }
-        onRemoveBooks(selected.toList())
-        exitSelection()
+        if (!started) {
+            coroutineScope.launch {
+                notifyActionFailure(removeFromReadListLabel)
+            }
+        }
     }
 
     // The frosted bar floats inside the page box instead of occupying a Scaffold slot, so the page
@@ -220,18 +292,49 @@ fun ReadListDetailScreen(
         // Pinned to the page bottom: the book list is long, and the inline row scrolled away with it,
         // forcing the user back to the top to act on the selection they had just made.
         bottomBar = {
-            if (selecting) {
-                SelectionToolbar(
+            when (selectionMode) {
+                ReadListSelectionMode.Batch -> BatchSelectionToolbar(
                     selectedCount = selected.size,
-                    totalCount = books.size,
+                    totalCount = fullMemberIds.size,
+                    operationState = batchState,
+                    addToListLabel = stringResource(R.string.menu_add_to_read_list),
                     onSelectAll = toggleSelectAll,
-                    onMarkRead = onSelectedMarkRead,
-                    onMarkUnread = onSelectedMarkUnread,
+                    onMarkRead = { onSelectedMarkRead(true) },
+                    onMarkUnread = { onSelectedMarkRead(false) },
+                    onAddToList = onSelectedAddToReadList,
+                    onEditMetadata = { loadBatchBookMetadata(selected) },
+                    onDeleteFiles = if (state.isAdmin) {
+                        { if (selected.isNotEmpty()) batchDeleteOpen = true }
+                    } else {
+                        null
+                    },
                     onDownload = onSelectedDownload,
-                    onAddToReadList = onSelectedAddToReadList,
-                    onDelete = onSelectedRemove,
-                    onDone = exitSelection,
+                    onCancel = exitSelection,
                 )
+
+                ReadListSelectionMode.Members -> Column {
+                    if (state.memberRemovalRunning) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    SelectionToolbar(
+                        selectedCount = selected.size,
+                        totalCount = fullMemberIds.size,
+                        onSelectAll = toggleSelectAll,
+                        onMarkRead = {},
+                        onMarkUnread = {},
+                        onDownload = {},
+                        onAddToReadList = {},
+                        onDelete = onSelectedRemove,
+                        onDone = { if (!state.memberRemovalRunning) exitSelection() },
+                        showMarkActions = false,
+                        showDownload = false,
+                        showAddToReadList = false,
+                        disableDeleteWhenAllSelected = true,
+                        deleteLabel = stringResource(R.string.list_batch_remove_from_read_list),
+                    )
+                }
+
+                null -> Unit
             }
         },
         // Keep the page under the status bar: the Scaffold inset would clip every scroller at the
@@ -349,23 +452,24 @@ fun ReadListDetailScreen(
                             )
                         }
                         ReadListToolbar(
-                            selectionMode = selecting,
+                            selectionMode = selectionMode,
+                            canBatch = state.isAdmin && state.hasSession && !offline,
+                            canManageMembers = state.isAdmin,
                             options = options,
                             layout = layout,
                             onLayoutChange = { setLayout(it) },
                             onOpenOptions = { optionsOpen = true },
                             onApplyPreset = { options = it.options },
-                            onStartSelecting = { selecting = true },
+                            onStartBatch = { selectionMode = ReadListSelectionMode.Batch },
+                            onStartManagingMembers = { selectionMode = ReadListSelectionMode.Members },
                         )
                         ReadListBookList(
                             books = books,
                             loading = state.loading,
-                            selecting = selecting,
+                            selecting = selectionMode != null,
                             selected = selected,
                             onRead = onRead,
-                            onToggleSelect = { id ->
-                                selected = if (id in selected) selected - id else selected + id
-                            },
+                            onToggleSelect = toggleSelected,
                             onMenu = { menuBook = it },
                         )
                         if (state.loadingMore) {
@@ -406,23 +510,24 @@ fun ReadListDetailScreen(
                         )
                     }
                     ReadListToolbar(
-                        selectionMode = selecting,
+                        selectionMode = selectionMode,
+                        canBatch = state.isAdmin && state.hasSession && !offline,
+                        canManageMembers = state.isAdmin,
                         options = options,
                         layout = layout,
                         onLayoutChange = { setLayout(it) },
                         onOpenOptions = { optionsOpen = true },
                         onApplyPreset = { options = it.options },
-                        onStartSelecting = { selecting = true },
+                        onStartBatch = { selectionMode = ReadListSelectionMode.Batch },
+                        onStartManagingMembers = { selectionMode = ReadListSelectionMode.Members },
                     )
                     ReadListBookList(
                         books = books,
                         loading = state.loading,
-                        selecting = selecting,
+                        selecting = selectionMode != null,
                         selected = selected,
                         onRead = onRead,
-                        onToggleSelect = { id ->
-                            selected = if (id in selected) selected - id else selected + id
-                        },
+                        onToggleSelect = toggleSelected,
                         onMenu = { menuBook = it },
                     )
                     if (state.loadingMore) {
@@ -453,7 +558,7 @@ fun ReadListDetailScreen(
             suggestionReadListStableId = readList.id,
         )
     }
-    // per-book "..." menu: mark read/unread, add to read list, remove from list
+    // Per-book "..." menu: reading, metadata and add-to-list actions. Member removal has its own mode.
     // (mirrors BookContextMenu)
     menuBook?.let { target ->
         ContextMenuSheet(
@@ -522,11 +627,8 @@ fun ReadListDetailScreen(
                         coroutineScope.launch { notifyActionFailure(shareBookLabel) }
                     }
                 },
-                onDelete = {
-                    if (!viewModel.removeBooks(setOf(target.id))) {
-                        removedIds = removedIds + target.id
-                    }
-                },
+                // Membership removal lives in Edit Members; a row menu "Delete" would imply file deletion.
+                onDelete = null,
             ),
             onDismiss = { menuBook = null },
         )
@@ -554,20 +656,61 @@ fun ReadListDetailScreen(
         )
     }
     if (addSelectedToReadListOpen) {
+        val ids = selected
         AddToListSheet(
             collections = emptyList(),
             readLists = readLists ?: emptyList(),
-            selection = ListSelection(bookIds = selected.toList()),
+            alreadyInIds = viewModel.listsAlreadyContaining(ids),
+            selection = ListSelection(bookIds = viewModel.selectedBooksInListOrder(ids)),
             onCreateReadList = viewModel::createReadListEntry,
             onSelect = { entry ->
-                viewModel.addBooksToReadList(entry, selected) { ok ->
-                    if (!ok) coroutineScope.launch { notifyActionFailure(addToReadListLabel) }
+                val started = viewModel.addSelectedBooksToReadList(entry, ids) { ok ->
+                    if (ok) finishBatch(emptySet())
                 }
+                if (!started) coroutineScope.launch { notifyActionFailure(addToReadListLabel) }
                 addSelectedToReadListOpen = false
-                selected = emptySet()
-                selecting = false
             },
             onDismiss = { addSelectedToReadListOpen = false },
+        )
+    }
+    if (batchEditOpen) {
+        val ids = selected
+        val selectedBookIds = viewModel.selectedBookDtoIds(ids)
+        BookBatchEditSheet(
+            books = batchBookRows,
+            selectedBookIds = selectedBookIds,
+            saving = batchState.isRunning,
+            completedCount = batchState.completedCount,
+            totalCount = if (batchState.isRunning) batchState.totalCount else selectedBookIds.size,
+            loadError = if (batchBookLoadFailed) {
+                stringResource(R.string.batch_books_load_failed)
+            } else {
+                null
+            },
+            onRetryLoad = { loadBatchBookMetadata(ids) },
+            onSave = { bodies ->
+                val started = viewModel.updateSelectedBookMetadata(ids, bodies) { failed ->
+                    finishBatch(failed)
+                    batchEditOpen = false
+                }
+                if (!started) {
+                    coroutineScope.launch { notifyActionFailure(editMetadataLabel) }
+                    batchEditOpen = false
+                }
+            },
+            onDismiss = { batchEditOpen = false },
+        )
+    }
+    if (batchDeleteOpen) {
+        val ids = selected
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.selection_delete_books_title),
+            message = stringResource(R.string.selection_delete_files_message, ids.size),
+            onConfirm = {
+                val started = viewModel.deleteSelectedBooks(ids, finishBatch)
+                if (!started) coroutineScope.launch { notifyActionFailure(deleteFilesLabel) }
+            },
+            onDismiss = { batchDeleteOpen = false },
         )
     }
     if (addToReadListOpen) {
@@ -783,13 +926,16 @@ private fun ContinuationHintCard(
  *  BooksListViewForReadList). */
 @Composable
 private fun ReadListToolbar(
-    selectionMode: Boolean,
+    selectionMode: ReadListSelectionMode?,
+    canBatch: Boolean,
+    canManageMembers: Boolean,
     options: BrowseOptions,
     layout: BrowseLayout,
     onLayoutChange: (BrowseLayout) -> Unit,
     onOpenOptions: () -> Unit,
     onApplyPreset: (com.kmworks.kmreader.data.SavedFilter) -> Unit,
-    onStartSelecting: () -> Unit,
+    onStartBatch: () -> Unit,
+    onStartManagingMembers: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         BrowseFilterChipFlow(
@@ -801,11 +947,20 @@ private fun ReadListToolbar(
             onApplyPreset = onApplyPreset,
             modifier = Modifier.weight(1f),
         )
-        // Hidden while a selection is active: the pinned bar owns the selection actions, and a second
-        // entry here would only re-enter the mode the page is already in.
-        if (!selectionMode) {
-            IconButton(onClick = onStartSelecting) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.lists_select))
+        // iOS exposes two entries: online full batch selection and a separate ADMIN member editor.
+        if (selectionMode == null) {
+            if (canBatch) {
+                IconButton(onClick = onStartBatch) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.lists_select))
+                }
+            }
+            if (canManageMembers) {
+                IconButton(onClick = onStartManagingMembers) {
+                    Icon(
+                        Icons.Outlined.RemoveCircle,
+                        contentDescription = stringResource(R.string.list_batch_edit_members),
+                    )
+                }
             }
         }
     }

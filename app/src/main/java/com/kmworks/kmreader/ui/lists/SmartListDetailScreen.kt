@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -36,6 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,10 +47,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -67,6 +72,7 @@ import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SmartListDetail
 import com.kmworks.kmreader.data.SmartListTarget
+import com.kmworks.kmreader.ui.components.BatchSelectionToolbar
 import com.kmworks.kmreader.ui.components.BookGridCard
 import com.kmworks.kmreader.ui.components.BrowseFilterChipFlow
 import com.kmworks.kmreader.ui.components.BrowseLayout
@@ -80,6 +86,10 @@ import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.SeriesGridCard
+import com.kmworks.kmreader.ui.detail.BookBatchEditSheet
+import com.kmworks.kmreader.ui.detail.BookBatchMetadataRow
+import com.kmworks.kmreader.ui.detail.SeriesBatchEditSheet
+import kotlinx.coroutines.launch
 
 private val WideLayoutBreakpoint = 960.dp
 
@@ -99,6 +109,8 @@ fun SmartListDetailScreen(
     viewModel: SmartListDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val batchState by viewModel.batchState.collectAsState()
+    val offline by viewModel.offline.collectAsState()
     LaunchedEffect(smartList.id) { viewModel.load(smartList.id) }
 
     val (layout, setLayout) = rememberPersistentBrowseLayout(
@@ -116,6 +128,35 @@ fun SmartListDetailScreen(
     var coverVersion by remember { mutableIntStateOf(0) }
     // Book long-press menu (mirrors the read group of iOS BookContextMenu)
     var menuBook by remember { mutableStateOf<Book?>(null) }
+    // Null means selection is off. Like iOS, Select All covers the loaded window, not server-side hits yet to page in.
+    var selectedIds by remember { mutableStateOf<Set<Int>?>(null) }
+    var batchAddOpen by remember { mutableStateOf(false) }
+    var batchEditOpen by remember { mutableStateOf(false) }
+    var batchDeleteOpen by remember { mutableStateOf(false) }
+    var batchEditLoading by remember { mutableStateOf(false) }
+    var batchBookRows by remember { mutableStateOf<List<BookBatchMetadataRow>>(emptyList()) }
+    var batchBookLoadError by remember { mutableStateOf<String?>(null) }
+    var selectionResetPending by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val batchBooksLoadFailedMsg = stringResource(R.string.batch_books_load_failed)
+    val actionMarkRead = stringResource(R.string.book_mark_read)
+    val actionMarkUnread = stringResource(R.string.book_mark_unread)
+    val actionKomfMatch = stringResource(R.string.komf_match)
+    val actionEditMetadata = stringResource(R.string.menu_edit_metadata)
+    val actionDeleteFiles = stringResource(R.string.selection_delete_files)
+    val actionAddToCollection = stringResource(R.string.menu_add_to_collection)
+    val actionAddToReadList = stringResource(R.string.menu_add_to_read_list)
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { snackbarHostState.showSnackbar(it) }
+    }
+    val reportActionFailure: (String) -> Unit = { action ->
+        scope.launch {
+            @Suppress("LocalContextGetResourceValueCall")
+            snackbarHostState.showSnackbar(context.getString(R.string.common_action_failed_retry, action))
+        }
+    }
 
     // Prefer real data; fall back to fake data when the endpoint/session is unavailable
     val display = smartList.copy(
@@ -126,10 +167,84 @@ fun SmartListDetailScreen(
     )
     // A smart list is book-typed or series-typed server-side, so its panel is the matching one.
     val contentType = if (display.target == SmartListTarget.Book) BrowseContentType.Books else BrowseContentType.Series
+    // Missing baselines disable only per-book fields. Shared edits still target every selected DTO id,
+    // and a retry replaces the partial result in place without dismissing the editor or discarding edits.
+    val loadBatchBookMetadata: (Set<Int>, Boolean) -> Unit = { selection, openEditor ->
+        if (!batchEditLoading) {
+            if (viewModel.selectedBookDtoIds(selection).isEmpty()) {
+                if (openEditor) reportActionFailure(actionEditMetadata)
+            } else {
+                if (openEditor) {
+                    batchBookRows = emptyList()
+                    batchBookLoadError = null
+                }
+                batchEditLoading = true
+                scope.launch {
+                    val result = viewModel.loadSelectedBookMetadata(selection)
+                    batchEditLoading = false
+                    if (selectedIds == selection &&
+                        display.target == SmartListTarget.Book &&
+                        !offline &&
+                        !batchState.isRunning
+                    ) {
+                        batchBookRows = result.rows
+                        batchBookLoadError = batchBooksLoadFailedMsg.takeIf { result.failedIds.isNotEmpty() }
+                        if (openEditor) batchEditOpen = true
+                    } else if (openEditor && selectedIds == selection && !offline && !batchState.isRunning) {
+                        reportActionFailure(actionEditMetadata)
+                    }
+                }
+            }
+        }
+    }
     // The panel of the matching type owns its sort vocabulary (a series list defaults to 标题, not 卷号).
     var options by remember(contentType) { mutableStateOf(defaultBrowseOptions(contentType)) }
     val books = state.books ?: emptyList()
     val series = state.series ?: emptyList()
+    val loadedIds = if (display.target == SmartListTarget.Book) books.map { it.id } else series.map { it.id }
+    LaunchedEffect(loadedIds) {
+        val visibleIds = loadedIds.toSet()
+        selectedIds = selectedIds?.let { it.intersect(visibleIds) }
+    }
+    val selectionBottomReserve = if (selectedIds != null) 112.dp else 0.dp
+    val toggleSelected: (Int) -> Unit = { id ->
+        selectedIds = selectedIds?.let { selected -> if (id in selected) selected - id else selected + id }
+    }
+    val resetSelection: () -> Unit = {
+        selectedIds = null
+        batchAddOpen = false
+        batchEditOpen = false
+        batchDeleteOpen = false
+        batchBookRows = emptyList()
+        batchBookLoadError = null
+    }
+    // A same-query write revalidation temporarily clears state.search. Keep the last settled document so that
+    // this loading transit does not look like a new smart-list query and discard failed-only retry selection.
+    var selectionSearch by remember(smartList.id) { mutableStateOf(state.search) }
+    LaunchedEffect(state.search) {
+        state.search?.let { selectionSearch = it }
+    }
+    LaunchedEffect(smartList.id, state.instanceKey, selectionSearch, state.target, options) {
+        if (batchState.isRunning) {
+            selectionResetPending = true
+        } else {
+            selectionResetPending = false
+            resetSelection()
+        }
+    }
+    LaunchedEffect(batchState.isRunning) {
+        if (!batchState.isRunning && selectionResetPending) {
+            selectionResetPending = false
+            resetSelection()
+        }
+    }
+    LaunchedEffect(offline, batchState.isRunning) {
+        // Never yank the active controller's selection; once it settles, offline mode leaves nothing to retry here.
+        if (offline && !batchState.isRunning) resetSelection()
+    }
+    LaunchedEffect(state.isAdmin, batchState.isRunning) {
+        if (!state.isAdmin && !batchState.isRunning) resetSelection()
+    }
 
     // The frosted bar floats inside the page box instead of occupying a Scaffold slot, so the page
     // scrolls underneath it and whatever passes under the row is frosted (same as the tab roots).
@@ -161,6 +276,16 @@ fun SmartListDetailScreen(
                     }
                 },
                 actions = {
+                    if (selectedIds == null && state.isAdmin && state.hasSession && state.hasRealSmartList &&
+                        !offline && loadedIds.isNotEmpty()
+                    ) {
+                        GlassActionButton(onClick = { selectedIds = emptySet() }, hazeState = barHazeState) {
+                            Icon(
+                                Icons.Outlined.CheckCircle,
+                                contentDescription = stringResource(R.string.detail_multi_select),
+                            )
+                        }
+                    }
                     Box {
                         GlassActionButton(onClick = { menuOpen = true }, hazeState = barHazeState) {
                             Icon(Icons.Filled.MoreHoriz, contentDescription = stringResource(R.string.common_more))
@@ -259,7 +384,10 @@ fun SmartListDetailScreen(
                             .weight(1f)
                             .fillMaxHeight()
                             .verticalScroll(wideListScrollState)
-                            .padding(top = glassTopBarTopPadding() + 8.dp, bottom = 8.dp),
+                            .padding(
+                                top = glassTopBarTopPadding() + 8.dp,
+                                bottom = 8.dp + selectionBottomReserve,
+                            ),
                     ) {
                         SmartListToolbar(
                             options = options,
@@ -278,6 +406,8 @@ fun SmartListDetailScreen(
                             onReadBook = onRead,
                             onBookLongClick = { menuBook = it },
                             onOpenSeries = onOpenSeries,
+                            selectedIds = selectedIds,
+                            onToggleSelected = toggleSelected,
                         )
                         if (state.loadingMore) {
                             Row(
@@ -295,7 +425,10 @@ fun SmartListDetailScreen(
                         .fillMaxSize()
                         .glassBackdropSource(barHazeState)
                         .verticalScroll(narrowListScrollState)
-                        .padding(top = glassTopBarTopPadding() + 16.dp, bottom = 16.dp),
+                        .padding(
+                            top = glassTopBarTopPadding() + 16.dp,
+                            bottom = 16.dp + selectionBottomReserve,
+                        ),
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                         SmartListHero(
@@ -325,6 +458,8 @@ fun SmartListDetailScreen(
                         onReadBook = onRead,
                         onBookLongClick = { menuBook = it },
                         onOpenSeries = onOpenSeries,
+                        selectedIds = selectedIds,
+                        onToggleSelected = toggleSelected,
                     )
                     if (state.loadingMore) {
                         Row(
@@ -336,6 +471,81 @@ fun SmartListDetailScreen(
                     }
                 }
             }
+            selectedIds?.let { selection ->
+                BatchSelectionToolbar(
+                    selectedCount = selection.size,
+                    totalCount = loadedIds.size,
+                    overallTotalCount = state.total,
+                    operationState = batchState,
+                    addToListLabel = stringResource(
+                        if (display.target == SmartListTarget.Series) {
+                            R.string.menu_add_to_collection
+                        } else {
+                            R.string.menu_add_to_read_list
+                        },
+                    ),
+                    onSelectAll = {
+                        selectedIds = if (selection.size == loadedIds.size && loadedIds.isNotEmpty()) {
+                            emptySet()
+                        } else {
+                            loadedIds.toSet()
+                        }
+                    },
+                    onMarkRead = {
+                        val started = viewModel.markSelected(selection, read = true) { failed ->
+                            selectedIds = failed.takeIf { it.isNotEmpty() }
+                        }
+                        if (!started) reportActionFailure(actionMarkRead)
+                    },
+                    onMarkUnread = {
+                        val started = viewModel.markSelected(selection, read = false) { failed ->
+                            selectedIds = failed.takeIf { it.isNotEmpty() }
+                        }
+                        if (!started) reportActionFailure(actionMarkUnread)
+                    },
+                    onAddToList = {
+                        if (selection.isNotEmpty()) {
+                            viewModel.ensureBatchListsLoaded()
+                            batchAddOpen = true
+                        }
+                    },
+                    onEditMetadata = {
+                        if (selection.isNotEmpty() && !batchEditLoading) {
+                            if (display.target == SmartListTarget.Book) {
+                                loadBatchBookMetadata(selection, true)
+                            } else {
+                                batchEditOpen = true
+                            }
+                        }
+                    },
+                    onKomfMatch = if (display.target == SmartListTarget.Series && state.komfAvailable) {
+                        {
+                            val started = viewModel.matchSelectedWithKomf(selection) { failed ->
+                                selectedIds = failed.takeIf { it.isNotEmpty() }
+                            }
+                            if (!started) reportActionFailure(actionKomfMatch)
+                        }
+                    } else {
+                        null
+                    },
+                    onDeleteFiles = if (state.isAdmin) {
+                        { if (selection.isNotEmpty()) batchDeleteOpen = true }
+                    } else {
+                        null
+                    },
+                    onCancel = resetSelection,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .zIndex(2f),
+                )
+            }
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = selectionBottomReserve + 8.dp)
+                    .zIndex(3f),
+            )
             AutoLoadMore(
                 scrollState = if (maxWidth >= WideLayoutBreakpoint) wideListScrollState else narrowListScrollState,
                 hasMore = state.hasMore,
@@ -351,6 +561,112 @@ fun SmartListDetailScreen(
             onConfirm = { options = it },
             onDismiss = { optionsOpen = false },
             contentType = contentType,
+        )
+    }
+    if (batchAddOpen) {
+        val ids = selectedIds.orEmpty()
+        val orderedIds = loadedIds.filter { it in ids }
+        AddToListSheet(
+            collections = if (display.target == SmartListTarget.Series) state.collections.orEmpty() else emptyList(),
+            readLists = if (display.target == SmartListTarget.Book) state.readLists.orEmpty() else emptyList(),
+            alreadyInIds = viewModel.listsAlreadyContaining(ids),
+            selection = if (display.target == SmartListTarget.Series) {
+                ListSelection(seriesIds = orderedIds)
+            } else {
+                ListSelection(bookIds = orderedIds)
+            },
+            onCreateCollection = if (display.target == SmartListTarget.Series) {
+                viewModel::createCollectionEntry
+            } else {
+                null
+            },
+            onCreateReadList = if (display.target == SmartListTarget.Book) {
+                viewModel::createReadListEntry
+            } else {
+                null
+            },
+            onSelect = { entry ->
+                val started = if (display.target == SmartListTarget.Series) {
+                    viewModel.addSelectedSeriesToCollection(entry, ids) { failed ->
+                        selectedIds = failed.takeIf { it.isNotEmpty() }
+                    }
+                } else {
+                    viewModel.addSelectedBooksToReadList(entry, ids) { failed ->
+                        selectedIds = failed.takeIf { it.isNotEmpty() }
+                    }
+                }
+                if (!started) {
+                    reportActionFailure(
+                        if (display.target == SmartListTarget.Series) actionAddToCollection else actionAddToReadList,
+                    )
+                }
+                batchAddOpen = false
+            },
+            onDismiss = { batchAddOpen = false },
+        )
+    }
+    if (batchEditOpen) {
+        val ids = selectedIds.orEmpty()
+        if (display.target == SmartListTarget.Book) {
+            val selectedBookIds = viewModel.selectedBookDtoIds(ids)
+            BookBatchEditSheet(
+                books = batchBookRows,
+                selectedBookIds = selectedBookIds,
+                saving = batchState.isRunning,
+                completedCount = batchState.completedCount,
+                totalCount = if (batchState.isRunning) batchState.totalCount else selectedBookIds.size,
+                loadError = batchBookLoadError,
+                onRetryLoad = { loadBatchBookMetadata(ids, false) },
+                onSave = { bodies ->
+                    val started = viewModel.updateSelectedBookMetadata(ids, bodies) { failed ->
+                        selectedIds = failed.takeIf { it.isNotEmpty() }
+                        batchEditOpen = false
+                    }
+                    if (!started) {
+                        reportActionFailure(actionEditMetadata)
+                        batchEditOpen = false
+                    }
+                },
+                onDismiss = { batchEditOpen = false },
+            )
+        } else {
+            SeriesBatchEditSheet(
+                seriesIds = viewModel.selectedSeriesDtoIds(ids),
+                saving = batchState.isRunning,
+                completedCount = batchState.completedCount,
+                totalCount = if (batchState.isRunning) batchState.totalCount else ids.size,
+                onSave = { body ->
+                    val started = viewModel.updateSelectedSeriesMetadata(ids, body) { failed ->
+                        selectedIds = failed.takeIf { it.isNotEmpty() }
+                        batchEditOpen = false
+                    }
+                    if (!started) {
+                        reportActionFailure(actionEditMetadata)
+                        batchEditOpen = false
+                    }
+                },
+                onDismiss = { batchEditOpen = false },
+            )
+        }
+    }
+    if (batchDeleteOpen) {
+        val ids = selectedIds.orEmpty()
+        ConfirmDeleteDialog(
+            title = stringResource(
+                if (display.target == SmartListTarget.Series) {
+                    R.string.selection_delete_series_title
+                } else {
+                    R.string.selection_delete_books_title
+                },
+            ),
+            message = stringResource(R.string.selection_delete_files_message, ids.size),
+            onConfirm = {
+                val started = viewModel.deleteSelected(ids) { failed ->
+                    selectedIds = failed.takeIf { it.isNotEmpty() }
+                }
+                if (!started) reportActionFailure(actionDeleteFiles)
+            },
+            onDismiss = { batchDeleteOpen = false },
         )
     }
     // Book long-press menu (mirrors the read group of iOS BookContextMenu: Read / Read
@@ -532,8 +848,7 @@ private fun SmartListHero(
 }
 
 /** Toolbar row: filter chip flow (mirrors the filter row of SmartListBooksListView /
- *  SmartListSeriesListView). A smart list is a server-side saved filter whose members
- *  cannot be added or removed, so there are no batch actions. */
+ *  SmartListSeriesListView). Membership itself stays server-defined; batch actions operate on its hits. */
 @Composable
 private fun SmartListToolbar(
     options: BrowseOptions,
@@ -568,6 +883,8 @@ private fun SmartListContent(
     onReadBook: (Book) -> Unit,
     onBookLongClick: (Book) -> Unit,
     onOpenSeries: (Series) -> Unit,
+    selectedIds: Set<Int>?,
+    onToggleSelected: (Int) -> Unit,
 ) {
     val itemsEmpty = if (smartList.target == SmartListTarget.Book) books.isEmpty() else series.isEmpty()
     if (loading && itemsEmpty) {
@@ -595,9 +912,16 @@ private fun SmartListContent(
                         rowItems.forEach { book ->
                             BookGridCard(
                                 book = book,
-                                onClick = { onReadBook(book) },
-                                onLongClick = { onBookLongClick(book) },
+                                onClick = {
+                                    if (selectedIds != null) onToggleSelected(book.id) else onReadBook(book)
+                                },
+                                onLongClick = if (selectedIds == null) {
+                                    { onBookLongClick(book) }
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier.weight(1f),
+                                selected = selectedIds?.contains(book.id) == true,
                             )
                         }
                         repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
@@ -609,8 +933,11 @@ private fun SmartListContent(
                         rowItems.forEach { item ->
                             SeriesGridCard(
                                 series = item,
-                                onClick = { onOpenSeries(item) },
+                                onClick = {
+                                    if (selectedIds != null) onToggleSelected(item.id) else onOpenSeries(item)
+                                },
                                 modifier = Modifier.weight(1f),
+                                selected = selectedIds?.contains(item.id) == true,
                             )
                         }
                         repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }

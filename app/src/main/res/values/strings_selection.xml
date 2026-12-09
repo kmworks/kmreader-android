@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Full batch selection and opt-in selected-state presentation. -->
+<resources>
+    <string name="selection_more_actions">More Actions</string>
+    <string name="selection_delete_files">Delete Files</string>
+    <string name="selection_batch_progress">Processing %1$d / %2$d</string>
+    <string name="selection_batch_failure">%1$d of %2$d items failed</string>
+    <string name="selection_item_selected">Selected</string>
+    <string name="selection_select_loaded">Select Loaded</string>
+    <string name="selection_deselect_loaded">Deselect Loaded</string>
+    <string name="selection_delete_books_title">Delete selected book files?</string>
+    <string name="selection_delete_series_title">Delete selected series files?</string>
+    <string name="selection_delete_files_message">Delete files for %1$d selected items? This cannot be undone.</string>
+</resources>

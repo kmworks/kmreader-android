@@ -28,11 +28,13 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.RemoveCircle
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -64,6 +66,7 @@ import com.kmworks.kmreader.ui.components.hasScrolled
 import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.defaultBrowseOptions
@@ -73,6 +76,7 @@ import com.kmworks.kmreader.ui.components.BrowseFilterChipFlow
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.deviceBrowseLayoutDefault
 import com.kmworks.kmreader.ui.components.rememberPersistentBrowseLayout
+import com.kmworks.kmreader.ui.components.BatchSelectionToolbar
 import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 import com.kmworks.kmreader.ui.components.CoverArt
@@ -81,10 +85,16 @@ import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.SelectionToolbar
 import com.kmworks.kmreader.ui.components.SeriesGridCard
 import com.kmworks.kmreader.ui.components.subtitleText
+import com.kmworks.kmreader.ui.detail.SeriesBatchEditSheet
 import kotlinx.coroutines.launch
 
 private val WideLayoutBreakpoint = 960.dp
 private val HeroCoverWidth = 168.dp
+
+private enum class CollectionSelectionMode {
+    Batch,
+    Members,
+}
 
 /** Collection detail page (mirrors CollectionDetailView.swift + CollectionDetailWideLayoutView.swift). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,7 +110,9 @@ fun CollectionDetailScreen(
     // Real data: resolves the collection DTO and fetches its series; falls back to
     // sample data without a session/registration
     val state by viewModel.uiState.collectAsState()
-    val readLists by viewModel.readLists.collectAsState()
+    val collections by viewModel.collections.collectAsState()
+    val batchState by viewModel.batchState.collectAsState()
+    val offline by viewModel.offline.collectAsState()
     LaunchedEffect(collection.id) { viewModel.load(collection.id) }
     val displayCollection = collection.copy(
         name = state.name ?: collection.name,
@@ -113,14 +125,15 @@ fun CollectionDetailScreen(
     )
     var options by remember { mutableStateOf(defaultBrowseOptions(BrowseContentType.Series)) }
     var optionsOpen by remember { mutableStateOf(false) }
-    var selecting by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf<CollectionSelectionMode?>(null) }
     var selected by remember { mutableStateOf(setOf<Int>()) }
-    var removedIds by remember { mutableStateOf(setOf<Int>()) }
+    var batchEditOpen by remember { mutableStateOf(false) }
+    var batchDeleteOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var editOpen by remember { mutableStateOf(false) }
     var editSaving by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
-    var addToReadListOpen by remember { mutableStateOf(false) }
+    var addToCollectionOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -129,7 +142,11 @@ fun CollectionDetailScreen(
     val markReadLabel = stringResource(R.string.lists_mark_read)
     val markUnreadLabel = stringResource(R.string.lists_mark_unread)
     val addToDownloadQueueLabel = stringResource(R.string.lists_add_to_download_queue)
-    val addToReadListLabel = stringResource(R.string.lists_add_to_readlist)
+    val addToCollectionLabel = stringResource(R.string.menu_add_to_collection)
+    val editMetadataLabel = stringResource(R.string.menu_edit_metadata)
+    val deleteFilesLabel = stringResource(R.string.selection_delete_files)
+    val komfMatchLabel = stringResource(R.string.komf_match)
+    val removeFromCollectionLabel = stringResource(R.string.list_batch_remove_from_collection)
     val collectionSaveLabel = stringResource(R.string.collection_save)
     val collectionDeleteLabel = stringResource(R.string.collection_delete)
     // The action name only arrives with the event, so the template is formatted at event time;
@@ -138,53 +155,74 @@ fun CollectionDetailScreen(
         @Suppress("LocalContextGetResourceValueCall")
         snackbarHostState.showSnackbar(context.getString(R.string.common_action_failed_retry, action))
     }
-    val onSelectedMarkRead: (Boolean) -> Unit = { read ->
-        viewModel.markSeriesRead(selected, read) { ok ->
-            if (ok) {
-                selected = emptySet()
-                selecting = false
-            } else {
-                scope.launch {
-                    notifyFailure(if (read) markReadLabel else markUnreadLabel)
-                }
-            }
-        }
-    }
-    val onSelectedDownload: () -> Unit = {
-        viewModel.downloadSeries(selected) { ok ->
-            if (ok) {
-                selected = emptySet()
-                selecting = false
-            } else {
-                scope.launch { notifyFailure(addToDownloadQueueLabel) }
-            }
-        }
-    }
-    val onSelectedAddToReadList: () -> Unit = {
-        viewModel.ensureReadListsLoaded()
-        addToReadListOpen = true
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { snackbarHostState.showSnackbar(it) }
     }
     val wideListScrollState = rememberScrollState()
     val narrowListScrollState = rememberScrollState()
 
-    val visible = sourceSeries.filter { it.id !in removedIds }
+    // Failed removal must stay visible: there is deliberately no optimistic removedIds projection.
+    val visible = sourceSeries
     val series = sortCollectionSeries(visible, options)
-    // Hero cover: the server has no collection thumbnail endpoint, so reuse the
-    // first series' thumbnail
+    // Hero cover: the server has no collection thumbnail endpoint, so reuse the first series' thumbnail.
     val heroHue = visible.firstOrNull()?.hue ?: 210f
 
-    // Selection actions, hoisted so the pinned bottom bar and the list rows share one implementation.
-    val toggleSelectAll: () -> Unit = {
-        selected = if (selected.size == series.size) emptySet() else series.map { it.id }.toSet()
+    val fullMemberIds = state.seriesDtoIds.map(StableIds::series)
+    LaunchedEffect(fullMemberIds) { selected = selected.intersect(fullMemberIds.toSet()) }
+    val finishBatch: (Set<Int>) -> Unit = { failed ->
+        selected = failed
+        if (failed.isEmpty()) selectionMode = null
     }
     val exitSelection: () -> Unit = {
-        selecting = false
+        selectionMode = null
         selected = emptySet()
     }
-    val onSelectedRemove: () -> Unit = {
-        viewModel.removeSeries(selected) { ok ->
-            if (!ok) removedIds = removedIds + selected
+    LaunchedEffect(collection.id) { exitSelection() }
+    LaunchedEffect(state.hasSession, offline, batchState.isRunning) {
+        if ((!state.hasSession || offline) && !batchState.isRunning &&
+            selectionMode == CollectionSelectionMode.Batch
+        ) {
             exitSelection()
+        }
+    }
+    LaunchedEffect(state.isAdmin, batchState.isRunning) {
+        if (!state.isAdmin && !batchState.isRunning && selectionMode != null) exitSelection()
+    }
+    val toggleSelectAll: () -> Unit = {
+        if (!state.memberRemovalRunning && !batchState.isRunning) {
+            selected = if (fullMemberIds.isNotEmpty() && selected == fullMemberIds.toSet()) {
+                emptySet()
+            } else {
+                fullMemberIds.toSet()
+            }
+        }
+    }
+    val toggleSelected: (Int) -> Unit = { id ->
+        if (!state.memberRemovalRunning && !batchState.isRunning) {
+            selected = if (id in selected) selected - id else selected + id
+        }
+    }
+    val onSelectedMarkRead: (Boolean) -> Unit = { read ->
+        val started = viewModel.markSelectedSeries(selected, read, finishBatch)
+        if (!started) scope.launch { notifyFailure(if (read) markReadLabel else markUnreadLabel) }
+    }
+    val onSelectedDownload: () -> Unit = {
+        val started = viewModel.downloadSelectedSeries(selected, finishBatch)
+        if (!started) scope.launch { notifyFailure(addToDownloadQueueLabel) }
+    }
+    val onSelectedAddToCollection: () -> Unit = {
+        if (selected.isNotEmpty()) {
+            viewModel.ensureCollectionsLoaded()
+            addToCollectionOpen = true
+        }
+    }
+    val onSelectedRemove: () -> Unit = {
+        val ids = selected
+        val started = viewModel.removeSelectedSeries(ids) { ok ->
+            if (ok) exitSelection()
+        }
+        if (!started) {
+            scope.launch { notifyFailure(removeFromCollectionLabel) }
         }
     }
 
@@ -199,18 +237,57 @@ fun CollectionDetailScreen(
         // Pinned to the page bottom: the series grid is long, and the inline row scrolled away with
         // it, forcing the user back to the top to act on the selection they had just made.
         bottomBar = {
-            if (selecting) {
-                SelectionToolbar(
+            when (selectionMode) {
+                CollectionSelectionMode.Batch -> BatchSelectionToolbar(
                     selectedCount = selected.size,
-                    totalCount = series.size,
+                    totalCount = fullMemberIds.size,
+                    operationState = batchState,
+                    addToListLabel = stringResource(R.string.menu_add_to_collection),
                     onSelectAll = toggleSelectAll,
                     onMarkRead = { onSelectedMarkRead(true) },
                     onMarkUnread = { onSelectedMarkRead(false) },
+                    onAddToList = onSelectedAddToCollection,
+                    onEditMetadata = { if (selected.isNotEmpty()) batchEditOpen = true },
+                    onKomfMatch = if (state.komfAvailable) {
+                        {
+                            val started = viewModel.matchSelectedWithKomf(selected, finishBatch)
+                            if (!started) scope.launch { notifyFailure(komfMatchLabel) }
+                        }
+                    } else {
+                        null
+                    },
+                    onDeleteFiles = if (state.isAdmin) {
+                        { if (selected.isNotEmpty()) batchDeleteOpen = true }
+                    } else {
+                        null
+                    },
                     onDownload = onSelectedDownload,
-                    onAddToReadList = onSelectedAddToReadList,
-                    onDelete = onSelectedRemove,
-                    onDone = exitSelection,
+                    onCancel = exitSelection,
                 )
+
+                CollectionSelectionMode.Members -> Column {
+                    if (state.memberRemovalRunning) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    SelectionToolbar(
+                        selectedCount = selected.size,
+                        totalCount = fullMemberIds.size,
+                        onSelectAll = toggleSelectAll,
+                        onMarkRead = {},
+                        onMarkUnread = {},
+                        onDownload = {},
+                        onAddToReadList = {},
+                        onDelete = onSelectedRemove,
+                        onDone = { if (!state.memberRemovalRunning) exitSelection() },
+                        showMarkActions = false,
+                        showDownload = false,
+                        showAddToReadList = false,
+                        disableDeleteWhenAllSelected = true,
+                        deleteLabel = stringResource(R.string.list_batch_remove_from_collection),
+                    )
+                }
+
+                null -> Unit
             }
         },
         // Keep the page under the status bar: the Scaffold inset would clip every scroller at the
@@ -323,24 +400,25 @@ fun CollectionDetailScreen(
                             ),
                     ) {
                         SeriesToolbar(
-                            selectionMode = selecting,
+                            selectionMode = selectionMode,
+                            canBatch = state.isAdmin && state.hasSession && !offline,
+                            canManageMembers = state.isAdmin,
                             options = options,
                             layout = layout,
                             onLayoutChange = { setLayout(it) },
                             onOpenOptions = { optionsOpen = true },
                             onApplyPreset = { options = it.options },
-                            onStartSelecting = { selecting = true },
+                            onStartBatch = { selectionMode = CollectionSelectionMode.Batch },
+                            onStartManagingMembers = { selectionMode = CollectionSelectionMode.Members },
                         )
                         SeriesContent(
                             series = series,
                             loading = state.loading,
                             layout = layout,
-                            selecting = selecting,
+                            selecting = selectionMode != null,
                             selected = selected,
                             onOpenSeries = onOpenSeries,
-                            onToggleSelect = { id ->
-                                selected = if (id in selected) selected - id else selected + id
-                            },
+                            onToggleSelect = toggleSelected,
                         )
                         if (state.loadingMore) {
                             Row(
@@ -373,24 +451,25 @@ fun CollectionDetailScreen(
                     }
                     Spacer(Modifier.height(8.dp))
                     SeriesToolbar(
-                        selectionMode = selecting,
+                        selectionMode = selectionMode,
+                        canBatch = state.isAdmin && state.hasSession && !offline,
+                        canManageMembers = state.isAdmin,
                         options = options,
                         layout = layout,
                         onLayoutChange = { setLayout(it) },
                         onOpenOptions = { optionsOpen = true },
                         onApplyPreset = { options = it.options },
-                        onStartSelecting = { selecting = true },
+                        onStartBatch = { selectionMode = CollectionSelectionMode.Batch },
+                        onStartManagingMembers = { selectionMode = CollectionSelectionMode.Members },
                     )
                     SeriesContent(
                         series = series,
                         loading = state.loading,
                         layout = layout,
-                        selecting = selecting,
+                        selecting = selectionMode != null,
                         selected = selected,
                         onOpenSeries = onOpenSeries,
-                        onToggleSelect = { id ->
-                            selected = if (id in selected) selected - id else selected + id
-                        },
+                        onToggleSelect = toggleSelected,
                     )
                     if (state.loadingMore) {
                         Row(
@@ -420,25 +499,54 @@ fun CollectionDetailScreen(
             suggestionCollectionStableId = collection.id,
         )
     }
-    if (addToReadListOpen) {
+    if (addToCollectionOpen) {
         val ids = selected
         AddToListSheet(
-            collections = emptyList(),
-            readLists = readLists ?: emptyList(),
-            selection = ListSelection(seriesIds = ids.toList()),
-            onCreateReadList = viewModel::createReadListEntry,
+            collections = collections ?: emptyList(),
+            readLists = emptyList(),
+            alreadyInIds = viewModel.listsAlreadyContaining(ids),
+            selection = ListSelection(seriesIds = viewModel.selectedSeriesInCollectionOrder(ids)),
+            onCreateCollection = viewModel::createCollectionEntry,
             onSelect = { entry ->
-                viewModel.addSeriesToReadList(entry, ids) { ok ->
-                    if (ok) {
-                        selected = emptySet()
-                        selecting = false
-                    } else {
-                        scope.launch { notifyFailure(addToReadListLabel) }
-                    }
+                val started = viewModel.addSelectedSeriesToCollection(entry, ids) { ok ->
+                    if (ok) finishBatch(emptySet())
                 }
-                addToReadListOpen = false
+                if (!started) scope.launch { notifyFailure(addToCollectionLabel) }
+                addToCollectionOpen = false
             },
-            onDismiss = { addToReadListOpen = false },
+            onDismiss = { addToCollectionOpen = false },
+        )
+    }
+    if (batchEditOpen) {
+        val ids = selected
+        SeriesBatchEditSheet(
+            seriesIds = viewModel.selectedSeriesDtoIds(ids),
+            saving = batchState.isRunning,
+            completedCount = batchState.completedCount,
+            totalCount = if (batchState.isRunning) batchState.totalCount else ids.size,
+            onSave = { body ->
+                val started = viewModel.updateSelectedSeriesMetadata(ids, body) { failed ->
+                    finishBatch(failed)
+                    batchEditOpen = false
+                }
+                if (!started) {
+                    scope.launch { notifyFailure(editMetadataLabel) }
+                    batchEditOpen = false
+                }
+            },
+            onDismiss = { batchEditOpen = false },
+        )
+    }
+    if (batchDeleteOpen) {
+        val ids = selected
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.selection_delete_series_title),
+            message = stringResource(R.string.selection_delete_files_message, ids.size),
+            onConfirm = {
+                val started = viewModel.deleteSelectedSeries(ids, finishBatch)
+                if (!started) scope.launch { notifyFailure(deleteFilesLabel) }
+            },
+            onDismiss = { batchDeleteOpen = false },
         )
     }
     if (editOpen) {
@@ -590,13 +698,16 @@ private fun CollectionHero(
  *  CollectionSeriesListView). */
 @Composable
 private fun SeriesToolbar(
-    selectionMode: Boolean,
+    selectionMode: CollectionSelectionMode?,
+    canBatch: Boolean,
+    canManageMembers: Boolean,
     options: BrowseOptions,
     layout: BrowseLayout,
     onLayoutChange: (BrowseLayout) -> Unit,
     onOpenOptions: () -> Unit,
     onApplyPreset: (com.kmworks.kmreader.data.SavedFilter) -> Unit,
-    onStartSelecting: () -> Unit,
+    onStartBatch: () -> Unit,
+    onStartManagingMembers: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         BrowseFilterChipFlow(
@@ -608,11 +719,19 @@ private fun SeriesToolbar(
             onApplyPreset = onApplyPreset,
             modifier = Modifier.weight(1f),
         )
-        // Hidden while a selection is active: the pinned bar owns the selection actions, and a second
-        // entry here would only re-enter the mode the page is already in.
-        if (!selectionMode) {
-            IconButton(onClick = onStartSelecting) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.lists_select))
+        if (selectionMode == null) {
+            if (canBatch) {
+                IconButton(onClick = onStartBatch) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = stringResource(R.string.lists_select))
+                }
+            }
+            if (canManageMembers) {
+                IconButton(onClick = onStartManagingMembers) {
+                    Icon(
+                        Icons.Outlined.RemoveCircle,
+                        contentDescription = stringResource(R.string.list_batch_edit_members),
+                    )
+                }
             }
         }
     }
@@ -667,6 +786,7 @@ private fun SeriesContent(
                             rowItems.forEach { item ->
                                 SeriesGridCard(
                                     series = item,
+                                    selected = selecting && item.id in selected,
                                     onClick = {
                                         if (selecting) onToggleSelect(item.id) else onOpenSeries(item)
                                     },

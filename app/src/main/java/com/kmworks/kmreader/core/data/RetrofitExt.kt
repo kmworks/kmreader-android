@@ -27,6 +27,27 @@ internal suspend fun Call<*>.awaitSuccess(): Boolean = withContext(Dispatchers.I
     }
 }
 
+/**
+ * Bodyless-action counterpart of [awaitBodyOrThrow]. Batch operations need the actual HTTP/network
+ * failure so their outcome can retain the failed id and surface the first error; a Boolean would
+ * collapse every cause into the same retry state.
+ */
+internal suspend fun Call<*>.awaitSuccessOrThrow() {
+    val response = try {
+        // Unlike blocking execute(), this bridge cancels the actual Retrofit Call when the batch is cancelled.
+        awaitRawResponse()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLog.e("API", "${request().method} ${request().url}", e)
+        throw e
+    }
+    if (!response.isSuccessful) {
+        AppLog.w("API", "HTTP ${response.code()} ${request().method} ${request().url}")
+        throw retrofit2.HttpException(response)
+    }
+}
+
 /** Execute a Retrofit [Call] cooperatively and return the body, or null on HTTP/decode/network error. */
 internal suspend fun <T> Call<T>.awaitBody(): T? {
     return try {

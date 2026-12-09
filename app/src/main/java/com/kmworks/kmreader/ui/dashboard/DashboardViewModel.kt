@@ -8,6 +8,10 @@ import com.kmworks.kmreader.core.api.model.CollectionDto
 import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.api.model.ReadListDto
 import com.kmworks.kmreader.core.data.ActionRepository
+import com.kmworks.kmreader.core.data.BatchOperationController
+import com.kmworks.kmreader.core.data.BatchOperationOutcome
+import com.kmworks.kmreader.core.data.BookBatchActions
+import com.kmworks.kmreader.core.data.SeriesBatchActions
 import com.kmworks.kmreader.ui.lists.ListSelection
 import com.kmworks.kmreader.ui.lists.newCollectionEntry
 import com.kmworks.kmreader.ui.lists.newReadListEntry
@@ -41,16 +45,22 @@ import com.kmworks.kmreader.core.sse.SseEventKind
 import com.kmworks.kmreader.core.sse.SseService
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
+import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.DashboardCardKind
 import com.kmworks.kmreader.data.DashboardSection
 import com.kmworks.kmreader.data.ReadListContinuationUi
 import com.kmworks.kmreader.data.ReadListsInProgressSectionId
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.Series
+import com.kmworks.kmreader.ui.components.completionMessage
+import com.kmworks.kmreader.ui.components.failureMessage
+import com.kmworks.kmreader.ui.components.notificationMessage
 import com.kmworks.kmreader.ui.components.normalizeLibraryScope
 import com.kmworks.kmreader.ui.components.resolveLibraryScopeIds
+import com.kmworks.kmreader.ui.detail.BookBatchMetadataLoadResult
 import com.kmworks.kmreader.ui.detail.BookMetadataDraft
 import com.kmworks.kmreader.ui.detail.SeriesEditValues
+import com.kmworks.kmreader.ui.detail.loadBookBatchMetadata
 import com.kmworks.kmreader.ui.detail.toBookDetailMeta
 import com.kmworks.kmreader.ui.detail.toEditValues
 import com.kmworks.kmreader.ui.detail.toUpdateDto
@@ -65,7 +75,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
@@ -86,6 +99,7 @@ data class DashboardSectionPaging(
     val page: Int = 0,
     val hasMore: Boolean = false,
     val loadingMore: Boolean = false,
+    val total: Long? = null,
 )
 
 /** Items and pagination captured under the same section lock, so an append cannot split the pair. */
@@ -93,11 +107,14 @@ private data class SectionReloadSnapshot(
     val items: List<Any>,
     val page: Int,
     val hasMore: Boolean,
+    val total: Long?,
 )
 
 /** Dashboard sections state; sections == null keeps the sample demo UI. */
 data class DashboardUiState(
     val hasSession: Boolean = false,
+    /** Active instance/cache identity: unlike hasSession, this changes on a direct server A → server B switch. */
+    val contentKey: String? = null,
     val loading: Boolean = false,
     val error: String? = null,
     val sections: List<DashboardSection<out Any>>? = null,
@@ -107,6 +124,9 @@ data class DashboardUiState(
     val continuations: List<ReadListContinuationUi> = emptyList(),
     val collections: List<ListEntry>? = null,
     val readLists: List<ListEntry>? = null,
+    /** Full member ids by stable list id, used to disable only targets containing the entire DTO selection. */
+    val collectionMembers: Map<Int, Set<String>> = emptyMap(),
+    val readListMembers: Map<Int, Set<String>> = emptyMap(),
     /** Whether the card-kind menu is shown next to section titles (persisted in the settings screen). */
     val kindMenuEnabled: Boolean = true,
     /** Explicit card-kind choices per section id (persisted in the settings screen). */
@@ -136,6 +156,8 @@ private data class DashboardLayout(
 @HiltViewModel
 class DashboardViewModel @Inject constructor(
     private val actionRepository: ActionRepository,
+    private val bookBatchActions: BookBatchActions,
+    private val seriesBatchActions: SeriesBatchActions,
     private val listRepository: ListRepository,
     private val detailRepository: DetailRepository,
     private val libraryRepository: LibraryRepository,
@@ -156,6 +178,14 @@ class DashboardViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(DashboardUiState())
     val state = _state.asStateFlow()
+
+    /** The section-detail page's one sequential batch owner; the dashboard strips remain single-item only. */
+    private val batchController = BatchOperationController()
+    val batchState = batchController.state
+    val offline = serverReachability.offline
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
 
     /** Sections as produced by the server (not yet trimmed by settings); sections are re-derived on layout changes. */
     private var rawSections: List<DashboardSection<out Any>> = emptyList()
@@ -250,6 +280,7 @@ class DashboardViewModel @Inject constructor(
         _state.update {
             it.copy(
                 hasSession = clients != null,
+                contentKey = clients?.cacheNamespace,
                 loading = false,
                 error = null,
                 sections = null,
@@ -257,6 +288,8 @@ class DashboardViewModel @Inject constructor(
                 continuations = emptyList(),
                 collections = null,
                 readLists = null,
+                collectionMembers = emptyMap(),
+                readListMembers = emptyMap(),
                 libraries = emptyList(),
                 libraryScope = AppSettingsStore.SCOPE_ALL,
             )
@@ -446,7 +479,7 @@ class DashboardViewModel @Inject constructor(
                     } else {
                         // loadingMore resets on purpose: a load-more that was in flight is discarded by the
                         // generation bump above, so keeping its flag would leave a spinner nothing ever clears.
-                        paging[id] = DashboardSectionPaging(page = feed.page, hasMore = feed.hasMore)
+                        paging[id] = DashboardSectionPaging(page = feed.page, hasMore = feed.hasMore, total = feed.total)
                     }
                 }
                 // A section removed meanwhile must not keep a paging entry nothing can page.
@@ -638,6 +671,9 @@ class DashboardViewModel @Inject constructor(
             var pendingAll = false
             var pendingLists = false
             fun drainPending() {
+                // Keep the accumulated set while a slow sequential batch is still producing changes.
+                // The final state transition below drains it once instead of refreshing every 500 ms.
+                if (batchController.state.value.isRunning) return
                 val all = pendingAll
                 val sections = pendingSections.toSet()
                 val lists = pendingLists
@@ -651,6 +687,9 @@ class DashboardViewModel @Inject constructor(
                     revalidateSections(sections)
                     if (lists) refreshLists()
                 }
+            }
+            launch {
+                batchController.state.drop(1).filter { !it.isRunning }.collect { drainPending() }
             }
             contentChangeBus.localChanges
                 .onEach { change ->
@@ -851,6 +890,7 @@ class DashboardViewModel @Inject constructor(
                     it.copy(
                         page = sectionFeeds.getValue(sectionId).page,
                         hasMore = sectionFeeds.getValue(sectionId).hasMore,
+                        total = sectionFeeds.getValue(sectionId).total,
                         loadingMore = false,
                     )
                 }
@@ -987,8 +1027,19 @@ class DashboardViewModel @Inject constructor(
                 if (generation != listsGeneration || !isContentCurrent(clients)) return@launch
                 val readLists = readListDtos.map { dto -> readListEntry(dto) }
                 val collections = collectionDtos?.map { dto -> collectionEntry(dto) }
+                val readListMembers = readLists.zip(readListDtos).associate { (entry, dto) ->
+                    entry.id to dto.bookIds.toSet()
+                }
+                val collectionMembers = collections?.zip(collectionDtos.orEmpty())?.associate { (entry, dto) ->
+                    entry.id to dto.seriesIds.toSet()
+                }
                 _state.update {
-                    it.copy(readLists = readLists, collections = collections ?: it.collections)
+                    it.copy(
+                        readLists = readLists,
+                        collections = collections ?: it.collections,
+                        readListMembers = readListMembers,
+                        collectionMembers = collectionMembers ?: it.collectionMembers,
+                    )
                 }
                 // Both endpoints are the full, unfiltered set the Lists tab caches, so persisting them keeps the
                 // next cold start's first paint in step with what this refresh just showed. smartLists stays
@@ -1012,6 +1063,9 @@ class DashboardViewModel @Inject constructor(
             }
         }
     }
+
+    /** Refresh both picker candidate sets before a batch add; late responses are generation/session guarded. */
+    fun refreshBatchLists() = refreshLists()
 
     /** Swaps the continuation strip in place, adding or removing its placeholder section to match. */
     private fun applyContinuations(continuations: List<ReadListContinuationUi>) {
@@ -1170,12 +1224,12 @@ class DashboardViewModel @Inject constructor(
                         lockFor(id).withLock {
                             if (!isContentCurrent(clients)) {
                                 return@withLock SectionReloadSnapshot(
-                                    previousItems[id].orEmpty(), feed.page, feed.hasMore,
+                                    previousItems[id].orEmpty(), feed.page, feed.hasMore, feed.total,
                                 )
                             }
                             val items = feed.reload(previousItems[id].orEmpty(), keepPages, newQuery = scopeChanged)
                             // append() uses this same lock, so items and page/hasMore stay one snapshot.
-                            SectionReloadSnapshot(items, feed.page, feed.hasMore)
+                            SectionReloadSnapshot(items, feed.page, feed.hasMore, feed.total)
                         }
                     }
                 }.mapValues { it.value.await() }
@@ -1191,7 +1245,7 @@ class DashboardViewModel @Inject constructor(
             val readBooks = sectionItems.getValue("recentlyReadBooks")
             val sectionPaging = SectionFeedIds.associateWith { id ->
                 val reload = sectionReloads.getValue(id)
-                DashboardSectionPaging(page = reload.page, hasMore = reload.hasMore)
+                DashboardSectionPaging(page = reload.page, hasMore = reload.hasMore, total = reload.total)
             }
             // Section order/titles/default card kinds aligned with iOS DashboardSection.allCases and defaultCardKind
             val sections = listOfNotNull(
@@ -1237,6 +1291,12 @@ class DashboardViewModel @Inject constructor(
                     continuations = continuations,
                     collections = collections,
                     readLists = readLists,
+                    collectionMembers = collections.zip(collectionDtos).associate { (entry, dto) ->
+                        entry.id to dto.seriesIds.toSet()
+                    },
+                    readListMembers = readLists.zip(readListDtos).associate { (entry, dto) ->
+                        entry.id to dto.bookIds.toSet()
+                    },
                     libraries = libraries,
                 )
             }
@@ -1258,6 +1318,268 @@ class DashboardViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    /**
+     * Section-detail selection writes always resolve against the loaded feed window, not a separate query.
+     * Besides keeping "select all" honest, iterating the section rows preserves their display order for read lists
+     * and collections. The stable-id selection itself belongs to that page; all network work and progress live here.
+     */
+    fun markSelected(
+        sectionId: String,
+        contentType: BrowseContentType,
+        stableIds: Set<Int>,
+        read: Boolean,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(sectionId, contentType, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(if (read) R.string.book_mark_read else R.string.book_mark_unread),
+            onComplete = onComplete,
+        ) {
+            when (contentType) {
+                BrowseContentType.Books -> bookBatchActions.mark(
+                    targets.map { it.second }, read, batchController,
+                )
+                BrowseContentType.Series -> seriesBatchActions.mark(
+                    targets.map { it.second }, read, batchController,
+                )
+            }
+        }
+    }
+
+    /** File deletion is both presented and enforced as an admin-only operation. */
+    fun deleteSelected(
+        sectionId: String,
+        contentType: BrowseContentType,
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        if (!_state.value.isAdmin) return false
+        val targets = targetsFor(sectionId, contentType, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.selection_delete_files),
+            successMessageRes = when (contentType) {
+                BrowseContentType.Books -> R.string.batch_books_deleted
+                BrowseContentType.Series -> R.string.batch_series_deleted
+            },
+            onComplete = onComplete,
+        ) {
+            when (contentType) {
+                BrowseContentType.Books -> bookBatchActions.deleteFiles(
+                    targets.map { it.second }, batchController,
+                )
+                BrowseContentType.Series -> seriesBatchActions.deleteFiles(
+                    targets.map { it.second }, batchController,
+                )
+            }
+        }
+    }
+
+    fun matchSelectedWithKomf(
+        sectionId: String,
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        if (!_state.value.komfAvailable) return false
+        val targets = targetsFor(sectionId, BrowseContentType.Series, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.komf_match),
+            successMessageRes = R.string.batch_series_komf_queued,
+            onComplete = onComplete,
+        ) {
+            seriesBatchActions.matchWithKomf(
+                targets.map { it.second },
+                batchController,
+                onJobEvent = { _, state ->
+                    state.notificationMessage(context)?.let { _events.tryEmit(it) }
+                },
+            )
+        }
+    }
+
+    /** Selected DTO ids in loaded-row order; dashboard cards themselves are only display projections. */
+    fun selectedBookDtoIds(sectionId: String, stableIds: Set<Int>): List<String> =
+        targetsFor(sectionId, BrowseContentType.Books, stableIds).map { it.second }
+
+    suspend fun loadSelectedBookMetadata(
+        sectionId: String,
+        stableIds: Set<Int>,
+    ): BookBatchMetadataLoadResult = detailRepository.loadBookBatchMetadata(
+        selectedBookDtoIds(sectionId, stableIds),
+    )
+
+    fun selectedSeriesDtoIds(sectionId: String, stableIds: Set<Int>): List<String> =
+        targetsFor(sectionId, BrowseContentType.Series, stableIds).map { it.second }
+
+    /** A list is already-in only when its full membership contains every selected DTO id. */
+    fun listsAlreadyContaining(
+        sectionId: String,
+        contentType: BrowseContentType,
+        stableIds: Set<Int>,
+    ): Set<Int> {
+        val selectedDtoIds = targetsFor(sectionId, contentType, stableIds).map { it.second }.toSet()
+        if (selectedDtoIds.isEmpty()) return emptySet()
+        val members = when (contentType) {
+            BrowseContentType.Books -> _state.value.readListMembers
+            BrowseContentType.Series -> _state.value.collectionMembers
+        }
+        return members.filterValues { it.containsAll(selectedDtoIds) }.keys
+    }
+
+    fun updateSelectedBookMetadata(
+        sectionId: String,
+        stableIds: Set<Int>,
+        bodies: Map<String, JsonObject>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(sectionId, BrowseContentType.Books, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.menu_edit_metadata),
+            successMessageRes = R.string.batch_books_updated,
+            onComplete = onComplete,
+        ) {
+            bookBatchActions.updateMetadata(targets.map { it.second }, bodies, batchController)
+        }
+    }
+
+    fun updateSelectedSeriesMetadata(
+        sectionId: String,
+        stableIds: Set<Int>,
+        body: JsonObject,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val targets = targetsFor(sectionId, BrowseContentType.Series, stableIds)
+        return startBatch(
+            selectedIds = stableIds,
+            targets = targets,
+            actionLabel = context.getString(R.string.menu_edit_metadata),
+            successMessageRes = R.string.batch_series_updated,
+            onComplete = onComplete,
+        ) {
+            seriesBatchActions.updateMetadata(targets.map { it.second }, body, batchController)
+        }
+    }
+
+    /**
+     * One read-modify-write for the whole selection. A failed request returns the complete original selection;
+     * after success only rows without a real DTO mapping remain, since those were never written.
+     */
+    fun addSelectedBooksToReadList(
+        sectionId: String,
+        entry: ListEntry,
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val readListDtoId = detailRepository.readListDtoId(entry.id) ?: return false
+        val targets = targetsFor(sectionId, BrowseContentType.Books, stableIds)
+        if (!_state.value.isAdmin || targets.isEmpty()) return false
+        val scope = sessionScope ?: return false
+        scope.launch {
+            val outcome = batchController.run(listOf(readListDtoId)) {
+                val ok = cancellableCatching {
+                    actionRepository.addBooksToReadList(readListDtoId, targets.map { it.second })
+                }.getOrDefault(false)
+                if (!ok) throw IllegalStateException("Read list membership update failed")
+            }
+            val ok = outcome.failed.isEmpty()
+            if (!ok) {
+                val action = context.getString(R.string.menu_add_to_read_list)
+                _events.emit(context.getString(R.string.common_action_failed_retry, action))
+            } else {
+                refreshLists()
+            }
+            val mappedIds = targets.map { it.first }.toSet()
+            onComplete(if (ok) stableIds - mappedIds else stableIds)
+        }
+        return true
+    }
+
+    /** Collection counterpart of [addSelectedBooksToReadList], in loaded section order. */
+    fun addSelectedSeriesToCollection(
+        sectionId: String,
+        entry: ListEntry,
+        stableIds: Set<Int>,
+        onComplete: (Set<Int>) -> Unit,
+    ): Boolean {
+        val collectionDtoId = detailRepository.collectionDtoId(entry.id) ?: return false
+        val targets = targetsFor(sectionId, BrowseContentType.Series, stableIds)
+        if (!_state.value.isAdmin || targets.isEmpty()) return false
+        val scope = sessionScope ?: return false
+        scope.launch {
+            val outcome = batchController.run(listOf(collectionDtoId)) {
+                val ok = cancellableCatching {
+                    actionRepository.addSeriesToCollection(collectionDtoId, targets.map { it.second })
+                }.getOrDefault(false)
+                if (!ok) throw IllegalStateException("Collection membership update failed")
+            }
+            val ok = outcome.failed.isEmpty()
+            if (!ok) {
+                val action = context.getString(R.string.menu_add_to_collection)
+                _events.emit(context.getString(R.string.common_action_failed_retry, action))
+            } else {
+                refreshLists()
+            }
+            val mappedIds = targets.map { it.first }.toSet()
+            onComplete(if (ok) stableIds - mappedIds else stableIds)
+        }
+        return true
+    }
+
+    /** Loaded-row DTO targets in display order; unknown rows deliberately stay out of the request list. */
+    private fun targetsFor(
+        sectionId: String,
+        contentType: BrowseContentType,
+        stableIds: Set<Int>,
+    ): List<Pair<Int, String>> = when (contentType) {
+        BrowseContentType.Books -> sectionItems(sectionId).mapNotNull { item ->
+            val book = item as? Book ?: return@mapNotNull null
+            if (book.id !in stableIds) return@mapNotNull null
+            detailRepository.bookDtoId(book.id)?.let { book.id to it }
+        }
+        BrowseContentType.Series -> sectionItems(sectionId).mapNotNull { item ->
+            val series = item as? Series ?: return@mapNotNull null
+            if (series.id !in stableIds) return@mapNotNull null
+            detailRepository.seriesDtoId(series.id)?.let { series.id to it }
+        }
+    }
+
+    /** Runs one sequential action and returns only HTTP failures plus ids that could not be mapped at all. */
+    private fun startBatch(
+        selectedIds: Set<Int>,
+        targets: List<Pair<Int, String>>,
+        actionLabel: String,
+        successMessageRes: Int? = null,
+        onComplete: (Set<Int>) -> Unit,
+        operation: suspend () -> BatchOperationOutcome,
+    ): Boolean {
+        if (targets.isEmpty() || !_state.value.isAdmin) return false
+        // A server switch cancels the remaining old-server ids; viewModelScope would outlive that boundary.
+        val scope = sessionScope ?: return false
+        scope.launch {
+            val outcome = operation()
+            val message = if (successMessageRes == null) {
+                outcome.failureMessage(context)?.let { "$actionLabel\n$it" }
+            } else {
+                // One outcome message only: partial failure keeps its diagnostic instead of adding a success count.
+                outcome.completionMessage(context, successMessageRes)
+            }
+            message?.let { _events.emit(it) }
+            val mappedIds = targets.map { it.first }.toSet()
+            val failedDtoIds = outcome.failed.toSet()
+            val failedStableIds = targets.filter { it.second in failedDtoIds }.map { it.first }
+            // Unmapped rows never reached the server, so they stay selected alongside per-item failures.
+            onComplete((selectedIds - mappedIds) + failedStableIds)
+        }
+        return true
     }
 
     /** Mark a book read/unread; the section contents follow from the server, so ContentChangeBus triggers the reload. */
@@ -1340,7 +1662,12 @@ class DashboardViewModel @Inject constructor(
 
     /** Save book metadata edits (only changed fields are submitted); a draft with no changes succeeds immediately. */
     fun saveBookMetadata(stableId: Int, baseTitle: String, draft: BookMetadataDraft, onDone: (Boolean) -> Unit) {
-        val body = draft.toUpdateDto(baseTitle, null)
+        val original = draft.baseline
+        if (original == null) {
+            onDone(false)
+            return
+        }
+        val body = draft.toUpdateDto(baseTitle, original)
         if (body == null) {
             onDone(true)
             return
@@ -1485,7 +1812,9 @@ class DashboardViewModel @Inject constructor(
         onDone: (ListEntry?) -> Unit,
     ) {
         viewModelScope.launch {
-            onDone(newCollectionEntry(listRepository, detailRepository, name, ordered, selection.seriesIds))
+            val entry = newCollectionEntry(listRepository, detailRepository, name, ordered, selection.seriesIds)
+            if (entry != null) refreshLists()
+            onDone(entry)
         }
     }
 
@@ -1498,7 +1827,9 @@ class DashboardViewModel @Inject constructor(
         onDone: (ListEntry?) -> Unit,
     ) {
         viewModelScope.launch {
-            onDone(newReadListEntry(listRepository, detailRepository, name, summary, ordered, selection))
+            val entry = newReadListEntry(listRepository, detailRepository, name, summary, ordered, selection)
+            if (entry != null) refreshLists()
+            onDone(entry)
         }
     }
 

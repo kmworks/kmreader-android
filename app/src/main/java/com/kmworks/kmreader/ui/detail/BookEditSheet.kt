@@ -96,6 +96,8 @@ data class BookMetadataDraft(
     val tagsLocked: Boolean = false,
     val linksLocked: Boolean = false,
     val notableEntitiesLocked: Boolean = false,
+    /** Exact server snapshot that initialized this editor; saves must diff against it, not a newer fetch. */
+    val baseline: BookDetailMeta? = null,
 )
 
 /**
@@ -412,6 +414,7 @@ fun BookEditSheet(
                                 linksLocked = linksLocked,
                                 notableEntities = notableEntities.toList(),
                                 notableEntitiesLocked = notableEntitiesLocked,
+                                baseline = resolvedMeta,
                             ),
                         )
                     },

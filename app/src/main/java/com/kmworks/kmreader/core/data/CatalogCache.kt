@@ -513,16 +513,19 @@ class CatalogCache @Inject constructor(
 
     // ---------------------------------------------------------------- invalidation
 
-    /** Drop one book's row and its list memberships (called after a successful delete). */
-    suspend fun deleteBook(dtoId: String) {
-        val instanceKey = instanceKey() ?: return
+    /**
+     * Drop one book's row and its list memberships after a successful delete. Batch callers pass the
+     * submitting session's namespace so a subsequent account switch cannot delete a same-id new-session row.
+     */
+    suspend fun deleteBook(dtoId: String, cacheNamespace: String? = null) {
+        val instanceKey = cacheNamespace ?: instanceKey() ?: return
         dao.deleteBook(instanceKey, dtoId)
         dao.deleteListRowsForItem(instanceKey, ITEM_KIND_BOOK, dtoId)
     }
 
     /** Drop one series' row and its list memberships. Book rows of the series are left to their own deletes. */
-    suspend fun deleteSeries(dtoId: String) {
-        val instanceKey = instanceKey() ?: return
+    suspend fun deleteSeries(dtoId: String, cacheNamespace: String? = null) {
+        val instanceKey = cacheNamespace ?: instanceKey() ?: return
         dao.deleteSeries(instanceKey, dtoId)
         dao.deleteListRowsForItem(instanceKey, ITEM_KIND_SERIES, dtoId)
     }

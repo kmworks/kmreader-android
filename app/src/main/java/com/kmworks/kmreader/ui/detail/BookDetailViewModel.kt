@@ -323,7 +323,7 @@ class BookDetailViewModel @Inject constructor(
             onDone(false)
             return
         }
-        val body = draft.toUpdateDto(baseTitle, state.meta)
+        val body = draft.toUpdateDto(baseTitle, draft.baseline ?: state.meta)
         if (body == null) {
             onDone(true)
             return
@@ -352,7 +352,7 @@ class BookDetailViewModel @Inject constructor(
             onDone(false)
             return
         }
-        val bookBody = draft.toUpdateDto(baseTitle, state.meta)
+        val bookBody = draft.toUpdateDto(baseTitle, draft.baseline ?: state.meta)
         if (bookBody == null && seriesBody == null) {
             onDone(true)
             return

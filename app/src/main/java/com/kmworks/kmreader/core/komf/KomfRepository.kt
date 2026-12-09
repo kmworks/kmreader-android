@@ -2,16 +2,20 @@ package com.kmworks.kmreader.core.komf
 
 import com.kmworks.kmreader.core.data.LocalApiFactory
 import com.kmworks.kmreader.core.data.awaitBody
+import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.network.awaitRawResponse
 import com.kmworks.kmreader.core.server.ServerProfileStore
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import retrofit2.Call
+import retrofit2.HttpException
 
 /** komf job polling state (mirrors the terminal-state semantics of KomfJobTracker). */
 sealed interface KomfJobState {
@@ -51,8 +55,48 @@ class KomfRepository @Inject constructor(
         )
     )?.executeWithConflictRetry()?.id
 
-    suspend fun match(libraryId: String, seriesId: String): String? =
-        api()?.match(libraryId, seriesId)?.executeWithConflictRetry()?.id
+    suspend fun match(libraryId: String, seriesId: String): String? = try {
+        matchOrThrow(libraryId, seriesId)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Submission variant for batch outcomes: the failed series id and first real HTTP/network error
+     * must survive instead of collapsing to the single-item menu's nullable result.
+     */
+    suspend fun matchOrThrow(
+        libraryId: String,
+        seriesId: String,
+        expectedClients: ApiClients? = null,
+    ): String {
+        val boundApi = expectedClients?.let { LocalApiFactory.create(it, KomfApi::class.java) }
+        val call = (boundApi ?: api())?.match(libraryId, seriesId)
+            ?: throw IllegalStateException("komf is unavailable without an active server session")
+        val first = call.awaitRawResponse()
+        ensureExpectedSession(expectedClients)
+        if (first.isSuccessful) {
+            return first.body()?.id ?: throw IllegalStateException("komf match returned no job")
+        }
+        if (first.code() != HTTP_CONFLICT) throw HttpException(first)
+
+        // A 409 means the integration may have changed state. Reprofile and retry once, exactly
+        // like the single-item path, but preserve the second failure for the batch outcome.
+        reprofileOnce()
+        ensureExpectedSession(expectedClients)
+        val second = call.clone().awaitRawResponse()
+        ensureExpectedSession(expectedClients)
+        if (!second.isSuccessful) throw HttpException(second)
+        return second.body()?.id ?: throw IllegalStateException("komf match returned no job")
+    }
+
+    private fun ensureExpectedSession(expectedClients: ApiClients?) {
+        if (expectedClients != null && sessionManager.clients.value !== expectedClients) {
+            throw IllegalStateException("Active server changed during komf submission")
+        }
+    }
 
     /** reset is not a job: success means done, the caller refreshes directly. */
     suspend fun reset(libraryId: String, seriesId: String): Boolean =
@@ -81,19 +125,26 @@ class KomfRepository @Inject constructor(
         runCatching { serverProfileStore.refresh() }
     }
 
-    suspend fun job(jobId: String): KomfJobDto? = api()?.job(jobId)?.awaitBody()
+    suspend fun job(jobId: String, expectedClients: ApiClients? = null): KomfJobDto? {
+        val boundApi = expectedClients?.let { LocalApiFactory.create(it, KomfApi::class.java) }
+        return (boundApi ?: api())?.job(jobId)?.awaitBody()
+    }
 
     /**
      * Poll the job state (mirrors KomfJobTracker: 2-second interval, at most 300 polls, exit after
      * 5 consecutive errors).
      * Only state transitions are emitted: starts as Running, ends after Completed / Failed / TimedOut.
      */
-    fun trackJob(jobId: String): Flow<KomfJobState> = flow {
+    fun trackJob(jobId: String, expectedClients: ApiClients? = null): Flow<KomfJobState> = flow {
+        if (expectedClients != null && sessionManager.clients.value !== expectedClients) return@flow
         emit(KomfJobState.Running)
         var consecutiveErrors = 0
         repeat(MAX_POLL_ATTEMPTS) {
             delay(POLL_INTERVAL_MS)
-            val job = job(jobId)
+            // An application-scope tracker outlives the submitting screen. Stop quietly on a server
+            // switch instead of polling the old job id on the new account and publishing old changes.
+            if (expectedClients != null && sessionManager.clients.value !== expectedClients) return@flow
+            val job = job(jobId, expectedClients)
             if (job == null) {
                 consecutiveErrors++
                 if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {

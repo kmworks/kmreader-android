@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Read List / Collection full batch actions and their separate admin member mode. -->
+    <string name="list_batch_edit_members">Edit Members</string>
+    <string name="list_batch_remove_from_read_list">Remove from Read List</string>
+    <string name="list_batch_remove_from_collection">Remove from Collection</string>
+</resources>
