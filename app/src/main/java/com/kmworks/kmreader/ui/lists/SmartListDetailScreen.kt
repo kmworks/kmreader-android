@@ -69,7 +69,6 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
-import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SmartListDetail
 import com.kmworks.kmreader.data.SmartListTarget
@@ -201,7 +200,7 @@ fun SmartListDetailScreen(
         }
     }
     // The panel of the matching type owns its sort vocabulary (a series list defaults to 标题, not 卷号).
-    var options by remember(contentType) { mutableStateOf(defaultBrowseOptions(contentType)) }
+    val options by viewModel.browseOptions.collectAsState()
     val books = state.books ?: emptyList()
     val series = state.series ?: emptyList()
     val loadedIds = if (display.target == SmartListTarget.Book) books.map { it.id } else series.map { it.id }
@@ -393,11 +392,12 @@ fun SmartListDetailScreen(
                     ) {
                         SmartListToolbar(
                             options = options,
+                            loading = state.loading,
                             contentType = contentType,
                             layout = layout,
                             onLayoutChange = { setLayout(it) },
                             onOpenOptions = { optionsOpen = true },
-                            onApplyPreset = { options = it.options },
+                            onApplyPreset = { viewModel.setBrowseOptions(it.options) },
                         )
                         SmartListContent(
                             smartList = display,
@@ -445,11 +445,12 @@ fun SmartListDetailScreen(
                     }
                     SmartListToolbar(
                         options = options,
+                        loading = state.loading,
                         contentType = contentType,
                         layout = layout,
                         onLayoutChange = { setLayout(it) },
                         onOpenOptions = { optionsOpen = true },
-                        onApplyPreset = { options = it.options },
+                        onApplyPreset = { viewModel.setBrowseOptions(it.options) },
                     )
                     SmartListContent(
                         smartList = display,
@@ -560,7 +561,7 @@ fun SmartListDetailScreen(
     if (optionsOpen) {
         BrowseOptionsSheet(
             initialOptions = options,
-            onConfirm = { options = it },
+            onConfirm = { viewModel.setBrowseOptions(it) },
             onDismiss = { optionsOpen = false },
             contentType = contentType,
         )
@@ -847,6 +848,7 @@ private fun SmartListHero(
 @Composable
 private fun SmartListToolbar(
     options: BrowseOptions,
+    loading: Boolean,
     contentType: BrowseContentType,
     layout: BrowseLayout,
     onLayoutChange: (BrowseLayout) -> Unit,
@@ -862,6 +864,7 @@ private fun SmartListToolbar(
             onOpenOptions = onOpenOptions,
             onApplyPreset = onApplyPreset,
             modifier = Modifier.weight(1f),
+            loading = loading,
         )
     }
 }

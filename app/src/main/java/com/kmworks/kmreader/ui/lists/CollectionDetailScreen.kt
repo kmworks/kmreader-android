@@ -71,7 +71,6 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
-import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.CollectionDetail
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.BrowseFilterChipFlow
@@ -127,7 +126,7 @@ fun CollectionDetailScreen(
         "collectionDetail",
         deviceBrowseLayoutDefault(tablet = BrowseLayout.LargeGrid),
     )
-    var options by remember { mutableStateOf(defaultBrowseOptions(BrowseContentType.Series)) }
+    val options by viewModel.options.collectAsState()
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<CollectionSelectionMode?>(null) }
     var selected by remember { mutableStateOf(setOf<Int>()) }
@@ -167,7 +166,9 @@ fun CollectionDetailScreen(
 
     // Failed removal must stay visible: there is deliberately no optimistic removedIds projection.
     val visible = sourceSeries
-    val series = sortCollectionSeries(visible, options)
+    // Real rows already arrive filtered and globally sorted by series/list; only the no-session demo
+    // fallback still needs the approximate local ordering (it has no titleSort/name/timestamps to query).
+    val series = if (state.hasSession) visible else sortCollectionSeries(visible, options)
     // Hero cover: the server has no collection thumbnail endpoint, so reuse the first series' thumbnail.
     val heroHue = visible.firstOrNull()?.hue ?: 210f
 
@@ -408,10 +409,11 @@ fun CollectionDetailScreen(
                             canBatch = state.isAdmin && state.hasSession && !offline,
                             canManageMembers = state.isAdmin,
                             options = options,
+                            loading = state.loading,
                             layout = layout,
                             onLayoutChange = { setLayout(it) },
                             onOpenOptions = { optionsOpen = true },
-                            onApplyPreset = { options = it.options },
+                            onApplyPreset = { viewModel.setOptions(it.options) },
                             onStartBatch = { selectionMode = CollectionSelectionMode.Batch },
                             onStartManagingMembers = { selectionMode = CollectionSelectionMode.Members },
                         )
@@ -459,10 +461,11 @@ fun CollectionDetailScreen(
                         canBatch = state.isAdmin && state.hasSession && !offline,
                         canManageMembers = state.isAdmin,
                         options = options,
+                        loading = state.loading,
                         layout = layout,
                         onLayoutChange = { setLayout(it) },
                         onOpenOptions = { optionsOpen = true },
-                        onApplyPreset = { options = it.options },
+                        onApplyPreset = { viewModel.setOptions(it.options) },
                         onStartBatch = { selectionMode = CollectionSelectionMode.Batch },
                         onStartManagingMembers = { selectionMode = CollectionSelectionMode.Members },
                     )
@@ -497,7 +500,7 @@ fun CollectionDetailScreen(
     if (optionsOpen) {
         BrowseOptionsSheet(
             initialOptions = options,
-            onConfirm = { options = it },
+            onConfirm = { viewModel.setOptions(it) },
             onDismiss = { optionsOpen = false },
             contentType = BrowseContentType.Series,
             suggestionCollectionStableId = collection.id,
@@ -710,6 +713,7 @@ private fun SeriesToolbar(
     canBatch: Boolean,
     canManageMembers: Boolean,
     options: BrowseOptions,
+    loading: Boolean,
     layout: BrowseLayout,
     onLayoutChange: (BrowseLayout) -> Unit,
     onOpenOptions: () -> Unit,
@@ -726,6 +730,7 @@ private fun SeriesToolbar(
             onOpenOptions = onOpenOptions,
             onApplyPreset = onApplyPreset,
             modifier = Modifier.weight(1f),
+            loading = loading,
         )
         if (selectionMode == null) {
             if (canBatch) {

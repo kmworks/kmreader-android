@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -507,9 +508,9 @@ private fun BatchMoreActions(
 
 /**
  * Material DropdownMenu owns a platform popup whose fallback above-anchor position ignores the gap
- * adjustment on some devices. This popup is positioned from the anchor geometry directly: BottomEnd
- * puts its bottom at the button bottom, and shifting by the button height puts that bottom exactly
- * at the button top — no theme/window-dependent vertical margin.
+ * adjustment on some devices. This popup positions itself directly above the anchor and reserves an
+ * 16dp gap from the button and screen edge, so the destructive action never sits against system UI.
+ * Width/height caps keep the whole sheet inside the current window instead of clipping its rounded corners.
  */
 @Composable
 private fun BatchAnchorMenu(
@@ -518,18 +519,31 @@ private fun BatchAnchorMenu(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!expanded) return
-    val anchorHeight = with(LocalDensity.current) { SelectionBarRowHeight.roundToPx() }
+    val density = LocalDensity.current
+    val containerSize = LocalWindowInfo.current.containerSize
+    val anchorHeight = with(density) { SelectionBarRowHeight.roundToPx() }
+    val edgeMarginPx = with(density) { 16.dp.roundToPx() }
+    val maxMenuWidth = minOf(
+        280.dp,
+        with(density) { containerSize.width.toDp() - 16.dp }.coerceAtLeast(180.dp),
+    )
+    val maxMenuHeight = minOf(
+        360.dp,
+        with(density) { containerSize.height.toDp() - 32.dp }.coerceAtLeast(240.dp),
+    )
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Popup(
         alignment = Alignment.BottomEnd,
-        offset = IntOffset(0, -anchorHeight),
+        // Move left by the edge margin and up by anchor height + margin: the menu bottom now floats
+        // above the button with breathing room instead of sharing the toolbar/system-navigation edge.
+        offset = IntOffset(-edgeMarginPx, -(anchorHeight + edgeMarginPx)),
         onDismissRequest = onDismissRequest,
         properties = PopupProperties(focusable = true),
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(min = 180.dp, max = 280.dp)
-                .heightIn(max = 360.dp),
+                .widthIn(min = 180.dp, max = maxMenuWidth)
+                .heightIn(max = maxMenuHeight),
             shape = if (miuix) RoundedCornerShape(16.dp) else MenuDefaults.shape,
             color = if (miuix) {
                 MiuixTheme.colorScheme.surfaceContainer
@@ -537,10 +551,12 @@ private fun BatchAnchorMenu(
                 MaterialTheme.colorScheme.surfaceContainerHighest
             },
             tonalElevation = if (miuix) 0.dp else MenuDefaults.TonalElevation,
-            shadowElevation = 12.dp,
+            shadowElevation = 6.dp,
         ) {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 4.dp),
                 content = content,
             )
         }

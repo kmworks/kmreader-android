@@ -15,15 +15,15 @@ import com.kmworks.kmreader.core.data.ContentChangeKind
 import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.ListRepository
-import com.kmworks.kmreader.core.data.Paged
 import com.kmworks.kmreader.core.data.PagedFeed
 import com.kmworks.kmreader.core.data.PatchOutcome
+import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.SeriesBatchActions
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.data.canRemoveSelectedMembers
+import com.kmworks.kmreader.core.data.leafCondition
 import com.kmworks.kmreader.core.data.observeChanges
 import com.kmworks.kmreader.core.data.toListEntry
-import com.kmworks.kmreader.core.data.toUiSeries
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
@@ -31,6 +31,9 @@ import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.data.SampleData.ListEntry
+import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.completionMessage
 import com.kmworks.kmreader.ui.components.failureMessage
@@ -80,6 +83,7 @@ class CollectionDetailViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sessionManager: SessionManager,
     private val detailRepository: DetailRepository,
+    private val searchRepository: SearchRepository,
     private val actionRepository: ActionRepository,
     private val seriesBatchActions: SeriesBatchActions,
     private val listRepository: ListRepository,
@@ -109,6 +113,9 @@ class CollectionDetailViewModel @Inject constructor(
      *  a forced refresh of the same entry keeps it). */
     private var contentId: Int? = null
     private var currentDtoId: String? = null
+    private val _options = MutableStateFlow(defaultBrowseOptions(BrowseContentType.Series))
+    val options: StateFlow<BrowseOptions> = _options.asStateFlow()
+    private var displayedOptions: BrowseOptions? = null
     /**
      * Member feed. The DTO is resolved on every call, so the fetch reads [currentDtoId] instead of capturing it:
      * a reload of the same collection then keeps the pages already on screen (see [PagedFeed]).
@@ -118,9 +125,13 @@ class CollectionDetailViewModel @Inject constructor(
         identity = { series: Series -> series.id },
         fetch = { page, size ->
             currentDtoId?.let { dtoId ->
-                detailRepository.collectionSeries(dtoId, page = page, size = size)?.let { result ->
-                    Paged(result.items.map { dto -> dto.toUiSeries() }, result.hasMore, result.totalElements)
-                }
+                searchRepository.browseSeriesPage(
+                    libraryIds = null,
+                    options = _options.value,
+                    page = page,
+                    size = size,
+                    extraConditions = listOf(leafCondition("collectionId", "is", dtoId)),
+                )
             }
         },
     )
@@ -173,6 +184,13 @@ class CollectionDetailViewModel @Inject constructor(
         _uiState.update { state ->
             state.copy(series = state.series.orEmpty().map { row -> rows[row.id] ?: row })
         }
+    }
+
+    /** Rebuilds the member query with collectionId still ANDed ahead of every user condition. */
+    fun setOptions(options: BrowseOptions) {
+        if (_options.value == options) return
+        _options.value = options
+        reloadDetail()
     }
 
     private fun reloadDetail() {
@@ -257,6 +275,7 @@ class CollectionDetailViewModel @Inject constructor(
         loadJob?.cancel()
         if (contentId != stableId) {
             val capabilities = _uiState.value.let { it.isAdmin to it.komfAvailable }
+            displayedOptions = null
             _uiState.value = CollectionDetailUiState(
                 hasSession = clients != null,
                 isAdmin = capabilities.first,
@@ -271,7 +290,7 @@ class CollectionDetailViewModel @Inject constructor(
         }
         // A reload of the same collection keeps the rows and the pages it already loaded; the loading flag alone
         // must not blank the grid (that flashed the whole list on every server-side change).
-        val sameContent = contentId == stableId
+        val sameContent = contentId == stableId && displayedOptions == _options.value
         val keepPages = if (sameContent) seriesFeed.page else 0
         val current = if (sameContent) _uiState.value.series.orEmpty() else emptyList()
         _uiState.update { it.copy(hasSession = true, loading = true, error = null) }
@@ -304,6 +323,7 @@ class CollectionDetailViewModel @Inject constructor(
                         lastModifiedDate = collection.lastModifiedDate,
                     )
                 }
+                displayedOptions = _options.value
                 contentId = stableId
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -41,6 +40,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -58,7 +58,11 @@ import androidx.compose.ui.zIndex
 import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassFilterButton
 import com.kmworks.kmreader.ui.components.activeFilterLabels
-import com.kmworks.kmreader.ui.components.libraryScopeIcon
+import com.kmworks.kmreader.ui.components.ActiveFilterChipsRow
+import com.kmworks.kmreader.ui.components.LibraryScopeButton
+import com.kmworks.kmreader.ui.components.QueryLoadingAction
+import com.kmworks.kmreader.ui.components.isLoading
+import com.kmworks.kmreader.ui.components.rememberQueryLoadingController
 import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
@@ -124,10 +128,18 @@ fun DashboardSectionDetailScreen(
     var showPinSheet by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
     val detail by viewModel.state.collectAsStateWithLifecycle()
-    // Follow the live section (the dashboard reloads it); the route's snapshot is the fallback.
-    val liveSection = detail.sections?.firstOrNull { it.id == section.id } ?: section
+    // This More page owns its scope independently of the home dashboard and of the next visit.
+    var detailScope by remember(section.id) { mutableStateOf(detail.libraryScope) }
+    // More-page overlays are independent: only an active overlay replaces the shared native rows.
+    val overlay = detail.sectionOverlays[section.id]
+    @Suppress("UNCHECKED_CAST")
+    val liveSection = if (overlay != null) {
+        (section as DashboardSection<Any>).copy(items = overlay.items)
+    } else {
+        detail.sections?.firstOrNull { it.id == section.id } ?: section
+    }
     val items = liveSection.items
-    val paging = detail.sectionPaging[section.id]
+    val paging = overlay?.paging ?: detail.sectionPaging[section.id]
     val hasMore = paging?.hasMore == true
     val loadingMore = paging?.loadingMore == true
     // The continuations section has no paged feed; its "More" page says so instead of spinning.
@@ -135,14 +147,26 @@ fun DashboardSectionDetailScreen(
     // A dashboard section is either books or series (its id says which, the loaded items confirm it),
     // so its panel — and its default sort vocabulary — is the matching one.
     val sectionContentType = when {
-        items.firstOrNull() is Series -> BrowseContentType.Series
-        items.firstOrNull() is Book -> BrowseContentType.Books
+        liveSection.items.firstOrNull() is Series -> BrowseContentType.Series
+        liveSection.items.firstOrNull() is Book -> BrowseContentType.Books
         section.id.contains("Series", ignoreCase = true) -> BrowseContentType.Series
         else -> BrowseContentType.Books
     }
     // Keyed on the type: the first frame guesses from the section id, and the options must follow
     // that guess when the loaded items confirm (or correct) it.
     var options by remember(sectionContentType) { mutableStateOf(defaultBrowseOptions(sectionContentType)) }
+    val queryLoading = rememberQueryLoadingController(detail.loading)
+    val changeScope: (String) -> Unit = { next ->
+        if (next != detailScope) {
+            queryLoading.action = QueryLoadingAction.Scope
+            detailScope = next
+            viewModel.setSectionLibraryScope(section.id, next)
+        }
+    }
+    DisposableEffect(section.id) {
+        onDispose { viewModel.clearSectionBrowseOverlay(section.id) }
+    }
+    val hasCustomOptions = options != defaultBrowseOptions(sectionContentType) || detailScope != detail.libraryScope
     var menuBook by remember { mutableStateOf<Book?>(null) }
 
     val books = items.filterIsInstance<Book>()
@@ -282,14 +306,16 @@ fun DashboardSectionDetailScreen(
                 actions = {
                     // library scope menu (aligned with LibraryScopeMenu)
                     Box {
-                        GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = barHazeState) {
-                            Crossfade(
-                                targetState = libraryScopeIcon(detail.libraryScope, detail.pinnedIds, detail.libraries.size),
-                                label = "dashboardSectionScopeIcon",
-                            ) { icon ->
-                                Icon(icon, contentDescription = stringResource(R.string.dashboard_library_scope))
-                            }
-                        }
+                        LibraryScopeButton(
+                            scope = detailScope,
+                            pinnedIds = detail.pinnedIds,
+                            libraryCount = detail.libraries.size,
+                            contentDescription = stringResource(R.string.dashboard_library_scope),
+                            loading = queryLoading.isLoading(QueryLoadingAction.Scope, detail.loading || overlay?.loading == true),
+                            hazeState = barHazeState,
+                            onClick = { scopeMenuOpen = true },
+                            crossfadeLabel = "dashboardSectionScopeIcon",
+                        )
                         KmDropdownMenu(
                             expanded = scopeMenuOpen,
                             onDismissRequest = { scopeMenuOpen = false },
@@ -299,11 +325,11 @@ fun DashboardSectionDetailScreen(
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.dashboard_scope_pinned)) },
                                     onClick = {
-                                        viewModel.setScope(AppSettingsStore.SCOPE_PINNED)
+                                        changeScope(AppSettingsStore.SCOPE_PINNED)
                                         scopeMenuOpen = false
                                     },
                                     trailingIcon = {
-                                        if (detail.libraryScope == AppSettingsStore.SCOPE_PINNED) {
+                                        if (detailScope == AppSettingsStore.SCOPE_PINNED) {
                                             Icon(Icons.Filled.Check, contentDescription = null)
                                         }
                                     },
@@ -312,11 +338,11 @@ fun DashboardSectionDetailScreen(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.common_all_libraries)) },
                                 onClick = {
-                                    viewModel.setScope(AppSettingsStore.SCOPE_ALL)
+                                    changeScope(AppSettingsStore.SCOPE_ALL)
                                     scopeMenuOpen = false
                                 },
                                 trailingIcon = {
-                                    if (detail.libraryScope == AppSettingsStore.SCOPE_ALL) {
+                                    if (detailScope == AppSettingsStore.SCOPE_ALL) {
                                         Icon(Icons.Filled.Check, contentDescription = null)
                                     }
                                 },
@@ -326,11 +352,11 @@ fun DashboardSectionDetailScreen(
                                 DropdownMenuItem(
                                     text = { Text(library.name) },
                                     onClick = {
-                                        viewModel.setScope(libraryScope)
+                                        changeScope(libraryScope)
                                         scopeMenuOpen = false
                                     },
                                     trailingIcon = {
-                                        if (detail.libraryScope == libraryScope) {
+                                        if (detailScope == libraryScope) {
                                             Icon(Icons.Filled.Check, contentDescription = null)
                                         }
                                     },
@@ -346,11 +372,14 @@ fun DashboardSectionDetailScreen(
                             )
                         }
                     }
-                    GlassFilterButton(
-                        onClick = { showOptions = true },
-                        hazeState = barHazeState,
-                        activeCount = options.activeFilterLabels(sectionContentType).size,
-                    )
+                    if (!unsupported && section.id != "onDeck") {
+                        GlassFilterButton(
+                            onClick = { showOptions = true },
+                            hazeState = barHazeState,
+                            activeCount = options.activeFilterLabels(sectionContentType).size,
+                            loading = queryLoading.isLoading(QueryLoadingAction.Filter, detail.loading || overlay?.loading == true),
+                        )
+                    }
                     Box {
                         GlassActionButton(
                             onClick = { actionsMenuOpen = true },
@@ -406,6 +435,13 @@ fun DashboardSectionDetailScreen(
                         bottom = 8.dp + selectionBottomReserve,
                     ),
                 ) {
+                    item(key = "active-filter-chips") {
+                        ActiveFilterChipsRow(
+                            options = options,
+                            contentType = sectionContentType,
+                            onOpenOptions = { showOptions = true },
+                        )
+                    }
                     items(books, key = { it.id }) { book ->
                         BookListRow(
                             book = book,
@@ -446,6 +482,13 @@ fun DashboardSectionDetailScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
+                    item(key = "active-filter-chips", span = { GridItemSpan(maxLineSpan) }) {
+                        ActiveFilterChipsRow(
+                            options = options,
+                            contentType = sectionContentType,
+                            onOpenOptions = { showOptions = true },
+                        )
+                    }
                     // horizontal sections degrade to grid cards on this page
                     items(books, key = { it.id }) { book ->
                         BookGridCard(
@@ -474,17 +517,18 @@ fun DashboardSectionDetailScreen(
                 }
             }
             // initial page spinner / error hint (both layouts)
-            if (detail.loading && items.isEmpty()) {
+            if ((detail.loading || overlay?.loading == true) && items.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(modifier = Modifier.size(28.dp))
                 }
             }
             val emptyMessage = when {
                 unsupported -> stringResource(R.string.dashboard_error_pagination_unsupported)
+                items.isEmpty() && hasCustomOptions -> stringResource(R.string.browse_hint_no_results)
                 else -> detail.error
             }
             emptyMessage?.let { message ->
-                if (items.isEmpty() && !detail.loading) {
+                if (items.isEmpty() && detail.loading != true && overlay?.loading != true) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             text = message,
@@ -604,10 +648,14 @@ fun DashboardSectionDetailScreen(
     if (showOptions) {
         BrowseOptionsSheet(
             initialOptions = options,
-            onConfirm = { options = it },
+            onConfirm = {
+                if (it != options) queryLoading.action = QueryLoadingAction.Filter
+                options = it
+                viewModel.setSectionBrowseOptions(section.id, it)
+            },
             onDismiss = { showOptions = false },
             contentType = sectionContentType,
-            suggestionLibraryIds = resolveLibraryScopeIds(detail.libraryScope, detail.pinnedIds),
+            suggestionLibraryIds = resolveLibraryScopeIds(detailScope, detail.pinnedIds),
         )
     }
     // Book long-press menu (aligned with the read group of iOS BookContextMenu: Read / Read Incognito / View Details)
@@ -790,6 +838,7 @@ fun DashboardSectionDetailScreen(
             libraries = detail.libraries,
             pinnedIds = detail.pinnedIds,
             onSave = { ids ->
+                if (ids != detail.pinnedIds) queryLoading.action = QueryLoadingAction.Scope
                 viewModel.setPinnedLibraries(ids)
                 showPinSheet = false
             },

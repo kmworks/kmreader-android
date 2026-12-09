@@ -136,7 +136,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
-import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.AuthorRole
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SeriesStatus
@@ -253,7 +252,7 @@ fun SeriesDetailScreen(
         deviceBrowseLayoutDefault(tablet = BrowseLayout.LargeGrid),
     )
     // Filter state (mirrors BrowseOptions; the real implementation persists per page via AppStorage)
-    var browseOptions by remember { mutableStateOf(defaultBrowseOptions(BrowseContentType.Books)) }
+    val browseOptions by viewModel.bookBrowseOptions.collectAsState()
     // Selection state: null = selection mode off; once on, tapping a book toggles it
     // (mirrors BooksListViewForSeries selection mode)
     var selectedIds by remember { mutableStateOf<Set<Int>?>(null) }
@@ -754,8 +753,9 @@ fun SeriesDetailScreen(
                         item(key = "books-toolbar") {
                             BooksToolbar(
                                 options = browseOptions,
+                                loading = state.loading,
                                 layout = booksLayout,
-                                onOptionsChange = { browseOptions = it },
+                                onOptionsChange = { viewModel.setBookBrowseOptions(it) },
                                 onOpenOptions = { showOptionsSheet = true },
                                 onCycleLayout = { setBooksLayout(booksLayout.next) },
                                 selectionMode = selectedIds != null,
@@ -847,8 +847,9 @@ fun SeriesDetailScreen(
                     }
                     BooksToolbar(
                         options = browseOptions,
+                        loading = state.loading,
                         layout = booksLayout,
-                        onOptionsChange = { browseOptions = it },
+                        onOptionsChange = { viewModel.setBookBrowseOptions(it) },
                         onOpenOptions = { showOptionsSheet = true },
                         onCycleLayout = { setBooksLayout(booksLayout.next) },
                         selectionMode = selectedIds != null,
@@ -904,7 +905,7 @@ fun SeriesDetailScreen(
     if (showOptionsSheet) {
         BrowseOptionsSheet(
             initialOptions = browseOptions,
-            onConfirm = { browseOptions = it },
+            onConfirm = { viewModel.setBookBrowseOptions(it) },
             onDismiss = { showOptionsSheet = false },
             contentType = BrowseContentType.Books,
             suggestionSeriesStableId = series.id,
@@ -1731,6 +1732,7 @@ private fun BooksGrid(
 @Composable
 private fun BooksToolbar(
     options: BrowseOptions,
+    loading: Boolean,
     layout: BrowseLayout,
     onOptionsChange: (BrowseOptions) -> Unit,
     onOpenOptions: () -> Unit,
@@ -1751,6 +1753,7 @@ private fun BooksToolbar(
                 onLayoutChange = { onCycleLayout() },
                 onOpenOptions = onOpenOptions,
                 onApplyPreset = { onOptionsChange(it.options) },
+                loading = loading,
             )
         }
         // Hidden while a selection is active: the pinned bar owns the selection actions, and a second

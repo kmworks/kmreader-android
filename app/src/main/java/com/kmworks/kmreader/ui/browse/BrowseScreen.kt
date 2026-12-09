@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -54,6 +53,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -66,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -98,13 +99,17 @@ import com.kmworks.kmreader.data.defaultSearchOptions
 import com.kmworks.kmreader.data.searchSortFieldsFor
 import com.kmworks.kmreader.ui.components.BookGridCard
 import com.kmworks.kmreader.ui.components.activeFilterLabels
+import com.kmworks.kmreader.ui.components.ActiveFilterChipsRow
 import com.kmworks.kmreader.ui.components.BookListRow
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.ContextMenuItem
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
 import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
-import com.kmworks.kmreader.ui.components.libraryScopeIcon
+import com.kmworks.kmreader.ui.components.LibraryScopeButton
+import com.kmworks.kmreader.ui.components.QueryLoadingAction
+import com.kmworks.kmreader.ui.components.isLoading
+import com.kmworks.kmreader.ui.components.rememberQueryLoadingController
 import com.kmworks.kmreader.ui.components.glassBackdropSource
 import com.kmworks.kmreader.ui.components.hasScrolled
 import dev.chrisbanes.haze.rememberHazeState
@@ -130,6 +135,9 @@ fun BrowseScreen(
     viewModel: BrowseViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    DisposableEffect(viewModel) {
+        onDispose { viewModel.resetBrowseOptions() }
+    }
     var query by remember { mutableStateOf("") }
     // rememberSaveable so the scope chip survives leaving the tab (see LibraryScreen's contentType).
     var scope by rememberSaveable { mutableStateOf(SearchScope.All) }
@@ -165,6 +173,19 @@ fun BrowseScreen(
     // that used to carry the count is gone)
     val filterCount =
         if (filtersEnabled) filterOptions.activeFilterLabels(filterContentType).size else 0
+    val queryLoading = rememberQueryLoadingController(state.loading)
+    val changeLibraryScope: (String) -> Unit = { next ->
+        if (next != state.libraryScope) {
+            queryLoading.action = QueryLoadingAction.Scope
+            viewModel.onLibraryScopeChange(next)
+        }
+    }
+    val changeSearchScope: (SearchScope) -> Unit = { next ->
+        if (next != scope) {
+            queryLoading.action = QueryLoadingAction.Query
+            viewModel.onScopeChange(next)
+        }
+    }
 
     // Same floating frosted bar as the other tab roots (dashboard / library / lists): a stock M3 TopAppBar
     // painted its own surface-coloured strip above the page, which read as a separate band instead of
@@ -185,6 +206,7 @@ fun BrowseScreen(
                 query = query,
                 onQueryChange = {
                     query = it
+                    queryLoading.action = QueryLoadingAction.Query
                     viewModel.onQueryChange(it)
                 },
                 modifier = Modifier
@@ -210,13 +232,14 @@ fun BrowseScreen(
                     onOpenOptions = { showFilterSheet = true },
                     clickable = filtersEnabled,
                     activeFilters = filterCount,
+                    loading = queryLoading.isLoading(QueryLoadingAction.Filter, state.loading),
                 )
                 SearchScope.entries.forEach { s ->
                     FilterChip(
                         selected = s == scope,
                         onClick = {
                             scope = s
-                            viewModel.onScopeChange(s)
+                            changeSearchScope(s)
                         },
                         label = { Text(stringResource(s.labelRes)) },
                         shape = browseChipShape(),
@@ -224,6 +247,16 @@ fun BrowseScreen(
                         border = null,
                     )
                 }
+            }
+            ActiveFilterChipsRow(
+                options = filterOptions,
+                contentType = filterContentType,
+                onOpenOptions = { showFilterSheet = true },
+            )
+            if (state.loading && (queryLoading.action == null || queryLoading.action == QueryLoadingAction.Query)) {
+                // Text/content-type searches use a content-level bar; explicit scope/filter actions
+                // keep their progress on the corresponding icon instead of duplicating it here.
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
             }
             SearchResults(
                 state = state,
@@ -234,7 +267,7 @@ fun BrowseScreen(
                 groupedListState = groupedListState,
                 onShowMore = { target ->
                     scope = target
-                    viewModel.onScopeChange(target)
+                    changeSearchScope(target)
                 },
                 onOpenSeries = onOpenSeries,
                 onOpenBook = onOpenBook,
@@ -249,7 +282,12 @@ fun BrowseScreen(
             if (showFilterSheet && filtersEnabled) {
                 BrowseOptionsSheet(
                     initialOptions = filterOptions,
-                    onConfirm = { options -> viewModel.setBrowseOptions(filterContentType, options) },
+                    onConfirm = { options ->
+                        if (options != filterOptions) {
+                            queryLoading.action = QueryLoadingAction.Filter
+                            viewModel.setBrowseOptions(filterContentType, options)
+                        }
+                    },
                     onDismiss = { showFilterSheet = false },
                     // Each dedicated scope edits its own set: Series edits the series filters, Books the
                     // book filters. Both stay stored while the chip is disabled in the other scopes.
@@ -281,14 +319,16 @@ fun BrowseScreen(
                 }
                 // Same visibility-scope switch as the library/list pages: text button + dropdown
                 Box {
-                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
-                        Crossfade(
-                            targetState = libraryScopeIcon(state.libraryScope, state.pinnedIds, state.libraries.size),
-                            label = "browseScopeIcon",
-                        ) { icon ->
-                            Icon(icon, contentDescription = libraryScopeLabel(state.libraryScope, state.libraries))
-                        }
-                    }
+                    LibraryScopeButton(
+                        scope = state.libraryScope,
+                        pinnedIds = state.pinnedIds,
+                        libraryCount = state.libraries.size,
+                        contentDescription = libraryScopeLabel(state.libraryScope, state.libraries),
+                        loading = queryLoading.isLoading(QueryLoadingAction.Scope, state.loading),
+                        hazeState = hazeState,
+                        onClick = { scopeMenuOpen = true },
+                        crossfadeLabel = "browseScopeIcon",
+                    )
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,
                         onDismissRequest = { scopeMenuOpen = false },
@@ -301,7 +341,7 @@ fun BrowseScreen(
                                     Icon(Icons.Filled.PushPin, contentDescription = null)
                                 },
                                 onClick = {
-                                    viewModel.onLibraryScopeChange(AppSettingsStore.SCOPE_PINNED)
+                                    changeLibraryScope(AppSettingsStore.SCOPE_PINNED)
                                     scopeMenuOpen = false
                                 },
                             )
@@ -309,7 +349,7 @@ fun BrowseScreen(
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.common_all_libraries)) },
                             onClick = {
-                                viewModel.onLibraryScopeChange(AppSettingsStore.SCOPE_ALL)
+                                changeLibraryScope(AppSettingsStore.SCOPE_ALL)
                                 scopeMenuOpen = false
                             },
                         )
@@ -317,9 +357,7 @@ fun BrowseScreen(
                             DropdownMenuItem(
                                 text = { Text(library.name) },
                                 onClick = {
-                                    viewModel.onLibraryScopeChange(
-                                        AppSettingsStore.scopeForLibrary(library.id),
-                                    )
+                                    changeLibraryScope(AppSettingsStore.scopeForLibrary(library.id))
                                     scopeMenuOpen = false
                                 },
                             )
@@ -366,6 +404,7 @@ fun BrowseScreen(
             libraries = state.libraries,
             pinnedIds = state.pinnedIds,
             onSave = { ids ->
+                if (ids != state.pinnedIds) queryLoading.action = QueryLoadingAction.Scope
                 viewModel.setPinnedLibraries(ids)
                 showPinSheet = false
             },
