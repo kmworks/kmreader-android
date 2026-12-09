@@ -12,6 +12,7 @@ sealed interface SseConnectionState {
 enum class SseEventKind {
     Book,
     Series,
+    Bookmark,
     ReadProgress,
     Collection,
     ReadList,
@@ -38,6 +39,7 @@ data class SseEvent(
             name.startsWith("ThumbnailBook") -> SseEventKind.Book
             name.startsWith("ThumbnailSeries") -> SseEventKind.Series
             name.startsWith("Book") -> SseEventKind.Book
+            name.startsWith("EpubBookmark") -> SseEventKind.Bookmark
             name.startsWith("Series") -> SseEventKind.Series
             name.startsWith("ReadProgress") -> SseEventKind.ReadProgress
             name.startsWith("ReadList") -> SseEventKind.ReadList

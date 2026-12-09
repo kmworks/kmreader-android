@@ -17,7 +17,8 @@ enum class ServerFeature(val raw: String) {
     Sessions("sessions"),
     Komf("komf"),
     Trackers("trackers"),
-    UpdateCheck("updateCheck");
+    UpdateCheck("updateCheck"),
+    EpubBookmarks("epubBookmarks");
 
     companion object {
         fun fromRaw(raw: String): ServerFeature? = entries.firstOrNull { it.raw == raw }
