@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.ResponseBody
 import retrofit2.Call
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Headers
 import retrofit2.http.PUT
@@ -89,6 +90,45 @@ data class EpubProgressionDto(
     val locator: EpubLocatorDto = EpubLocatorDto(),
 )
 
+/**
+ * kmrs EPUB bookmark (API v1, capability `epubBookmarks`). The location fields are flattened
+ * on the wire; `modifiedAt` is server-owned and never sent in a PUT body.
+ */
+@Serializable
+data class EpubBookmarkDto(
+    val id: String,
+    val bookId: String = "",
+    val chapterIndex: Int = 0,
+    val chapterHref: String = "",
+    val chapterFraction: Double = 0.0,
+    val totalProgression: Double = 0.0,
+    val chapterTitle: String? = null,
+    val createdAt: String = "",
+    val modifiedAt: String = "",
+)
+
+/** PUT body for a bookmark: the server assigns `modifiedAt` from its own clock. */
+@Serializable
+data class EpubBookmarkLocationDto(
+    val chapterIndex: Int,
+    val chapterHref: String,
+    val chapterFraction: Double,
+    val totalProgression: Double,
+    val chapterTitle: String?,
+    val createdAt: String,
+)
+
+/**
+ * Low-level REST outcome. `Failure` is transient (network, auth, 5xx, throttling) and keeps a
+ * pending local operation; `Rejected` is a permanent 4xx and the queue drops that operation so
+ * it cannot retry forever.
+ */
+sealed interface EpubBookmarkRemoteResult<out T> {
+    data class Success<T>(val value: T) : EpubBookmarkRemoteResult<T>
+    data object Failure : EpubBookmarkRemoteResult<Nothing>
+    data object Rejected : EpubBookmarkRemoteResult<Nothing>
+}
+
 /** Resource stream result (mime from the server Content-Type, encoding only for text types). */
 class EpubResource(
     val data: ByteArray,
@@ -116,6 +156,22 @@ interface EpubApi {
     fun updateProgression(
         @Path("bookId") bookId: String,
         @Body progression: EpubProgressionDto,
+    ): Call<ResponseBody>
+
+    @GET("api/v1/books/{bookId}/bookmarks")
+    fun bookmarks(@Path("bookId") bookId: String): Call<List<EpubBookmarkDto>>
+
+    @PUT("api/v1/books/{bookId}/bookmarks/{bookmarkId}")
+    fun saveBookmark(
+        @Path("bookId") bookId: String,
+        @Path("bookmarkId") bookmarkId: String,
+        @Body location: EpubBookmarkLocationDto,
+    ): Call<EpubBookmarkDto>
+
+    @DELETE("api/v1/books/{bookId}/bookmarks/{bookmarkId}")
+    fun deleteBookmark(
+        @Path("bookId") bookId: String,
+        @Path("bookmarkId") bookmarkId: String,
     ): Call<ResponseBody>
 }
 
@@ -190,6 +246,65 @@ class EpubRepository @Inject constructor(
             api?.updateProgression(bookDtoId, progression)?.execute()?.isSuccessful == true
         }.getOrDefault(false)
     }
+
+    /** Full server bookmark list; any failure leaves the caller's local cache untouched. */
+    suspend fun bookmarks(bookDtoId: String): EpubBookmarkRemoteResult<List<EpubBookmarkDto>> =
+        withContext(Dispatchers.IO) {
+            val call = api?.bookmarks(bookDtoId) ?: return@withContext EpubBookmarkRemoteResult.Failure
+            val response = runCatching { call.execute() }.getOrNull()
+                ?: return@withContext EpubBookmarkRemoteResult.Failure
+            when {
+                response.isSuccessful -> EpubBookmarkRemoteResult.Success(response.body().orEmpty())
+                isPermanentRejection(response.code()) -> EpubBookmarkRemoteResult.Rejected
+                else -> EpubBookmarkRemoteResult.Failure
+            }
+        }
+
+    /** Upsert one bookmark; the response carries the server-owned modifiedAt. */
+    suspend fun saveBookmark(
+        bookDtoId: String,
+        bookmarkId: String,
+        location: EpubBookmarkLocationDto,
+    ): EpubBookmarkRemoteResult<EpubBookmarkDto> = withContext(Dispatchers.IO) {
+        val call = api?.saveBookmark(bookDtoId, bookmarkId, location)
+            ?: return@withContext EpubBookmarkRemoteResult.Failure
+        val response = runCatching { call.execute() }.getOrNull()
+            ?: return@withContext EpubBookmarkRemoteResult.Failure
+        when {
+            response.isSuccessful -> response.body()
+                ?.let { EpubBookmarkRemoteResult.Success(it) }
+                ?: EpubBookmarkRemoteResult.Failure
+
+            isPermanentRejection(response.code()) -> EpubBookmarkRemoteResult.Rejected
+            else -> EpubBookmarkRemoteResult.Failure
+        }
+    }
+
+    /**
+     * Deletes one bookmark. A 404 counts as success: the server already has nothing to remove,
+     * which is exactly the state the pending delete wanted.
+     */
+    suspend fun deleteBookmark(
+        bookDtoId: String,
+        bookmarkId: String,
+    ): EpubBookmarkRemoteResult<Unit> = withContext(Dispatchers.IO) {
+        val call = api?.deleteBookmark(bookDtoId, bookmarkId)
+            ?: return@withContext EpubBookmarkRemoteResult.Failure
+        val response = runCatching { call.execute() }.getOrNull()
+            ?: return@withContext EpubBookmarkRemoteResult.Failure
+        when {
+            response.isSuccessful || response.code() == 404 -> EpubBookmarkRemoteResult.Success(Unit)
+            isPermanentRejection(response.code()) -> EpubBookmarkRemoteResult.Rejected
+            else -> EpubBookmarkRemoteResult.Failure
+        }
+    }
+
+    /**
+     * A bookmark write's permanent failures are the request-shape/permission codes. 401 is left
+     * to the session authenticator, and 408/429 remain retryable.
+     */
+    private fun isPermanentRejection(code: Int): Boolean =
+        code in 400..499 && code != 401 && code != 408 && code != 429
 
     /**
      * Synchronously forward a resource request (called directly on the WebViewClient.shouldInterceptRequest

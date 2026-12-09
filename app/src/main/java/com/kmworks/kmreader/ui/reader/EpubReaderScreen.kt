@@ -165,13 +165,15 @@ import com.kmworks.kmreader.core.epub.epubPositionIndexKey
 import com.kmworks.kmreader.core.epub.resolveEpubBookPages
 import com.kmworks.kmreader.core.epub.resolveEpubChapterTitles
 import com.kmworks.kmreader.core.reader.EpubBookmark
-import com.kmworks.kmreader.core.reader.EpubBookmarkStore
+import com.kmworks.kmreader.core.reader.EpubBookmarkRepository
+import com.kmworks.kmreader.core.reader.EpubBookmarkSse
 import com.kmworks.kmreader.core.reader.EpubOverlayItem
 import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.fonts.FontRepository
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.ReadListReadingService
+import com.kmworks.kmreader.core.sse.SseService
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.CustomFont
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -261,7 +263,8 @@ class EpubReaderViewModel @Inject constructor(
     private val offlineLibrary: OfflineLibrary,
     private val downloadRepository: DownloadRepository,
     private val fontRepository: FontRepository,
-    private val bookmarkStore: EpubBookmarkStore,
+    private val bookmarkRepository: EpubBookmarkRepository,
+    private val sseService: SseService,
     private val appSettings: AppSettingsStore,
     @ApplicationContext private val context: Context,
     private val actionRepository: ActionRepository,
@@ -286,6 +289,9 @@ class EpubReaderViewModel @Inject constructor(
     private val _bookmarks = MutableStateFlow<List<EpubBookmark>>(emptyList())
     val bookmarks: StateFlow<List<EpubBookmark>> = _bookmarks.asStateFlow()
     private var bookmarkJob: Job? = null
+    private var bookmarkSseJob: Job? = null
+    private var bookmarkSyncJob: Job? = null
+    private var bookmarkNamespace: String? = null
 
     private val _searchState = MutableStateFlow(EpubSearchUiState())
     val searchState: StateFlow<EpubSearchUiState> = _searchState.asStateFlow()
@@ -587,11 +593,20 @@ class EpubReaderViewModel @Inject constructor(
             resolvedBookPages = null
             currentChapterPage = 0
             _positionStack.value = emptyList()
-            // Bookmarks follow the book DTO id, so a cache rebuild (the Room file is restartable)
-            // never loses them. Re-collected per book: the flow is cheap and always in reading order.
+            // Bookmarks follow the book DTO id and the server account: the same DTO id can exist on
+            // two instances, and kmrs stores bookmarks per user. Local rows remain the immediate
+            // source; the remote list replaces them only after queued writes have been replayed.
             bookmarkJob?.cancel()
-            bookmarkJob = viewModelScope.launch {
-                bookmarkStore.bookmarks(dtoId).collect { _bookmarks.value = it }
+            bookmarkSseJob?.cancel()
+            bookmarkSyncJob?.cancel()
+            val namespace = sessionManager.clients.value?.cacheNamespace
+            bookmarkNamespace = namespace
+            if (namespace == null) {
+                _bookmarks.value = emptyList()
+            } else {
+                bookmarkJob = viewModelScope.launch {
+                    bookmarkRepository.bookmarks(namespace, dtoId).collect { _bookmarks.value = it }
+                }
             }
             // Offline first: a downloaded EPUB carries its own manifest, so the TOC and the
             // reading order survive without the server; the network manifest stays authoritative.
@@ -661,6 +676,7 @@ class EpubReaderViewModel @Inject constructor(
             )
 
             resolveAdjacent(dtoId, readListStableId)
+            startBookmarkSync(dtoId, chapters)
             // Cached page counts first: they feed the whole-book page total for chapters this
             // session has not laid out yet, which is the only way that number is right from the
             // first page rather than after walking the book.
@@ -953,29 +969,84 @@ class EpubReaderViewModel @Inject constructor(
     }
 
     /**
+     * Starts the bookmark invalidation channels for one book. SSE and reconnect gaps only schedule
+     * a full reconciliation; the events carry no location values and are never applied as patches.
+     * Events the cache already reflects are dropped so a local write does not cost a redundant fetch.
+     */
+    private fun startBookmarkSync(dtoId: String, chapters: List<EpubChapter>) {
+        if (incognito) return
+        bookmarkSseJob?.cancel()
+        bookmarkSseJob = viewModelScope.launch {
+            launch {
+                sseService.events.collect { event ->
+                    val update = EpubBookmarkSse.parse(event) ?: return@collect
+                    if (update.bookId != dtoId) return@collect
+                    if (EpubBookmarkSse.alreadyApplied(update, _bookmarks.value)) return@collect
+                    scheduleBookmarkSync(dtoId, chapters)
+                }
+            }
+            launch {
+                sseService.streamGaps.collect { scheduleBookmarkSync(dtoId, chapters) }
+            }
+        }
+        scheduleBookmarkSync(dtoId, chapters)
+    }
+
+    private fun scheduleBookmarkSync(dtoId: String, chapters: List<EpubChapter>) {
+        if (incognito) return
+        val namespace = bookmarkNamespace ?: return
+        if (!bookmarkRepository.supportsRemote(namespace)) return
+        bookmarkSyncJob?.cancel()
+        bookmarkSyncJob = viewModelScope.launch {
+            // A burst of added/changed events should cost one list request, not one per frame.
+            delay(250)
+            bookmarkRepository.sync(namespace, dtoId, chapters)
+        }
+    }
+
+    /**
+     * Resolves a bookmark to the current reading order. The stored index is trusted only when its
+     * href still matches; otherwise the portable href is looked up. Legacy local rows have no href
+     * and therefore keep their index.
+     */
+    fun bookmarkChapterIndex(bookmark: EpubBookmark): Int? {
+        val chapters = _uiState.value.chapters
+        val indexed = chapters.getOrNull(bookmark.chapterIndex)
+        if (indexed != null &&
+            (bookmark.chapterHref.isBlank() || EpubHref.matches(indexed.href, bookmark.chapterHref))
+        ) {
+            return bookmark.chapterIndex
+        }
+        if (bookmark.chapterHref.isBlank()) return null
+        return chapters.indexOfFirst { EpubHref.matches(it.href, bookmark.chapterHref) }
+            .takeIf { it >= 0 }
+    }
+
+    /**
      * Bookmark at the current position, or drop the one already there (the chrome capsule is a
      * toggle, mirroring Koharia's toggleBookmarkAtCurrentLocator).
      *
      * The position is matched to a page, not to the pixel: [currentChapterFraction] moves with
      * every scroll tick, so an exact comparison would never find the bookmark the user just made.
-     * Incognito reading never writes (and never reads a list) — nothing about that session may
-     * survive.
+     * Incognito reading never reads or writes a list — nothing about that session may survive.
      */
     fun toggleBookmark() {
         if (incognito) return
         val dtoId = bookDtoId ?: return
+        val namespace = bookmarkNamespace ?: return
         val state = _uiState.value
         val chapter = state.chapters.getOrNull(state.currentChapterIndex) ?: return
         val fraction = currentChapterFraction
         val existing = _bookmarks.value.firstOrNull { bookmark ->
-            bookmark.chapterIndex == state.currentChapterIndex &&
+            bookmarkChapterIndex(bookmark) == state.currentChapterIndex &&
                 abs(bookmark.chapterFraction - fraction) <= BOOKMARK_MATCH_TOLERANCE
         }
         viewModelScope.launch {
             if (existing != null) {
-                bookmarkStore.delete(dtoId, existing.id)
+                bookmarkRepository.delete(namespace, dtoId, existing.id)
             } else {
-                bookmarkStore.save(
+                bookmarkRepository.save(
+                    namespace,
                     dtoId,
                     EpubBookmark(
                         id = java.util.UUID.randomUUID().toString(),
@@ -984,6 +1055,8 @@ class EpubReaderViewModel @Inject constructor(
                         totalProgression = state.totalProgression,
                         chapterTitle = chapter.title,
                         createdAtMs = System.currentTimeMillis(),
+                        chapterHref = chapter.href,
+                        modifiedAtMs = System.currentTimeMillis(),
                     ),
                 )
             }
@@ -991,8 +1064,10 @@ class EpubReaderViewModel @Inject constructor(
     }
 
     fun deleteBookmark(bookmarkId: String) {
+        if (incognito) return
         val dtoId = bookDtoId ?: return
-        viewModelScope.launch { bookmarkStore.delete(dtoId, bookmarkId) }
+        val namespace = bookmarkNamespace ?: return
+        viewModelScope.launch { bookmarkRepository.delete(namespace, dtoId, bookmarkId) }
     }
 
     /** Consumes the one-shot scroll-restore command. */
@@ -1446,7 +1521,7 @@ private fun RealEpubReader(
     // on screen is one of them — the capsule is a toggle, so the icon reflects that state
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val bookmarkedHere = bookmarks.any { bookmark ->
-        bookmark.chapterIndex == state.currentChapterIndex &&
+        viewModel.bookmarkChapterIndex(bookmark) == state.currentChapterIndex &&
             abs(bookmark.chapterFraction - lastFraction) <= 0.01f
     }
     // Anchor of a jump (in-book link or toc entry), applied once the target chapter's measure
@@ -1571,16 +1646,16 @@ private fun RealEpubReader(
      * recorded so the jump is reversible like every other explicit one.
      */
     fun jumpToBookmark(bookmark: EpubBookmark) {
-        if (bookmark.chapterIndex !in state.chapters.indices) return
+        val chapterIndex = viewModel.bookmarkChapterIndex(bookmark) ?: return
         pendingTextAnchor = null
         pendingTextAnchorChapter = null
         showToc = false
         chromeVisible = false
         quickActionsExpanded = false
-        if (bookmark.chapterIndex != state.currentChapterIndex) {
+        if (chapterIndex != state.currentChapterIndex) {
             pendingScroll = bookmark.chapterFraction
             restorePositioned = false
-            viewModel.goToChapter(bookmark.chapterIndex)
+            viewModel.goToChapter(chapterIndex)
         } else {
             viewModel.recordPositionForReturn()
             webView?.evaluateJavascript(
