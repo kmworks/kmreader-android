@@ -16,13 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
@@ -52,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -84,6 +85,8 @@ import com.kmworks.kmreader.ui.components.ContextMenuItem
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
+import com.kmworks.kmreader.ui.components.DetailTitle
+import com.kmworks.kmreader.ui.components.formatDetailDate
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.SeriesGridCard
 import com.kmworks.kmreader.ui.detail.BookBatchEditSheet
@@ -344,7 +347,6 @@ fun SmartListDetailScreen(
                     }
                 },
             )
-            val hitCount = if (display.target == SmartListTarget.Book) books.size else series.size
             val coverHue = if (display.target == SmartListTarget.Book) {
                 books.firstOrNull()?.hue
             } else {
@@ -371,7 +373,7 @@ fun SmartListDetailScreen(
                     ) {
                         SmartListHero(
                             display,
-                            hitCount,
+                            state.visibility,
                             coverHue,
                             stableId = smartList.id,
                             centered = false,
@@ -433,7 +435,7 @@ fun SmartListDetailScreen(
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                         SmartListHero(
                             display,
-                            hitCount,
+                            state.visibility,
                             coverHue,
                             stableId = smartList.id,
                             centered = true,
@@ -765,18 +767,18 @@ private fun AutoLoadMore(
     }
 }
 
-/** Hero: cover thumbnail + name + target type/hit count + summary, then one
- *  created/updated timestamps line (mirrors SmartListHeroInfoView + DetailTimestampsView). */
+/** Hero: cover + title + target/visibility + full summary + localized timestamps. */
 @Composable
 private fun SmartListHero(
     display: SmartListDetail,
-    hitCount: Int,
+    visibility: String,
     coverHue: Float,
     centered: Boolean,
     stableId: Int? = null,
     createdLabel: String? = null,
     coverVersion: Int = 0,
 ) {
+    val displayLocale = LocalConfiguration.current.locales[0]
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -796,45 +798,38 @@ private fun SmartListHero(
             followThumbnailPreference = true,
         )
         Spacer(Modifier.height(16.dp))
-        Text(
-            text = display.name,
-            style = MaterialTheme.typography.headlineSmall,
+        DetailTitle(title = display.name, centered = centered)
+        val target = stringResource(
+            if (display.target == SmartListTarget.Book) R.string.browse_scope_books else R.string.common_series,
         )
-        Row(
+        val visibilityLabel = when (visibility.uppercase()) {
+            SmartListVisibilityPublic -> stringResource(R.string.smartlist_visibility_public)
+            SmartListVisibilityShared -> stringResource(R.string.smartlist_visibility_shared)
+            else -> null
+        }
+        Text(
+            text = listOfNotNull(target, visibilityLabel).joinToString(" · "),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                if (display.target == SmartListTarget.Book) Icons.AutoMirrored.Outlined.MenuBook
-                else Icons.Outlined.CollectionsBookmark,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = stringResource(
-                    R.string.smartlist_target_meta,
-                    stringResource(if (display.target == SmartListTarget.Book) R.string.common_book else R.string.common_series),
-                    hitCount,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        )
+        display.summary?.takeIf { it.isNotEmpty() }?.let {
+            SelectionContainer {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
         }
-        display.summary?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-        // One timestamps line for both dates: the updated date used to also sit in the meta row
-        // above, which printed "更新于 …" twice on this page.
         val timestamps = listOfNotNull(
-            createdLabel?.takeIf { it.isNotBlank() },
-            display.modifiedLabel.takeIf { it.isNotBlank() },
+            createdLabel?.takeIf { it.isNotBlank() }?.let {
+                stringResource(R.string.lists_created_at, formatDetailDate(it, displayLocale))
+            },
+            display.modifiedLabel.takeIf { it.isNotBlank() }?.let {
+                stringResource(R.string.lists_modified_at, formatDetailDate(it, displayLocale))
+            },
         ).joinToString(" · ")
         if (timestamps.isNotBlank()) {
             Text(

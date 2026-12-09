@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="detail_show_more">Show More</string>
+    <string name="detail_show_less">Show Less</string>
+    <string name="detail_copy_title">Copy title</string>
+    <string name="detail_copied">Copied</string>
+    <string name="detail_summary_from_book">(from Book #%1$s)</string>
+</resources>

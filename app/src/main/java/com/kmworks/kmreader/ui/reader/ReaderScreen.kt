@@ -199,6 +199,7 @@ fun ReaderScreen(
     onVisitSeries: (Book) -> Unit = {},
     onOpenReadList: (Int) -> Unit = {},
     onBrowseFilter: (String) -> Unit = {},
+    onBrowseSeriesFilter: (String) -> Unit = onBrowseFilter,
     /** Hands a book another reader owns (EPUB) to the route; [startAtEnd] opens it on its last page. */
     onOpenBook: (Book, Boolean) -> Unit = { _, _ -> },
     /** The read list the entry book was opened from (null from everywhere else); the session keeps its order. */
@@ -1669,6 +1670,7 @@ fun ReaderScreen(
             onVisitSeries = onVisitSeries,
             onOpenReadList = onOpenReadList,
             onBrowseFilter = onBrowseFilter,
+            onBrowseSeriesFilter = onBrowseSeriesFilter,
         )
     }
     contextMenuPage?.let { current ->

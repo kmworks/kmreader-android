@@ -35,7 +35,6 @@ import com.kmworks.kmreader.data.SampleData.ListEntry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
-import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,6 +57,8 @@ data class BookDetailUiState(
     /** Owning read lists (real data; mapped by Mappers.toListEntry, taps bubble up via
      *  onOpenReadList). */
     val readLists: List<ListEntry> = emptyList(),
+    /** One-shot series collections; ordinary book details only expose read-list membership. */
+    val oneshotCollections: List<ListEntry> = emptyList(),
     /** Whether the current account is an admin (gates the edit/analyze/refresh/delete menus,
      *  mirrors iOS current.isAdmin). */
     val isAdmin: Boolean = false,
@@ -220,8 +221,11 @@ class BookDetailViewModel @Inject constructor(
                 // the combined editing (failure does not block the detail body)
                 seriesDtoId = null
                 var seriesAgeRating: Int? = null
+                var oneshotCollections = emptyList<ListEntry>()
                 val oneshotEditable = if (dto.oneshot) {
                     seriesDtoId = dto.seriesId
+                    // OneShotDetailView exposes both the owning series' collections and the book's read lists.
+                    oneshotCollections = detailRepository.seriesCollections(dto.seriesId).map { it.toListEntry() }
                     detailRepository.seriesDetail(dto.seriesId)?.metadata?.let { metadata ->
                         seriesAgeRating = metadata.ageRating
                         metadata.toEditValues()
@@ -237,6 +241,7 @@ class BookDetailViewModel @Inject constructor(
                         thumbnail = detailRepository.bookThumbnailUrl(dto.id),
                         localCoverFile = localCover,
                         readLists = memberships,
+                        oneshotCollections = oneshotCollections,
                         isAdmin = isAdmin,
                         oneshotEditable = oneshotEditable,
                         seriesAgeRating = seriesAgeRating,
@@ -427,35 +432,17 @@ class BookDetailViewModel @Inject constructor(
     }
 }
 
-private fun formatSize(bytes: Long): String = when {
-    bytes >= 1L shl 30 -> String.format(Locale.US, "%.1f GB", bytes / 1073741824.0)
-    else -> String.format(Locale.US, "%.0f MB", bytes / 1048576.0)
-}
-
-/** Komga mediaType (application/x-cbz, application/epub+zip, application/pdf …) → short format
- *  name. */
-private fun formatLabel(mediaType: String): String {
-    val t = mediaType.lowercase(Locale.US)
-    return when {
-        "epub" in t -> "EPUB"
-        "pdf" in t -> "PDF"
-        "cbr" in t || "rar" in t -> "CBR"
-        "cb7" in t || "7z" in t -> "CB7"
-        "cbt" in t || "tar" in t -> "CBT"
-        else -> "CBZ"
-    }
-}
-
 /**
- * Detail/meta snapshot of a book: the server values, without the display-only fallbacks (the
- * release date falls back to the creation date, matching the detail rows). This is also the edit
- * baseline of [BookEditSheet], so a book edited outside its detail page diffs against the real
- * metadata instead of an empty one.
+ * Detail/meta snapshot of a book: the server values, without display-only fallbacks. The nullable
+ * release date stays null when Komga has none (iOS hides that row); created has its own timestamp.
+ * This is also the edit baseline of [BookEditSheet], so a book edited outside its detail page diffs
+ * against the real metadata instead of an empty one.
  */
 internal fun BookDto.toBookDetailMeta(): BookDetailMeta = BookDetailMeta(
-    releaseDate = metadata.releaseDate?.take(10) ?: created.take(10),
-    sizeLabel = formatSize(sizeBytes),
-    format = formatLabel(media.mediaType),
+    releaseDate = metadata.releaseDate?.take(10),
+    // Komga already supplies its display size and iOS shows it verbatim; sizeBytes is not a second formatter.
+    sizeLabel = propertySize,
+    format = media.mediaType.uppercase(),
     filePath = url,
     summary = metadata.summary,
     authors = metadata.authors.map { it.toCreator() },
@@ -480,6 +467,6 @@ internal fun BookDto.toBookDetailMeta(): BookDetailMeta = BookDetailMeta(
         notableEntitiesLock = metadata.notableEntitiesLock,
     ),
     mediaComment = media.comment.ifBlank { null },
-    created = created.take(10),
-    lastModified = lastModified.take(10),
+    created = created,
+    lastModified = lastModified,
 )

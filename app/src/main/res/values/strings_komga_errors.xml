@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- English values mirrored from iOS Localizable.xcstrings. -->
+    <string name="komga_error_1000">File could not be accessed during analysis</string>
+    <string name="komga_error_1001">Media type is not supported</string>
+    <string name="komga_error_1002">Encrypted RAR archives are not supported</string>
+    <string name="komga_error_1003">Solid RAR archives are not supported</string>
+    <string name="komga_error_1004">Multi-Volume RAR archives are not supported</string>
+    <string name="komga_error_1005">Unknown error while analyzing book</string>
+    <string name="komga_error_1006">Book does not contain any page</string>
+    <string name="komga_error_1007">Some entries could not be analyzed</string>
+    <string name="komga_error_1008">Unknown error while getting book\'s entries</string>
+    <string name="komga_error_1009">A read list with that name already exists</string>
+    <string name="komga_error_1015">Error while deserializing ComicRack CBL</string>
+    <string name="komga_error_1016">Directory not accessible or not a directory</string>
+    <string name="komga_error_1017">Cannot scan folder that is part of an existing library</string>
+    <string name="komga_error_1018">File not found</string>
+    <string name="komga_error_1019">Cannot import file that is part of an existing library</string>
+    <string name="komga_error_1020">Book to upgrade does not belong to provided series</string>
+    <string name="komga_error_1021">Destination file already exists</string>
+    <string name="komga_error_1022">Newly imported book could not be scanned</string>
+    <string name="komga_error_1023">Book already present in ReadingList</string>
+    <string name="komga_error_1024">OAuth2 login error: no email attribute</string>
+    <string name="komga_error_1025">OAuth2 login error: no local user exist with that email</string>
+    <string name="komga_error_1026">OpenID Connect login error: email not verified</string>
+    <string name="komga_error_1027">OpenID Connect login error: no email_verified attribute</string>
+    <string name="komga_error_1028">OpenID Connect login error: no email attribute</string>
+    <string name="komga_error_1029">ComicRack CBL does not contain any Book element</string>
+    <string name="komga_error_1030">ComicRack CBL has no Name element</string>
+    <string name="komga_error_1031">ComicRack CBL Book is missing series or number</string>
+    <string name="komga_error_1032">EPUB file has wrong media type</string>
+    <string name="komga_error_1033">Some entries are missing</string>
+    <string name="komga_error_1034">An API key with that comment already exists</string>
+    <string name="komga_error_1035">Error while getting EPUB TOC</string>
+    <string name="komga_error_1036">Error while getting EPUB Landmarks</string>
+    <string name="komga_error_1037">Error while getting EPUB page list</string>
+    <string name="komga_error_1038">Error while getting EPUB divina pages</string>
+    <string name="komga_error_1039">Error while getting EPUB positions</string>
+</resources>

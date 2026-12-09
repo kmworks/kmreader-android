@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="detail_show_more">展开更多</string>
+    <string name="detail_show_less">收起</string>
+    <string name="detail_copy_title">复制标题</string>
+    <string name="detail_copied">已复制</string>
+    <string name="detail_summary_from_book">（来自第 %1$s 册）</string>
+</resources>

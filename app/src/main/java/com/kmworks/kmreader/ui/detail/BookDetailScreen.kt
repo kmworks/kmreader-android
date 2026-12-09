@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -82,6 +83,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -108,10 +110,19 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.AuthorRole
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
-import com.kmworks.kmreader.data.NotableEntityKnownKinds
-import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.ui.components.AgeRatingBadge
+import com.kmworks.kmreader.ui.components.CollapsibleDetailChipFlow
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
+import com.kmworks.kmreader.ui.components.DetailChipItem
+import com.kmworks.kmreader.ui.components.DetailMembershipSection
+import com.kmworks.kmreader.ui.components.DetailTitle
+import com.kmworks.kmreader.ui.components.ExpandableDetailSummary
+import com.kmworks.kmreader.ui.components.KomgaErrorCodeFormatter
+import com.kmworks.kmreader.ui.components.formatDetailDate
+import com.kmworks.kmreader.ui.components.languageDisplayName
+import com.kmworks.kmreader.ui.components.localizedMetadataSorted
+import com.kmworks.kmreader.ui.components.notableEntityGroups
+import com.kmworks.kmreader.ui.components.sortedDetailCreators
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -136,7 +147,6 @@ import com.kmworks.kmreader.ui.components.mediaStatusDetailLabel
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.notableEntityIcon
-import com.kmworks.kmreader.ui.components.MetaChip
 import com.kmworks.kmreader.ui.components.DetailAlternateTitles
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.AppMenuItem
@@ -180,8 +190,11 @@ fun BookDetailScreen(
     onAddToReadList: (Book) -> Unit = {},
     onMenuAction: (BookMenuAction) -> Unit = {},
     onOpenReadList: (Int) -> Unit = {},
+    onOpenCollection: (Int) -> Unit = {},
     onReadIncognito: () -> Unit = {},
     onBrowseFilter: (String) -> Unit = {},
+    /** OneShot publisher/author/genre/tag chips filter Series; notable entities still filter Books. */
+    onBrowseSeriesFilter: ((String) -> Unit)? = null,
 ) {
     BookDetailBody(
         book = book,
@@ -194,8 +207,10 @@ fun BookDetailScreen(
         onAddToReadList = onAddToReadList,
         onMenuAction = onMenuAction,
         onOpenReadList = onOpenReadList,
+        onOpenCollection = onOpenCollection,
         onReadIncognito = onReadIncognito,
         onBrowseFilter = onBrowseFilter,
+        onBrowseSeriesFilter = onBrowseSeriesFilter,
         modifier = modifier,
     )
 }
@@ -215,8 +230,11 @@ internal fun BookDetailBody(
     onAddToReadList: (Book) -> Unit,
     onMenuAction: (BookMenuAction) -> Unit,
     onOpenReadList: (Int) -> Unit = {},
+    onOpenCollection: (Int) -> Unit = {},
     onReadIncognito: () -> Unit = {},
     onBrowseFilter: (String) -> Unit = {},
+    /** OneShot publisher/author/genre/tag chips filter Series; notable entities still filter Books. */
+    onBrowseSeriesFilter: ((String) -> Unit)? = null,
     // True when hosted inside AppModalDialog (ReaderDetailSheet): the Scaffold must be transparent
     // so the dialog's surfaceContainerHigh card shows through (otherwise it paints the page
     // `background` over the card — pure black in the dark theme — and the dialog shows a different
@@ -256,8 +274,7 @@ internal fun BookDetailBody(
         baseBook.progress
     }
     val displayed = baseBook.copy(progress = progress)
-    // Display-only summary fallback (the meta keeps the raw value so the edit sheet starts empty)
-    val summaryFallback = "${displayed.seriesTitle} · ${displayed.title}"
+    val browseSeriesFilter = onBrowseSeriesFilter ?: onBrowseFilter
 
     // The frosted bar floats inside the page box instead of occupying a Scaffold slot, so the page
     // scrolls underneath it and whatever passes under the row is frosted (same as the tab roots).
@@ -493,6 +510,7 @@ internal fun BookDetailBody(
                             centered = true,
                             onOpenSeries = onOpenSeries,
                             onBrowseFilter = onBrowseFilter,
+                            onBrowseSeriesFilter = browseSeriesFilter,
                             seriesMeta = state.oneshotEditable,
                             localCover = state.localCoverFile,
                         )
@@ -532,12 +550,22 @@ internal fun BookDetailBody(
                             BookSecondaryContent(
                                 it,
                                 onBrowseFilter = onBrowseFilter,
+                                onBrowseSeriesFilter = browseSeriesFilter,
                                 seriesMeta = state.oneshotEditable,
-                                summaryFallback = summaryFallback,
                             )
                         }
-                        if (state.readLists.isNotEmpty()) {
-                            BookMembershipChips(
+                        if (!inModal) {
+                            if (displayed.oneshot) {
+                                DetailMembershipSection(
+                                    titleRes = R.string.browse_scope_collections,
+                                    icon = Icons.Outlined.CollectionsBookmark,
+                                    entries = state.oneshotCollections,
+                                    onOpen = onOpenCollection,
+                                )
+                            }
+                            DetailMembershipSection(
+                                titleRes = R.string.browse_scope_readlists,
+                                icon = Icons.AutoMirrored.Filled.ListAlt,
                                 entries = state.readLists,
                                 onOpen = onOpenReadList,
                             )
@@ -567,6 +595,7 @@ internal fun BookDetailBody(
                             centered = true,
                             onOpenSeries = onOpenSeries,
                             onBrowseFilter = onBrowseFilter,
+                            onBrowseSeriesFilter = browseSeriesFilter,
                             seriesMeta = state.oneshotEditable,
                             localCover = state.localCoverFile,
                         )
@@ -595,14 +624,23 @@ internal fun BookDetailBody(
                             BookSecondaryContent(
                                 it,
                                 onBrowseFilter = onBrowseFilter,
+                                onBrowseSeriesFilter = browseSeriesFilter,
                                 seriesMeta = state.oneshotEditable,
-                                summaryFallback = summaryFallback,
                             )
                         }
-                        if (state.readLists.isNotEmpty()) {
-                            BookMembershipChips(
+                        if (!inModal) {
+                            if (displayed.oneshot) {
+                                DetailMembershipSection(
+                                    titleRes = R.string.browse_scope_collections,
+                                    icon = Icons.Outlined.CollectionsBookmark,
+                                    entries = state.oneshotCollections,
+                                    onOpen = onOpenCollection,
+                                )
+                            }
+                            DetailMembershipSection(
+                                titleRes = R.string.browse_scope_readlists,
+                                icon = Icons.AutoMirrored.Filled.ListAlt,
                                 entries = state.readLists,
-                                centered = false,
                                 onOpen = onOpenReadList,
                             )
                         }
@@ -704,6 +742,7 @@ internal fun BookHero(
     centered: Boolean,
     onOpenSeries: () -> Unit,
     onBrowseFilter: (String) -> Unit = {},
+    onBrowseSeriesFilter: (String) -> Unit = onBrowseFilter,
     seriesMeta: SeriesEditValues? = null,
     /** Cover saved with the download; only painted when the server thumbnail is unavailable. */
     localCover: File? = null,
@@ -711,6 +750,7 @@ internal fun BookHero(
     val localCoverUrl = remember(localCover) {
         localCover?.let { Uri.fromFile(it).toString() }
     }
+    val displayLocale = LocalConfiguration.current.locales[0]
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -760,103 +800,67 @@ internal fun BookHero(
             }
             Spacer(Modifier.height(4.dp))
         }
-        Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = book.title,
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            ageRating?.takeIf { it > 0 }?.let { rating ->
-                AgeRatingBadge(rating)
-            }
-        }
+        DetailTitle(
+            title = book.title,
+            centered = centered,
+            trailing = {
+                ageRating?.takeIf { it > 0 }?.let { rating ->
+                    Spacer(Modifier.width(8.dp))
+                    AgeRatingBadge(rating)
+                }
+            },
+        )
         val authors = meta?.authors.orEmpty()
         val publisher = seriesMeta?.publisher?.takeIf { it.isNotBlank() }
         if (authors.isNotEmpty() || publisher != null) {
-            // Mirrors iOS OneShotDetailContentView.creatorItems: the publisher comes first on the
-            // one-shot page, then the authors ordered by role (the role only decides the icon and
-            // ordering, the label shows the name only).
+            // Publisher comes first on OneShot. Ordinary book authors filter Books; all OneShot
+            // creator chips filter Series, matching the different iOS NavDestination cases.
             val creatorChips = buildList {
                 if (publisher != null) {
                     add(
-                        ChipItem(
+                        DetailChipItem(
                             text = publisher,
                             icon = Icons.Outlined.Business,
-                            value = publisher,
-                            filterKind = FILTER_KIND_PUBLISHER,
+                            value = "$FILTER_KIND_PUBLISHER · $publisher",
                         ),
                     )
                 }
-                authors.sortedBy { it.role.ordinal }.forEach { creator ->
+                sortedDetailCreators(authors, displayLocale).forEach { creator ->
                     add(
-                        ChipItem(
+                        DetailChipItem(
                             text = creator.name,
                             icon = creator.role.icon(),
-                            value = creator.name,
+                            value = "$FILTER_KIND_AUTHOR · ${creator.name}",
                         ),
                     )
                 }
             }
-            CollapsibleChipFlow(
+            CollapsibleDetailChipFlow(
                 items = creatorChips,
                 limit = 4,
                 centered = centered,
-                onClick = { item -> onBrowseFilter("${item.filterKind} · ${item.value}") },
-            )
-        }
-        val notableEntities = meta?.notableEntities.orEmpty()
-        if (notableEntities.isNotEmpty()) {
-            // Notable-entity chips (mirrors NotableEntityChipFlows): grouped by kind (known kinds
-            // first, custom ones alphabetically), icons person/person.2/mappin/tag; a tap routes
-            // the three-part "notable · kind · name" to the browse filter
-            val entityChips = notableEntities
-                .sortedWith(
-                    compareBy(
-                        { NotableEntityKnownKinds.indexOf(it.kind).let { i -> if (i < 0) Int.MAX_VALUE else i } },
-                        { it.kind },
-                        { it.name },
-                    ),
-                )
-                .map { entity ->
-                    ChipItem(
-                        text = entity.name,
-                        icon = notableEntityIcon(entity.kind),
-                        value = "${entity.kind} · ${entity.name}",
-                    )
-                }
-            CollapsibleChipFlow(
-                items = entityChips,
-                limit = 6,
-                centered = centered,
-                onClick = { item -> onBrowseFilter("$FILTER_KIND_NOTABLE · ${item.value}") },
+                modifier = Modifier.padding(top = 12.dp),
+                onClick = { item ->
+                    if (seriesMeta != null) onBrowseSeriesFilter(item.value) else onBrowseFilter(item.value)
+                },
             )
         }
         val heroMeta = buildList {
-            if (meta != null) {
+            meta?.releaseDate?.let { releaseDate ->
                 add(
                     Icons.Filled.DateRange to
-                        stringResource(R.string.book_release_date, meta.releaseDate),
+                        stringResource(R.string.book_release_date, releaseDate),
                 )
             }
             if (seriesMeta != null) {
                 // One-shot: the series-side language / reading direction belong to the hero row
                 // group (mirrors OneShotDetailContentView's DetailHeroMetadataGroup)
-                seriesMeta.language.takeIf { it.isNotBlank() }?.let { add(Icons.Filled.Public to it) }
+                seriesMeta.language.takeIf { it.isNotBlank() }?.let {
+                    add(Icons.Filled.Public to languageDisplayName(it, displayLocale))
+                }
                 readingDirectionMeta(seriesMeta.readingDirection)?.let { add(it) }
             }
-            if (meta != null) {
-                meta.isbn?.takeIf { it.isNotBlank() }?.let { add(Icons.Outlined.QrCode to it) }
-            }
-            add(
-                Icons.AutoMirrored.Filled.MenuBook to
-                    pluralStringResource(R.plurals.book_pages, book.pageCount, book.pageCount),
-            )
-            if (meta != null) {
-                add(Icons.Outlined.Storage to meta.sizeLabel)
-                add(Icons.Outlined.Description to meta.format)
-            }
+            meta?.isbn?.takeIf { it.isNotBlank() }?.let { add(Icons.Outlined.QrCode to it) }
         }
         if (centered) {
             // Mirrors DetailHeroMetadataGroup / the series detail: the centered form wraps
@@ -1173,85 +1177,80 @@ private fun ReadingActionButton(book: Book, onRead: () -> Unit) {
     }
 }
 
-/** Right/bottom content: summary, tag chips, media info (mirrors ExpandableSummaryView +
- *  BookMediaInfoSection). [seriesMeta] is non-null only on the one-shot detail and contributes the
- *  genres, the alternate titles and the book links (mirrors iOS OneShotDetailContentView).
- *  [summaryFallback] is shown when the book has no summary: the meta itself stays raw so the edit
- *  sheet never offers a fabricated summary. */
+/** Summary → notable/genre/tag/link flows → alternate titles → media info, mirroring the iOS
+ *  BookDetailContentView and OneShotDetailContentView section order. */
 @Composable
 internal fun BookSecondaryContent(
     meta: BookDetailMeta,
     onBrowseFilter: (String) -> Unit = {},
+    onBrowseSeriesFilter: (String) -> Unit = onBrowseFilter,
     seriesMeta: SeriesEditValues? = null,
-    summaryFallback: String = "",
 ) {
-    Text(
-        text = stringResource(R.string.book_summary),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 20.dp),
-    )
-    Text(
-        text = meta.summary.ifBlank { summaryFallback },
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 8.dp),
-    )
-    val genres = seriesMeta?.genres.orEmpty()
+    val displayLocale = LocalConfiguration.current.locales[0]
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    ExpandableDetailSummary(summary = meta.summary)
+
+    // Notable entities always filter Books, including OneShot. Each kind owns an independent flow.
+    notableEntityGroups(meta.notableEntities, displayLocale).forEach { group ->
+        CollapsibleDetailChipFlow(
+            items = group.entities.map { entity ->
+                DetailChipItem(
+                    text = entity.name,
+                    icon = notableEntityIcon(entity.kind),
+                    value = "$FILTER_KIND_NOTABLE · ${entity.kind} · ${entity.name}",
+                )
+            },
+            limit = 6,
+            modifier = Modifier.padding(top = 12.dp),
+            onClick = { item -> onBrowseFilter(item.value) },
+        )
+    }
+
+    val genres = localizedMetadataSorted(seriesMeta?.genres.orEmpty(), displayLocale)
     if (genres.isNotEmpty()) {
-        // One-shot: genres belong to the owning series (mirrors DetailChipFlow(genreItems))
-        CollapsibleChipFlow(
+        CollapsibleDetailChipFlow(
             items = genres.map { genre ->
-                ChipItem(
+                DetailChipItem(
                     text = genre,
                     icon = Icons.Outlined.TheaterComedy,
-                    value = genre,
-                    filterKind = FILTER_KIND_GENRE,
+                    value = "$FILTER_KIND_GENRE · $genre",
                 )
             },
             limit = 6,
-            centered = false,
-            onClick = { item -> onBrowseFilter("${item.filterKind} · ${item.value}") },
+            modifier = Modifier.padding(top = 12.dp),
+            onClick = { item -> onBrowseSeriesFilter(item.value) },
         )
     }
-    if (meta.tags.isNotEmpty()) {
-        // Tag chips: a tap jumps to the tag-filtered browse view (mirrors
-        // DetailChipFlow(tagItems))
-        CollapsibleChipFlow(
-            items = meta.tags.map { tag ->
-                ChipItem(
+
+    val tags = localizedMetadataSorted(meta.tags, displayLocale)
+    if (tags.isNotEmpty()) {
+        CollapsibleDetailChipFlow(
+            items = tags.map { tag ->
+                DetailChipItem(
                     text = tag,
                     icon = Icons.Outlined.Sell,
-                    value = tag,
-                    filterKind = FILTER_KIND_TAG,
+                    value = "$FILTER_KIND_TAG · $tag",
                 )
             },
             limit = 6,
-            centered = false,
-            onClick = { item -> onBrowseFilter("${item.filterKind} · ${item.value}") },
+            modifier = Modifier.padding(top = 12.dp),
+            onClick = { item ->
+                // OneShot tag values come from the book but navigate to a Series filter on iOS.
+                if (seriesMeta != null) onBrowseSeriesFilter(item.value) else onBrowseFilter(item.value)
+            },
         )
     }
+
     if (meta.links.isNotEmpty()) {
-        // External link chips (mirrors DetailChipFlow(linkItems)): the whole row is not collapsible
-        // on iOS either
-        val uriHandler = LocalUriHandler.current
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            meta.links.forEach { (label, url) ->
-                MetaChip(
-                    text = label,
-                    icon = Icons.Outlined.Link,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    onClick = { runCatching { uriHandler.openUri(url) } },
-                )
-            }
-        }
+        CollapsibleDetailChipFlow(
+            items = meta.links.map { (label, url) ->
+                DetailChipItem(text = label, icon = Icons.Outlined.Link, value = url)
+            },
+            limit = 6,
+            modifier = Modifier.padding(top = 12.dp),
+            onClick = { item -> runCatching { uriHandler.openUri(item.value) } },
+        )
     }
     // One-shot alternate titles (mirrors iOS SeriesAlternateTitlesView). Shared with the series page.
     DetailAlternateTitles(items = seriesMeta?.alternateTitles.orEmpty())
@@ -1266,75 +1265,29 @@ internal fun BookSecondaryContent(
         MetaRow(icon = Icons.Outlined.Storage, text = meta.sizeLabel)
         MetaRow(icon = Icons.Outlined.Folder, text = meta.filePath)
     }
-    meta.mediaComment?.takeIf { it.isNotBlank() }?.let { comment ->
-        // Mirrors iOS BookMediaInfoSection: an orange warning icon with the comment in red
-        Row(
-            modifier = Modifier.padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Outlined.WarningAmber,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = Color(0xFFFFA726),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = comment,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+    val mediaComment = remember(context, meta.mediaComment) {
+        KomgaErrorCodeFormatter.localizedMessage(context, meta.mediaComment)
     }
-}
-
-/** Data of a tappable chip: label, icon, the value reported to the browse filter, and the filter
- *  kind prepended to it ([filterKind] · [value]). */
-private data class ChipItem(
-    val text: String,
-    val icon: ImageVector?,
-    val value: String,
-    val filterKind: String = FILTER_KIND_AUTHOR,
-)
-
-/** Collapsible chip flow: shows the first [limit] items by default, the rest expands in place via
- *  a "+N" chip (mirrors DetailChipFlow). */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CollapsibleChipFlow(
-    items: List<ChipItem>,
-    limit: Int,
-    centered: Boolean = false,
-    onClick: (ChipItem) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val visible = if (expanded) items else items.take(limit)
-    FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(
-            8.dp,
-            if (centered) Alignment.CenterHorizontally else Alignment.Start,
-        ),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        visible.forEach { item ->
-            MetaChip(
-                text = item.text,
-                icon = item.icon,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                onClick = { onClick(item) },
-            )
-        }
-        if (!expanded && items.size > limit) {
-            MetaChip(
-                text = "+${items.size - limit}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                onClick = { expanded = true },
-            )
+    mediaComment?.let { comment ->
+        // Mirrors iOS BookMediaInfoSection: an orange warning icon with the localized comment in red
+        SelectionContainer {
+            Row(
+                modifier = Modifier.padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = Color(0xFFFFA726),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = comment,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }
@@ -1348,10 +1301,13 @@ internal fun DetailTimestamps(
     lastModified: String?,
     centered: Boolean = true,
 ) {
+    val displayLocale = LocalConfiguration.current.locales[0]
     val rows = buildList {
-        created?.take(10)?.let { add(Icons.Outlined.Event to stringResource(R.string.lists_created_at, it)) }
-        lastModified?.take(10)?.let {
-            add(Icons.Outlined.Schedule to stringResource(R.string.lists_modified_at, it))
+        created?.takeIf { it.isNotBlank() }?.let {
+            add(Icons.Outlined.Event to stringResource(R.string.lists_created_at, formatDetailDate(it, displayLocale)))
+        }
+        lastModified?.takeIf { it.isNotBlank() }?.let {
+            add(Icons.Outlined.Schedule to stringResource(R.string.lists_modified_at, formatDetailDate(it, displayLocale)))
         }
     }
     if (rows.isEmpty()) return
@@ -1373,8 +1329,8 @@ internal fun DetailTimestamps(
     }
 }
 
-/** Reading-direction hero row (icon + localized label) of the one-shot page; null when unset or
- *  unknown (mirrors ReadingDirection.fromString.icon / displayName). */
+/** Reading-direction hero row (icon + localized label) of the one-shot page. Blank values are hidden;
+ *  unknown non-empty tokens use iOS ReadingDirection.fromString's LTR fallback. */
 @Composable
 private fun readingDirectionMeta(direction: String): Pair<ImageVector, String>? =
     when (direction.uppercase()) {
@@ -1386,7 +1342,9 @@ private fun readingDirectionMeta(direction: String): Pair<ImageVector, String>? 
         "LEFT_TO_RIGHT" -> Icons.AutoMirrored.Filled.FormatTextdirectionLToR to
             stringResource(R.string.series_direction_ltr)
 
-        else -> null
+        "" -> null
+        else -> Icons.AutoMirrored.Filled.FormatTextdirectionLToR to
+            stringResource(R.string.series_direction_ltr)
     }
 
 /** Medium date of an epoch-millis timestamp (mirrors iOS formattedMediumDate). */
@@ -1395,60 +1353,6 @@ private fun mediumDate(epochMs: Long): String =
         .atZone(ZoneId.systemDefault())
         .toLocalDate()
         .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-
-/** Metadata chip: icon + label, optionally tappable (the shared chip of every page). */
-
-/** Owning read list chips, mirrors BookDetailReadListsView. */
-@Composable
-private fun BookMembershipChips(
-    entries: List<ListEntry>,
-    centered: Boolean = false,
-    onOpen: (Int) -> Unit,
-) {
-    Column(
-        modifier = Modifier.padding(top = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.browse_scope_readlists),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(
-                8.dp,
-                if (centered) Alignment.CenterHorizontally else Alignment.Start,
-            ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            entries.forEach { entry ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.clickable { onOpen(entry.id) },
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ListAlt,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = entry.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 /** Author role icons, mirrors the AuthorRole.icon of SeriesDetailScreen. */
 private fun AuthorRole.icon(): ImageVector = when (this) {
@@ -1483,10 +1387,12 @@ private fun MetaRow(
             )
             Spacer(Modifier.width(8.dp))
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = tint,
-        )
+        SelectionContainer {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = tint,
+            )
+        }
     }
 }

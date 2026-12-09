@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
@@ -62,7 +63,7 @@ fun MetaChip(
                 )
                 Spacer(Modifier.width(6.dp))
             }
-            Text(text = text, style = style, color = color)
+            Text(text = text, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
