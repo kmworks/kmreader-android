@@ -37,8 +37,8 @@ class EpubBookmarkSyncTest {
                 "book" to EpubBookmarkBookState(
                     bookmarks = listOf(bookmark),
                     pending = mapOf(
-                        bookmark.id to EpubBookmarkPending(bookmark = bookmark),
-                        "deleted" to EpubBookmarkPending(deletedAtMs = 123L),
+                        bookmark.id to EpubBookmarkPending(bookmark = bookmark, queuedAtMs = 111L),
+                        "deleted" to EpubBookmarkPending(deletedAtMs = 123L, queuedAtMs = 123L),
                     ),
                     migrated = true,
                 ),
@@ -51,6 +51,7 @@ class EpubBookmarkSyncTest {
 
         assertEquals(document, decoded)
         assertTrue(decoded.books.getValue("book").migrated)
+        assertEquals(111L, decoded.books.getValue("book").pending.getValue("one").queuedAtMs)
     }
 
     @Test
@@ -99,48 +100,59 @@ class EpubBookmarkSyncTest {
     }
 
     @Test
-    fun firstMergeBackfillsHrefAndSkipsRowsTheServerAlreadyHas() {
+    fun firstMergeBackfillsHrefAndKeepsRowsTheServerLacksById() {
         val chapters = listOf(
             EpubChapter(0, "Text/ch1.xhtml", "One"),
             EpubChapter(1, "Text/ch2.xhtml", "Two"),
         )
         val legacy = bookmark(id = "legacy", href = "", index = 0, fraction = 0.5f)
-        val remoteCopy = bookmark(id = "remote", href = "Text/ch1.xhtml", index = 0, fraction = 0.505f)
         val missing = bookmark(id = "missing", href = "", index = 1, fraction = 0.25f)
         val unresolved = bookmark(id = "bad-index", href = "", index = 9, fraction = 0.5f)
+        // Same page as "legacy" but a different id: position alone must not drop it, because a
+        // silently skipped local bookmark is worse than a duplicate the user can delete.
+        val otherDevice = bookmark(id = "other-device", href = "Text/ch1.xhtml", index = 0, fraction = 0.505f)
 
         val uploads = EpubBookmarkMapping.localMissingFromRemote(
             local = listOf(legacy, missing, unresolved),
-            remote = listOf(remoteCopy),
+            remote = listOf(otherDevice),
             chapters = chapters,
         )
 
-        assertEquals(listOf("missing"), uploads.map { it.id })
-        assertEquals("Text/ch2.xhtml", uploads.single().chapterHref)
+        assertEquals(listOf("legacy", "missing"), uploads.map { it.id })
+        assertEquals("Text/ch1.xhtml", uploads[0].chapterHref)
+        assertEquals("Text/ch2.xhtml", uploads[1].chapterHref)
     }
 
     @Test
-    fun sameLocationRequiresSameHrefAndOnePercentTolerance() {
-        val first = bookmark(id = "one", href = "Text/ch1.xhtml", fraction = 0.50f)
-        assertTrue(EpubBookmarkMapping.sameLocation(first, first.copy(id = "two")))
-        assertTrue(
-            EpubBookmarkMapping.sameLocation(
-                first,
-                first.copy(id = "two", chapterFraction = 0.51f),
+    fun firstMergeSkipsIdsTheServerAlreadyHas() {
+        val local = bookmark(id = "one", href = "Text/ch1.xhtml")
+
+        val uploads = EpubBookmarkMapping.localMissingFromRemote(
+            local = listOf(local),
+            remote = listOf(local.copy(chapterTitle = "Server copy")),
+            chapters = emptyList(),
+        )
+
+        assertTrue(uploads.isEmpty())
+    }
+
+    @Test
+    fun putBodyRejectsOversizeHrefAndTruncatesTitlesOnCodePoints() {
+        assertNull(EpubBookmarkMapping.toLocation(bookmark(href = "a".repeat(8193))))
+        requireNotNull(EpubBookmarkMapping.toLocation(bookmark(href = "a".repeat(8192))))
+
+        // Three bytes per character: 4096 is not a multiple of three, so the cap must round down
+        // and never split a code point.
+        val location = requireNotNull(
+            EpubBookmarkMapping.toLocation(
+                bookmark(href = "Text/ch1.xhtml").copy(chapterTitle = "书".repeat(2000)),
             ),
         )
-        assertFalse(
-            EpubBookmarkMapping.sameLocation(
-                first,
-                first.copy(id = "two", chapterFraction = 0.52f),
-            ),
-        )
-        assertFalse(
-            EpubBookmarkMapping.sameLocation(
-                first,
-                first.copy(id = "two", chapterHref = "Text/ch2.xhtml"),
-            ),
-        )
+        val capped = requireNotNull(location.chapterTitle)
+
+        assertTrue(capped.toByteArray(Charsets.UTF_8).size <= 4096)
+        assertTrue(capped.all { it == '书' })
+        assertEquals(1365, capped.length)
     }
 
     @Test
@@ -156,13 +168,46 @@ class EpubBookmarkSyncTest {
         assertEquals("book", parsed.bookId)
         assertEquals("one", parsed.bookmarkId)
         assertEquals(Instant.parse("2026-12-01T04:21:00Z").toEpochMilli(), parsed.modifiedAtMs)
+        assertEquals(EpubBookmarkEventKind.CHANGED, parsed.kind)
         assertEquals(SseEventKind.Bookmark, event.kind)
+        assertEquals(
+            EpubBookmarkEventKind.ADDED,
+            requireNotNull(EpubBookmarkSse.parse(event.copy(name = "EpubBookmarkAdded"))).kind,
+        )
+        assertEquals(
+            EpubBookmarkEventKind.DELETED,
+            requireNotNull(EpubBookmarkSse.parse(event.copy(name = "EpubBookmarkDeleted"))).kind,
+        )
         assertNull(
             EpubBookmarkSse.parse(event.copy(name = "BookChanged")),
         )
         assertNull(
+            EpubBookmarkSse.parse(event.copy(name = "EpubBookmarkRestored")),
+        )
+        assertNull(
             EpubBookmarkSse.parse(event.copy(data = "{")),
         )
+    }
+
+    @Test
+    fun bookmarkEventsAlreadyReflectedInTheCacheNeedNoFetch() {
+        val cached = bookmark(id = "one").copy(modifiedAtMs = 2000L)
+
+        fun event(kind: EpubBookmarkEventKind, id: String = "one", at: Long = 2000L) =
+            EpubBookmarkSseEvent(bookId = "book", bookmarkId = id, modifiedAtMs = at, kind = kind)
+
+        // Our own write echoing back is the common case.
+        assertTrue(EpubBookmarkSse.alreadyApplied(event(EpubBookmarkEventKind.CHANGED), listOf(cached)))
+        assertTrue(EpubBookmarkSse.alreadyApplied(event(EpubBookmarkEventKind.ADDED, at = 1999L), listOf(cached)))
+        // A newer server write must still fetch, and so must an unknown or absent row.
+        assertFalse(EpubBookmarkSse.alreadyApplied(event(EpubBookmarkEventKind.CHANGED, at = 2001L), listOf(cached)))
+        assertFalse(
+            EpubBookmarkSse.alreadyApplied(event(EpubBookmarkEventKind.CHANGED, id = "other"), listOf(cached)),
+        )
+        assertTrue(
+            EpubBookmarkSse.alreadyApplied(event(EpubBookmarkEventKind.DELETED, id = "other"), listOf(cached)),
+        )
+        assertFalse(EpubBookmarkSse.alreadyApplied(event(EpubBookmarkEventKind.DELETED), listOf(cached)))
     }
 
     private fun bookmark(

@@ -11,15 +11,19 @@ import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** Pure mapping/merge rules kept separate so the network-free cases stay unit-testable. */
 internal object EpubBookmarkMapping {
+
+    /** kmrs validates UTF-8 byte counts, not characters. */
+    private const val MAX_HREF_BYTES = 8192
+    private const val MAX_TITLE_BYTES = 4096
 
     fun fromDto(dto: EpubBookmarkDto, nowMs: Long = System.currentTimeMillis()): EpubBookmark {
         val createdAt = parseMillis(dto.createdAt, nowMs)
@@ -35,16 +39,21 @@ internal object EpubBookmarkMapping {
         )
     }
 
-    /** Null means the row cannot be uploaded yet: the server rejects a blank href. */
+    /**
+     * Null when the row cannot be uploaded: the server rejects a blank href and refuses one over
+     * 8 KiB. Requesting it anyway would be a permanent rejection that drops the write.
+     */
     fun toLocation(bookmark: EpubBookmark, nowMs: Long = System.currentTimeMillis()): EpubBookmarkLocationDto? {
         val href = EpubHref.normalize(bookmark.chapterHref)
-        if (href.isEmpty()) return null
+        if (href.isEmpty() || href.utf8Size() > MAX_HREF_BYTES) return null
         return EpubBookmarkLocationDto(
             chapterIndex = bookmark.chapterIndex.coerceAtLeast(0),
             chapterHref = href,
             chapterFraction = bookmark.chapterFraction.toDouble().coerceIn(0.0, 1.0),
             totalProgression = bookmark.totalProgression.toDouble().coerceIn(0.0, 1.0),
-            chapterTitle = bookmark.chapterTitle.takeIf { it.isNotBlank() },
+            chapterTitle = bookmark.chapterTitle
+                .takeIf { it.isNotBlank() }
+                ?.truncateUtf8(MAX_TITLE_BYTES),
             createdAt = Instant.ofEpochMilli(
                 bookmark.createdAtMs.takeIf { it > 0 } ?: nowMs,
             ).toString(),
@@ -52,29 +61,27 @@ internal object EpubBookmarkMapping {
     }
 
     /**
-     * Backfills the href old local rows never stored, then returns only rows the server does not
-     * already have. Matching uses the same id first and a 1%-of-chapter position otherwise, which
-     * is the tolerance the reader already uses to recognise "the bookmark on this page".
+     * The first merge uploads the rows the server does not have yet, backfilling the hrefs that
+     * legacy local rows never stored.
+     *
+     * Matching is by id only. A position match within 1% of a chapter would also skip a bookmark a
+     * user deliberately placed beside a synced one, and a duplicate is easy to delete; a silently
+     * dropped bookmark is not. The row is offered again only once, because seeding is one-shot.
      */
     fun localMissingFromRemote(
         local: List<EpubBookmark>,
         remote: List<EpubBookmark>,
         chapters: List<EpubChapter>,
-    ): List<EpubBookmark> = local.mapNotNull { bookmark ->
-        val href = EpubHref.normalize(
-            bookmark.chapterHref.ifBlank { chapters.getOrNull(bookmark.chapterIndex)?.href.orEmpty() },
-        )
-        if (href.isEmpty()) return@mapNotNull null
-        val backfilled = bookmark.copy(chapterHref = href)
-        backfilled.takeUnless { candidate ->
-            remote.any { existing -> sameLocation(candidate, existing) }
+    ): List<EpubBookmark> {
+        val remoteIds = remote.mapTo(mutableSetOf()) { it.id }
+        return local.mapNotNull { bookmark ->
+            if (bookmark.id in remoteIds) return@mapNotNull null
+            val href = EpubHref.normalize(
+                bookmark.chapterHref.ifBlank { chapters.getOrNull(bookmark.chapterIndex)?.href.orEmpty() },
+            )
+            if (href.isEmpty()) return@mapNotNull null
+            bookmark.copy(chapterHref = href)
         }
-    }
-
-    fun sameLocation(first: EpubBookmark, second: EpubBookmark): Boolean {
-        if (first.id == second.id) return true
-        if (!EpubHref.matches(first.chapterHref, second.chapterHref)) return false
-        return abs(first.chapterFraction - second.chapterFraction) <= POSITION_TOLERANCE
     }
 
     fun parseMillis(value: String, fallback: Long): Long =
@@ -82,7 +89,29 @@ internal object EpubBookmarkMapping {
             ?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
             ?: fallback
 
-    private const val POSITION_TOLERANCE = 0.01f
+    private fun String.utf8Size(): Int = toByteArray(Charsets.UTF_8).size
+
+    /** Truncates on a code-point boundary so a surrogate pair is never split into invalid UTF-8. */
+    private fun String.truncateUtf8(maxBytes: Int): String {
+        if (utf8Size() <= maxBytes) return this
+        var end = 0
+        var bytes = 0
+        while (end < length) {
+            val codePoint = codePointAt(end)
+            val size = codePoint.utf8Size()
+            if (bytes + size > maxBytes) break
+            bytes += size
+            end += Character.charCount(codePoint)
+        }
+        return substring(0, end)
+    }
+
+    private fun Int.utf8Size(): Int = when {
+        this < 0x80 -> 1
+        this < 0x800 -> 2
+        this < 0x10000 -> 3
+        else -> 4
+    }
 }
 
 /**
@@ -91,7 +120,7 @@ internal object EpubBookmarkMapping {
  * The kmrs bookmark API returns one full list per book, so the server is authoritative: a successful
  * fetch replaces a namespace's cache once every local write has been replayed. While offline the
  * cache remains readable and every mutation is queued durably, so an action never has to fail just
- * because the network did. Stock Komga and kmrs before v0.27.6 never enter this path.
+ * because the network does. Stock Komga and kmrs before v0.27.6 never enter this path.
  */
 @Singleton
 class EpubBookmarkRepository @Inject constructor(
@@ -101,8 +130,11 @@ class EpubBookmarkRepository @Inject constructor(
     private val store: EpubBookmarkStore,
 ) {
 
-    /** Serializes remote mutations/syncs; local DataStore writes stay responsive outside it. */
-    private val remoteMutex = Mutex()
+    /**
+     * One lock per book so a sync for one book never blocks a write or sync in another. Without it,
+     * replaying a long queue for one book would hold up the reader of a different book.
+     */
+    private val bookMutexes = ConcurrentHashMap<String, Mutex>()
 
     fun currentCacheNamespace(): String? = sessionManager.clients.value?.cacheNamespace
 
@@ -119,7 +151,7 @@ class EpubBookmarkRepository @Inject constructor(
         val remote = supportsRemote(cacheNamespace)
         store.save(cacheNamespace, bookDtoId, bookmark, queueRemote = remote)
         if (!remote) return
-        remoteMutex.withLock {
+        bookMutex(cacheNamespace, bookDtoId).withLock {
             pushUpsert(cacheNamespace, bookDtoId, bookmark.id)
         }
     }
@@ -129,7 +161,7 @@ class EpubBookmarkRepository @Inject constructor(
         val remote = supportsRemote(cacheNamespace)
         store.delete(cacheNamespace, bookDtoId, bookmarkId, queueRemote = remote)
         if (!remote) return
-        remoteMutex.withLock {
+        bookMutex(cacheNamespace, bookDtoId).withLock {
             pushDelete(cacheNamespace, bookDtoId, bookmarkId)
         }
     }
@@ -138,7 +170,10 @@ class EpubBookmarkRepository @Inject constructor(
      * Full reconciliation for one book:
      * 1. first time only, upload local rows absent from the server (backfilling legacy hrefs);
      * 2. replay the durable queue;
-     * 3. fetch again and replace the cache only when no local write raced the request.
+     * 3. fetch again and replace the cache only when the queue drained completely.
+     *
+     * A failed or rejected replay skips the replacement: the server state does not include our
+     * write yet, so replacing would quietly delete the bookmark the user just made.
      */
     suspend fun sync(
         cacheNamespace: String,
@@ -146,16 +181,19 @@ class EpubBookmarkRepository @Inject constructor(
         chapters: List<EpubChapter>,
     ): Boolean {
         if (!supportsRemote(cacheNamespace)) return false
-        return remoteMutex.withLock {
+        return bookMutex(cacheNamespace, bookDtoId).withLock {
             var snapshot = store.snapshot(cacheNamespace, bookDtoId)
             if (!snapshot.migrated) {
                 val remote = fetchRemote(bookDtoId) ?: return@withLock false
-                val uploads = EpubBookmarkMapping.localMissingFromRemote(
-                    snapshot.bookmarks,
-                    remote,
-                    chapters,
+                store.enqueueUpserts(
+                    cacheNamespace,
+                    bookDtoId,
+                    EpubBookmarkMapping.localMissingFromRemote(
+                        snapshot.bookmarks,
+                        remote,
+                        chapters,
+                    ),
                 )
-                store.enqueueUpserts(cacheNamespace, bookDtoId, uploads)
                 snapshot = store.snapshot(cacheNamespace, bookDtoId)
             }
 
@@ -181,47 +219,57 @@ class EpubBookmarkRepository @Inject constructor(
             EpubBookmarkRemoteResult.Failure -> null
         }
 
-    /** Replays the queue in id order; a transient failure keeps the remaining rows for next time. */
+    /**
+     * Replays the queue in id order. A transient failure keeps every remaining row for next time;
+     * a permanent rejection drops just that intent but still suppresses the replacement, because
+     * the local row it described never reached the server.
+     */
     private suspend fun flushPending(
         cacheNamespace: String,
         bookDtoId: String,
         pending: Map<String, EpubBookmarkPending>,
     ): Boolean {
+        var allAccepted = true
         for (bookmarkId in pending.keys.sorted()) {
+            val sent = pending.getValue(bookmarkId)
             val current = store.snapshot(cacheNamespace, bookDtoId).pending[bookmarkId] ?: continue
-            val bookmark = current.bookmark
+            // A newer intent owns this id now; it is replayed by the next pass.
+            if (current != sent) continue
+
+            val bookmark = sent.bookmark
             if (bookmark != null) {
                 val location = EpubBookmarkMapping.toLocation(bookmark)
                 if (location == null) {
                     // Old local row whose chapter could not be resolved: keep it local rather than
                     // retrying a request the server is guaranteed to reject.
-                    store.clearPendingUpsert(cacheNamespace, bookDtoId, bookmarkId)
+                    store.acknowledge(cacheNamespace, bookDtoId, bookmarkId, sent)
+                    allAccepted = false
                     continue
                 }
                 when (epubRepository.saveBookmark(bookDtoId, bookmarkId, location)) {
-                    is EpubBookmarkRemoteResult.Success -> {
-                        store.clearPendingUpsert(cacheNamespace, bookDtoId, bookmarkId)
-                    }
+                    is EpubBookmarkRemoteResult.Success ->
+                        store.acknowledge(cacheNamespace, bookDtoId, bookmarkId, sent)
                     EpubBookmarkRemoteResult.Rejected -> {
                         AppLog.w(TAG, "bookmark $bookmarkId rejected; dropping queued upsert")
-                        store.clearPendingUpsert(cacheNamespace, bookDtoId, bookmarkId)
+                        store.acknowledge(cacheNamespace, bookDtoId, bookmarkId, sent)
+                        allAccepted = false
                     }
                     EpubBookmarkRemoteResult.Failure -> return false
                 }
             } else {
                 when (epubRepository.deleteBookmark(bookDtoId, bookmarkId)) {
-                    is EpubBookmarkRemoteResult.Success -> {
-                        store.clearPendingDelete(cacheNamespace, bookDtoId, bookmarkId)
-                    }
+                    is EpubBookmarkRemoteResult.Success ->
+                        store.acknowledge(cacheNamespace, bookDtoId, bookmarkId, sent)
                     EpubBookmarkRemoteResult.Rejected -> {
                         AppLog.w(TAG, "bookmark $bookmarkId delete rejected; dropping queued delete")
-                        store.clearPendingDelete(cacheNamespace, bookDtoId, bookmarkId)
+                        store.acknowledge(cacheNamespace, bookDtoId, bookmarkId, sent)
+                        allAccepted = false
                     }
                     EpubBookmarkRemoteResult.Failure -> return false
                 }
             }
         }
-        return true
+        return allAccepted
     }
 
     private suspend fun pushUpsert(
@@ -229,15 +277,15 @@ class EpubBookmarkRepository @Inject constructor(
         bookDtoId: String,
         bookmarkId: String,
     ) {
-        val current = store.snapshot(cacheNamespace, bookDtoId).pending[bookmarkId]?.bookmark
-            ?: return
-        val location = EpubBookmarkMapping.toLocation(current) ?: return
+        val sent = store.snapshot(cacheNamespace, bookDtoId).pending[bookmarkId] ?: return
+        val bookmark = sent.bookmark ?: return
+        val location = EpubBookmarkMapping.toLocation(bookmark) ?: return
         when (epubRepository.saveBookmark(bookDtoId, bookmarkId, location)) {
             is EpubBookmarkRemoteResult.Success ->
-                store.clearPendingUpsert(cacheNamespace, bookDtoId, bookmarkId)
+                store.acknowledge(cacheNamespace, bookDtoId, bookmarkId, sent)
             EpubBookmarkRemoteResult.Rejected -> {
                 AppLog.w(TAG, "bookmark $bookmarkId rejected; dropping queued upsert")
-                store.clearPendingUpsert(cacheNamespace, bookDtoId, bookmarkId)
+                store.acknowledge(cacheNamespace, bookDtoId, bookmarkId, sent)
             }
             EpubBookmarkRemoteResult.Failure -> Unit
         }
@@ -248,18 +296,21 @@ class EpubBookmarkRepository @Inject constructor(
         bookDtoId: String,
         bookmarkId: String,
     ) {
-        val pending = store.snapshot(cacheNamespace, bookDtoId).pending[bookmarkId] ?: return
-        if (pending.bookmark != null) return
+        val sent = store.snapshot(cacheNamespace, bookDtoId).pending[bookmarkId] ?: return
+        if (sent.bookmark != null) return
         when (epubRepository.deleteBookmark(bookDtoId, bookmarkId)) {
             is EpubBookmarkRemoteResult.Success ->
-                store.clearPendingDelete(cacheNamespace, bookDtoId, bookmarkId)
+                store.acknowledge(cacheNamespace, bookDtoId, bookmarkId, sent)
             EpubBookmarkRemoteResult.Rejected -> {
                 AppLog.w(TAG, "bookmark $bookmarkId delete rejected; dropping queued delete")
-                store.clearPendingDelete(cacheNamespace, bookDtoId, bookmarkId)
+                store.acknowledge(cacheNamespace, bookDtoId, bookmarkId, sent)
             }
             EpubBookmarkRemoteResult.Failure -> Unit
         }
     }
+
+    private fun bookMutex(cacheNamespace: String, bookDtoId: String): Mutex =
+        bookMutexes.computeIfAbsent("$cacheNamespace|$bookDtoId") { Mutex() }
 
     private companion object {
         const val TAG = "EpubBookmarkSync"

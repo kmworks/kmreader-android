@@ -51,6 +51,11 @@ data class EpubBookmark(
 internal data class EpubBookmarkPending(
     val bookmark: EpubBookmark? = null,
     val deletedAtMs: Long = 0L,
+    /**
+     * When this intent was queued. Acknowledgments compare the whole entry, so a reply that arrives
+     * after a newer mutation replaced it (even a revert to identical content) clears nothing.
+     */
+    val queuedAtMs: Long = 0L,
 )
 
 /** One server instance's local state for one book. */
@@ -123,7 +128,10 @@ class EpubBookmarkStore @Inject constructor(
         updateBook(cacheNamespace, bookDtoId) { state ->
             val pending = state.pending.toMutableMap()
             if (queueRemote || pending.containsKey(bookmark.id)) {
-                pending[bookmark.id] = EpubBookmarkPending(bookmark = bookmark)
+                pending[bookmark.id] = EpubBookmarkPending(
+                    bookmark = bookmark,
+                    queuedAtMs = System.currentTimeMillis(),
+                )
             }
             state.copy(
                 bookmarks = (state.bookmarks.filterNot { it.id == bookmark.id } + bookmark)
@@ -143,8 +151,10 @@ class EpubBookmarkStore @Inject constructor(
         updateBook(cacheNamespace, bookDtoId) { state ->
             val pending = state.pending.toMutableMap()
             if (queueRemote || pending.containsKey(bookmarkId)) {
+                val now = System.currentTimeMillis()
                 pending[bookmarkId] = EpubBookmarkPending(
-                    deletedAtMs = System.currentTimeMillis(),
+                    deletedAtMs = now,
+                    queuedAtMs = now,
                 )
             }
             state.copy(
@@ -154,54 +164,46 @@ class EpubBookmarkStore @Inject constructor(
         }
     }
 
-    /** Adds local-only rows to the durable queue for the initial server merge. */
+    /**
+     * Adds local-only rows to the durable queue for the initial server merge and records that merge.
+     * A book counts as migrated once its local rows have been offered, even when there was nothing
+     * to offer, so a server list emptied elsewhere is never re-seeded.
+     */
     suspend fun enqueueUpserts(
         cacheNamespace: String,
         bookDtoId: String,
         bookmarks: List<EpubBookmark>,
     ) {
-        if (bookmarks.isEmpty()) return
         updateBook(cacheNamespace, bookDtoId) { state ->
+            val now = System.currentTimeMillis()
             val pending = state.pending.toMutableMap()
             bookmarks.forEach { bookmark ->
-                pending[bookmark.id] = EpubBookmarkPending(bookmark = bookmark)
+                pending[bookmark.id] = EpubBookmarkPending(bookmark = bookmark, queuedAtMs = now)
             }
             val byId = (state.bookmarks + bookmarks).associateBy { it.id }
             state.copy(
                 bookmarks = byId.values.sortedWith(READING_ORDER),
                 pending = pending,
+                migrated = true,
             )
         }
     }
 
     /**
-     * Clears a successful upsert without disturbing a delete queued while the request was in
-     * flight. The local row is already what the user asked for; the PUT only cleared the queue.
+     * Acknowledges a replayed write only while the queued intent is still the one that was sent.
+     *
+     * The reply can be older than the local state: a delete queued during an in-flight upsert, or a
+     * re-save that reverts the content, must keep its own queue entry and be replayed again. This is
+     * the client-side equivalent of the server's per-bookmark version check.
      */
-    suspend fun clearPendingUpsert(
+    internal suspend fun acknowledge(
         cacheNamespace: String,
         bookDtoId: String,
         bookmarkId: String,
+        sent: EpubBookmarkPending,
     ): Boolean {
         val state = updateBook(cacheNamespace, bookDtoId) { state ->
-            if (state.pending[bookmarkId]?.bookmark != null) {
-                state.copy(pending = state.pending - bookmarkId)
-            } else {
-                state
-            }
-        }
-        return state.pending[bookmarkId] == null
-    }
-
-    /** Clears a successful delete only when a newer upsert has not replaced it meanwhile. */
-    suspend fun clearPendingDelete(
-        cacheNamespace: String,
-        bookDtoId: String,
-        bookmarkId: String,
-    ): Boolean {
-        val state = updateBook(cacheNamespace, bookDtoId) { state ->
-            val pending = state.pending[bookmarkId]
-            if (pending != null && pending.bookmark == null) {
+            if (state.pending[bookmarkId] == sent) {
                 state.copy(pending = state.pending - bookmarkId)
             } else {
                 state
@@ -211,10 +213,10 @@ class EpubBookmarkStore @Inject constructor(
     }
 
     /**
-     * Full authoritative replacement, but only while no local write is queued. The check and the
-     * replacement happen in one DataStore edit, so a bookmark created during the network request
-     * either lands before it (aborting the replacement) or after it (staying queued for the next
-     * sync). This is what propagates another device's delete, with no tombstone needed.
+     * Full authoritative replacement, but only for a seeded book with no queued local write. The
+     * check and the replacement happen in one DataStore edit, so a bookmark created during the
+     * network request either lands before it (aborting the replacement) or after it (staying queued
+     * for the next sync). This is what propagates another device's delete, with no tombstone needed.
      */
     suspend fun replaceFromRemote(
         cacheNamespace: String,
@@ -222,16 +224,13 @@ class EpubBookmarkStore @Inject constructor(
         bookmarks: List<EpubBookmark>,
     ): Boolean {
         val state = updateBook(cacheNamespace, bookDtoId) { state ->
-            if (state.pending.isNotEmpty()) {
+            if (!state.migrated || state.pending.isNotEmpty()) {
                 state
             } else {
-                state.copy(
-                    bookmarks = bookmarks.sortedWith(READING_ORDER),
-                    migrated = true,
-                )
+                state.copy(bookmarks = bookmarks.sortedWith(READING_ORDER))
             }
         }
-        return state.pending.isEmpty()
+        return state.migrated && state.pending.isEmpty()
     }
 
     private suspend fun updateBook(
@@ -247,7 +246,9 @@ class EpubBookmarkStore @Inject constructor(
             val next = transform(document.books[bookDtoId] ?: EpubBookmarkBookState())
             result = next
             val books = document.books.toMutableMap()
-            if (next.bookmarks.isEmpty() && next.pending.isEmpty()) {
+            // A migrated flag is state worth keeping even for a book with no bookmarks: it is what
+            // stops the next sync from re-offering the whole cache to the server.
+            if (next.bookmarks.isEmpty() && next.pending.isEmpty() && !next.migrated) {
                 books.remove(bookDtoId)
             } else {
                 books[bookDtoId] = next

@@ -971,6 +971,7 @@ class EpubReaderViewModel @Inject constructor(
     /**
      * Starts the bookmark invalidation channels for one book. SSE and reconnect gaps only schedule
      * a full reconciliation; the events carry no location values and are never applied as patches.
+     * Events the cache already reflects are dropped so a local write does not cost a redundant fetch.
      */
     private fun startBookmarkSync(dtoId: String, chapters: List<EpubChapter>) {
         if (incognito) return
@@ -979,7 +980,9 @@ class EpubReaderViewModel @Inject constructor(
             launch {
                 sseService.events.collect { event ->
                     val update = EpubBookmarkSse.parse(event) ?: return@collect
-                    if (update.bookId == dtoId) scheduleBookmarkSync(dtoId, chapters)
+                    if (update.bookId != dtoId) return@collect
+                    if (EpubBookmarkSse.alreadyApplied(update, _bookmarks.value)) return@collect
+                    scheduleBookmarkSync(dtoId, chapters)
                 }
             }
             launch {
