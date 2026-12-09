@@ -76,7 +76,9 @@ post-generation fixes in `core/api/build.gradle.kts`.
   edit; `EpubBookmarkRepository` locks per book, seeds once (by id only), replays the queue and
   replaces the cache only when the book is seeded and the queue is empty. Acknowledgments compare the
   sent intent, so an in-flight reply never clears a newer local mutation, and SSE bookmark events only
-  invalidate the open book — skipping those the cache already carries.
+  invalidate the open book — skipping those the cache already carries. Opening a book drains only that
+  book, so startup, sign-in and returning to the foreground replay every seeded book with a queued
+  write (`RootViewModel` session gate → `replayAllPending`).
 - **State**: Compose + `StateFlow`, `collectAsStateWithLifecycle`. Per-tab state survives via the
   `SaveableStateProvider` in `AppRoot` — user choices on tab pages belong in `rememberSaveable`.
 - **Cover deck**: `CoverDeck` (`ui/reader/ReaderCoverDeck.kt`) keeps all three slots composed at all

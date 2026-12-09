@@ -210,6 +210,28 @@ class EpubBookmarkSyncTest {
         assertFalse(EpubBookmarkSse.alreadyApplied(event(EpubBookmarkEventKind.DELETED), listOf(cached)))
     }
 
+    @Test
+    fun onlySeededBooksWithQueuedWritesAreReplayableInTheBackground() {
+        val bookmark = bookmark(id = "one")
+        val document = EpubBookmarkDocument(
+            books = mapOf(
+                "queued" to EpubBookmarkBookState(
+                    bookmarks = listOf(bookmark),
+                    pending = mapOf("one" to EpubBookmarkPending(bookmark = bookmark, queuedAtMs = 1L)),
+                    migrated = true,
+                ),
+                "seeded-empty" to EpubBookmarkBookState(migrated = true),
+                "unseeded-queued" to EpubBookmarkBookState(
+                    pending = mapOf(
+                        "two" to EpubBookmarkPending(bookmark = bookmark.copy(id = "two"), queuedAtMs = 2L),
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(listOf("queued"), document.replayableBookIds())
+    }
+
     private fun bookmark(
         id: String = "one",
         href: String = "Text/ch1.xhtml",

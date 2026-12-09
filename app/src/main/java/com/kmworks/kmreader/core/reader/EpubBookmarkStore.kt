@@ -70,7 +70,15 @@ internal data class EpubBookmarkBookState(
 @Serializable
 internal data class EpubBookmarkDocument(
     val books: Map<String, EpubBookmarkBookState> = emptyMap(),
-)
+) {
+    /**
+     * Books a background replay can drain: already seeded (so no chapter list is needed to seed
+     * them) with at least one queued write. A book waiting for its first merge is left to the
+     * reader that opens it.
+     */
+    fun replayableBookIds(): List<String> =
+        books.filterValues { it.migrated && it.pending.isNotEmpty() }.keys.toList()
+}
 
 internal data class EpubBookmarkSnapshot(
     val bookmarks: List<EpubBookmark>,
@@ -113,6 +121,15 @@ class EpubBookmarkStore @Inject constructor(
             ?.let { decodeDocument(it).books[bookDtoId] }
             ?: EpubBookmarkBookState()
         return EpubBookmarkSnapshot(state.bookmarks, state.pending, state.migrated)
+    }
+
+    /** Books whose queue can be drained without a reader open; empty when nothing is waiting. */
+    internal suspend fun pendingSyncBookIds(cacheNamespace: String): List<String> {
+        migrateIfNeeded(cacheNamespace)
+        val prefs = dataStore.data.first()
+        return prefs[documentKey(cacheNamespace)]
+            ?.let { decodeDocument(it).replayableBookIds() }
+            .orEmpty()
     }
 
     /**

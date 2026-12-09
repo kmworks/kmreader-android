@@ -208,6 +208,25 @@ class EpubBookmarkRepository @Inject constructor(
         }
     }
 
+    /**
+     * Drains every queued write for the account, for books that will not be opened soon.
+     *
+     * Opening a book and its SSE events only cover the book on screen, so a bookmark saved offline
+     * outlives the reader session that made it. Startup, sign-in and returning to the foreground
+     * replay the rest; an empty queue costs one DataStore read and no request.
+     */
+    suspend fun replayAllPending(cacheNamespace: String): Int {
+        if (!supportsRemote(cacheNamespace)) return 0
+        val bookIds = store.pendingSyncBookIds(cacheNamespace)
+        if (bookIds.isEmpty()) return 0
+        AppLog.i(TAG, "replaying queued bookmarks for ${bookIds.size} book(s)")
+        bookIds.forEach { bookId ->
+            // Only seeded books are listed, so the merge input the reader normally supplies is unused.
+            sync(cacheNamespace, bookId, emptyList())
+        }
+        return bookIds.size
+    }
+
     private suspend fun fetchRemote(bookDtoId: String): List<EpubBookmark>? =
         when (val result = epubRepository.bookmarks(bookDtoId)) {
             is EpubBookmarkRemoteResult.Success ->

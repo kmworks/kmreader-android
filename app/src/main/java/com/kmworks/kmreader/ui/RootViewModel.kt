@@ -13,6 +13,7 @@ import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.network.SessionTokenStore
 import com.kmworks.kmreader.core.network.ServerFailoverCoordinator
+import com.kmworks.kmreader.core.reader.EpubBookmarkRepository
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.core.sse.SseConnectionState
 import com.kmworks.kmreader.core.sse.SseContentSync
@@ -54,6 +55,7 @@ class RootViewModel @Inject constructor(
     private val serverReachability: ServerReachability,
     private val sessionTokens: SessionTokenStore,
     private val failoverCoordinator: ServerFailoverCoordinator,
+    private val bookmarkRepository: EpubBookmarkRepository,
 ) : ViewModel() {
 
     val config: StateFlow<ServerConfig?> = configStore.config
@@ -140,6 +142,17 @@ class RootViewModel @Inject constructor(
         sseService.stop()
     }
 
+    /**
+     * The only replay path for books that are not open. The session gate below fires on startup,
+     * on sign-in and on every return to the foreground, so one call site covers all three.
+     */
+    private fun replayPendingBookmarks() {
+        val namespace = bookmarkRepository.currentCacheNamespace() ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            bookmarkRepository.replayAllPending(namespace)
+        }
+    }
+
     val sseConnectionState: StateFlow<SseConnectionState> = sseService.connectionState
 
     val sseLastEventAt: StateFlow<Long?> = sseService.lastEventAt
@@ -167,6 +180,9 @@ class RootViewModel @Inject constructor(
                     } else {
                         sseService.stop()
                     }
+                    // Bookmarks queued while offline outlive the reader that made them, so they are
+                    // drained whenever a session becomes active — even with the live stream off.
+                    if (clients != null && isForeground) replayPendingBookmarks()
                 }
         }
         // Turn the events on that connection into row-level changes for the screens that show those rows
