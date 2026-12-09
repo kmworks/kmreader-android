@@ -28,7 +28,10 @@ import com.kmworks.kmreader.core.data.Paged
 import com.kmworks.kmreader.core.data.PagedFeed
 import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.StableIds
+import com.kmworks.kmreader.core.data.dateLeafCondition
+import com.kmworks.kmreader.core.data.flagLeafCondition
 import com.kmworks.kmreader.core.data.hueFor
+import com.kmworks.kmreader.core.data.leafCondition
 import com.kmworks.kmreader.core.data.toListEntry
 import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.data.ThumbnailCache
@@ -46,12 +49,16 @@ import com.kmworks.kmreader.core.sse.SseService
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
 import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.DashboardCardKind
 import com.kmworks.kmreader.data.DashboardSection
 import com.kmworks.kmreader.data.ReadListContinuationUi
 import com.kmworks.kmreader.data.ReadListsInProgressSectionId
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.Series
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import com.kmworks.kmreader.ui.components.completionMessage
 import com.kmworks.kmreader.ui.components.failureMessage
 import com.kmworks.kmreader.ui.components.notificationMessage
@@ -102,6 +109,13 @@ data class DashboardSectionPaging(
     val total: Long? = null,
 )
 
+/** Independent More-page overlay. It never writes back to the home strip's section feed. */
+data class DashboardSectionOverlay(
+    val items: List<Any> = emptyList(),
+    val paging: DashboardSectionPaging = DashboardSectionPaging(),
+    val loading: Boolean = false,
+)
+
 /** Items and pagination captured under the same section lock, so an append cannot split the pair. */
 private data class SectionReloadSnapshot(
     val items: List<Any>,
@@ -120,6 +134,10 @@ data class DashboardUiState(
     val sections: List<DashboardSection<out Any>>? = null,
     /** Per-section feed paging: the strip requests the next page at its end, the "More" page does the same. */
     val sectionPaging: Map<String, DashboardSectionPaging> = emptyMap(),
+    /** Targeted section reloads, including filter changes; independent of the whole-dashboard loading flag. */
+    val sectionLoading: Set<String> = emptySet(),
+    /** Filtered More-page results, keyed by section; the home strip never reads this map. */
+    val sectionOverlays: Map<String, DashboardSectionOverlay> = emptyMap(),
     /** Continuation cards for read lists in progress (computed from real data; empty when none are in progress). */
     val continuations: List<ReadListContinuationUi> = emptyList(),
     val collections: List<ListEntry>? = null,
@@ -204,6 +222,14 @@ class DashboardViewModel @Inject constructor(
     private var feedsGeneration = 0
     /** Paged feed per section id, shared by the strip and the "More" page (see [PagedFeed]). */
     private val sectionFeeds = mutableMapOf<String, PagedFeed<Any>>()
+    /** Null/default means the native section query; a confirmed overlay replaces only that section's feed. */
+    private val sectionBrowseOptions = mutableMapOf<String, BrowseOptions>()
+    /** Page-local library scope overrides for More pages; never persisted or applied to the home scope. */
+    private val sectionLibraryScopes = mutableMapOf<String, String>()
+    /** Independent filtered feeds and generations; they are never inserted into [sectionFeeds]. */
+    private val overlayFeeds = mutableMapOf<String, PagedFeed<Any>>()
+    private val overlayGenerations = mutableMapOf<String, Int>()
+    private val overlayWriterMutex = Mutex()
     /** Library scope the feeds were built for: a different scope is a different query and gets fresh feeds. */
     private var feedsScopeKey: String? = null
     /** Bumped on every list-row / continuation refresh; a slower one landing late is discarded. */
@@ -247,6 +273,10 @@ class DashboardViewModel @Inject constructor(
         sectionFeeds.clear()
         sectionLocks.clear()
         sectionGenerations.clear()
+        overlayFeeds.clear()
+        overlayGenerations.clear()
+        sectionBrowseOptions.clear()
+        sectionLibraryScopes.clear()
         pendingLoadMoreSections.clear()
         feedsScopeKey = null
         feedsGeneration++
@@ -285,6 +315,8 @@ class DashboardViewModel @Inject constructor(
                 error = null,
                 sections = null,
                 sectionPaging = emptyMap(),
+                sectionLoading = emptySet(),
+                sectionOverlays = emptyMap(),
                 continuations = emptyList(),
                 collections = null,
                 readLists = null,
@@ -418,6 +450,7 @@ class DashboardViewModel @Inject constructor(
         val target = wanted
         val absent = target - present
         val pagingBefore = _state.value.sectionPaging
+        _state.update { state -> state.copy(sectionLoading = state.sectionLoading + target) }
         sessionScope?.launch {
             if (!isContentCurrent(clients)) return@launch
             sectionWriterMutex.lock()
@@ -490,6 +523,10 @@ class DashboardViewModel @Inject constructor(
                 // Every section gone means no sections, not the previous cards: keeping `it.sections` would
                 // leave removed cards on screen until the next full load.
                 _state.update { it.copy(sectionPaging = paging, sections = derivedSections().orEmpty()) }
+                // Home rows stay native; any active More-page overlays revalidate independently.
+                wanted.forEach { id ->
+                    if (sectionBrowseOptions.containsKey(id) || sectionLibraryScopes.containsKey(id)) reloadOverlay(id)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -497,6 +534,7 @@ class DashboardViewModel @Inject constructor(
                 // revalidateWindow returns early on a failed fetch, and the next event or reload tries again.
             } finally {
                 sectionWriterMutex.unlock()
+                _state.update { state -> state.copy(sectionLoading = state.sectionLoading - target) }
                 if (isContentCurrent(clients)) drainPendingLoadMore()
             }
         }
@@ -821,11 +859,182 @@ class DashboardViewModel @Inject constructor(
         viewModelScope.launch { appSettings.setPinnedLibraryIds(ids) }
     }
 
+    /** Starts an independent More-page overlay; the home section feed is deliberately untouched. */
+    fun setSectionBrowseOptions(sectionId: String, options: BrowseOptions) {
+        val contentType = if (sectionId in SERIES_SECTIONS) BrowseContentType.Series else BrowseContentType.Books
+        val applied = options.takeUnless { it == defaultBrowseOptions(contentType) }
+        if (sectionBrowseOptions[sectionId] == applied) return
+        if (applied == null) sectionBrowseOptions.remove(sectionId) else sectionBrowseOptions[sectionId] = applied
+        syncSectionOverlay(sectionId)
+    }
+
+    /** Page-local scope only: no DataStore write and no call to the home scope's setScope. */
+    fun setSectionLibraryScope(sectionId: String, scope: String) {
+        if (sectionLibraryScopes[sectionId] == scope) return
+        if (scope == _state.value.libraryScope) {
+            sectionLibraryScopes.remove(sectionId)
+        } else {
+            sectionLibraryScopes[sectionId] = scope
+        }
+        syncSectionOverlay(sectionId)
+    }
+
+    /** Leaving a More page drops both overlay dimensions so the next entry starts without remembered filters. */
+    fun clearSectionBrowseOverlay(sectionId: String) {
+        sectionBrowseOptions.remove(sectionId)
+        sectionLibraryScopes.remove(sectionId)
+        overlayGenerations[sectionId] = (overlayGenerations[sectionId] ?: 0) + 1
+        overlayFeeds.remove(sectionId)
+        _state.update { state -> state.copy(sectionOverlays = state.sectionOverlays - sectionId) }
+    }
+
+    private fun syncSectionOverlay(sectionId: String) {
+        if (sectionBrowseOptions[sectionId] == null && sectionLibraryScopes[sectionId] == null) {
+            clearSectionBrowseOverlay(sectionId)
+        } else {
+            reloadOverlay(sectionId)
+        }
+    }
+
+    private fun reloadOverlay(sectionId: String) {
+        val options = sectionBrowseOptions[sectionId] ?: defaultBrowseOptions(
+            if (sectionId in SERIES_SECTIONS) BrowseContentType.Series else BrowseContentType.Books,
+        )
+        val clients = sessionManager.clients.value ?: return
+        val generation = (overlayGenerations[sectionId] ?: 0) + 1
+        overlayGenerations[sectionId] = generation
+        overlayFeeds.remove(sectionId)
+        _state.update { state ->
+            val current = state.sectionOverlays[sectionId] ?: DashboardSectionOverlay()
+            state.copy(
+                sectionOverlays = state.sectionOverlays.toMutableMap().apply {
+                    this[sectionId] = current.copy(
+                        loading = true,
+                        paging = current.paging.copy(loadingMore = false),
+                    )
+                },
+            )
+        }
+        sessionScope?.launch {
+            try {
+                overlayWriterMutex.lock()
+                val scope = sectionLibraryScopes[sectionId] ?: _state.value.libraryScope
+                val libraryIds = resolveLibraryScopeIds(scope, appSettings.pinnedLibraryIds.first())
+                val feed = PagedFeed<Any>(
+                    pageSize = SECTION_PAGE_SIZE,
+                    identity = { item ->
+                        when (item) {
+                            is Book -> "book:${item.id}"
+                            is Series -> "series:${item.id}"
+                            else -> item
+                        }
+                    },
+                    fetch = { page, size ->
+                        fetchFilteredSectionPage(sectionId, options, page, size, libraryIds)
+                    },
+                )
+                overlayFeeds[sectionId] = feed
+                val items = feed.reload(emptyList(), keepPages = 0, newQuery = true)
+                if (generation != overlayGenerations[sectionId] || !isContentCurrent(clients)) return@launch
+                _state.update { state ->
+                    state.copy(
+                        sectionOverlays = state.sectionOverlays.toMutableMap().apply {
+                            this[sectionId] = DashboardSectionOverlay(
+                                items = items,
+                                paging = DashboardSectionPaging(
+                                    page = feed.page,
+                                    hasMore = feed.hasMore,
+                                    total = feed.total,
+                                ),
+                                loading = false,
+                            )
+                        },
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == overlayGenerations[sectionId] && isContentCurrent(clients)) {
+                    _state.update { state ->
+                        val current = state.sectionOverlays[sectionId] ?: return@update state
+                        state.copy(
+                            sectionOverlays = state.sectionOverlays.toMutableMap().apply {
+                                this[sectionId] = current.copy(loading = false)
+                            },
+                        )
+                    }
+                }
+            } finally {
+                overlayWriterMutex.unlock()
+            }
+        }
+    }
+
+    private fun loadMoreOverlay(sectionId: String) {
+        val overlay = _state.value.sectionOverlays[sectionId] ?: return
+        if (overlay.loading || overlay.paging.loadingMore || !overlay.paging.hasMore) return
+        val clients = sessionManager.clients.value ?: return
+        val generation = overlayGenerations[sectionId] ?: 0
+        _state.update { state ->
+            state.copy(
+                sectionOverlays = state.sectionOverlays.toMutableMap().apply {
+                    this[sectionId] = overlay.copy(paging = overlay.paging.copy(loadingMore = true))
+                },
+            )
+        }
+        sessionScope?.launch {
+            try {
+                overlayWriterMutex.lock()
+                val feed = overlayFeeds[sectionId] ?: return@launch
+                val items = feed.append(overlay.items)
+                if (generation != overlayGenerations[sectionId] || !isContentCurrent(clients)) return@launch
+                _state.update { state ->
+                    state.copy(
+                        sectionOverlays = state.sectionOverlays.toMutableMap().apply {
+                            this[sectionId] = DashboardSectionOverlay(
+                                items = items,
+                                paging = DashboardSectionPaging(
+                                    page = feed.page,
+                                    hasMore = feed.hasMore,
+                                    total = feed.total,
+                                ),
+                            )
+                        },
+                    )
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { state -> state.copy(error = e.message ?: context.getString(R.string.common_load_more_failed)) }
+            } finally {
+                overlayWriterMutex.unlock()
+                if (generation == overlayGenerations[sectionId] && isContentCurrent(clients)) {
+                    _state.update { state ->
+                        val current = state.sectionOverlays[sectionId] ?: return@update state
+                        state.copy(
+                            sectionOverlays = state.sectionOverlays.toMutableMap().apply {
+                                this[sectionId] = current.copy(paging = current.paging.copy(loadingMore = false))
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun reloadOverlays() {
+        sectionBrowseOptions.keys.forEach(::reloadOverlay)
+    }
+
     /**
      * Load the next page of one section's feed (strip scrolled to its end, or the "More" page scrolled
      * to its bottom — both share this state, so either one grows what the other shows).
      */
     fun loadMoreSection(sectionId: String) {
+        if (_state.value.sectionOverlays.containsKey(sectionId)) {
+            loadMoreOverlay(sectionId)
+            return
+        }
         val paging = _state.value.sectionPaging[sectionId] ?: return
         if (paging.loadingMore || !paging.hasMore) return
         if (_state.value.loading) {
@@ -921,6 +1130,10 @@ class DashboardViewModel @Inject constructor(
     private fun sectionItems(sectionId: String): List<Any> =
         rawSections.firstOrNull { it.id == sectionId }?.items.orEmpty()
 
+    /** Selection belongs to the visible More-page query, never to the unfiltered home rows behind it. */
+    private fun sectionSelectionItems(sectionId: String): List<Any> =
+        _state.value.sectionOverlays[sectionId]?.items ?: sectionItems(sectionId)
+
     /**
      * The section's feed, created on first use. The library ids are read at creation: [loadLocked] clears the
      * map whenever the scope changes, because that scope is a different query.
@@ -948,13 +1161,14 @@ class DashboardViewModel @Inject constructor(
         page: Int,
         size: Int,
         libraryIds: List<String>?,
-    ): Paged<Any>? =
-        when (sectionId) {
+    ): Paged<Any>? {
+        if (sectionId == "onDeck") return searchRepository.onDeckPage(page, size, libraryIds).eraseType()
+        // The home strip and its native pagination never consume an overlay.
+        return when (sectionId) {
             "keepReading" -> searchRepository.keepReadingPage(
                 page, size, libraryIds,
                 readDateAfter = serverProfileStore.recentReadingCutoff(),
             ).eraseType()
-            "onDeck" -> searchRepository.onDeckPage(page, size, libraryIds).eraseType()
             "recentlyReleasedBooks" -> searchRepository.recentlyReleasedBooksPage(page, size, libraryIds).eraseType()
             "recentlyAddedBooks" -> searchRepository.latestBooksPage(page, size, libraryIds).eraseType()
             "recentlyAddedSeries" -> searchRepository.latestSeriesPage(page, size, libraryIds).eraseType()
@@ -962,6 +1176,73 @@ class DashboardViewModel @Inject constructor(
             "recentlyReadBooks" -> searchRepository.recentlyReadBooksPage(page, size, libraryIds).eraseType()
             else -> null
         }
+    }
+
+    /** Native section condition + user overlay. The native order survives a filter-only confirmation;
+     *  only an explicit sort choice replaces it. onDeck stays on its dedicated endpoint and offers no
+     *  overlay because that membership cannot be represented by the generic BookSearch conditions. */
+    private suspend fun fetchFilteredSectionPage(
+        sectionId: String,
+        options: BrowseOptions,
+        page: Int,
+        size: Int,
+        libraryIds: List<String>?,
+    ): Paged<Any>? {
+        val contentType = if (sectionId in SERIES_SECTIONS) BrowseContentType.Series else BrowseContentType.Books
+        val defaultOptions = defaultBrowseOptions(contentType)
+        val baseConditions = when (sectionId) {
+            "keepReading" -> listOfNotNull(
+                leafCondition("readStatus", "is", "IN_PROGRESS"),
+                serverProfileStore.recentReadingCutoff()?.let {
+                    dateLeafCondition("readDate", "after", it.toString())
+                },
+            )
+            "recentlyReadBooks" -> listOf(leafCondition("readStatus", "is", "READ"))
+            "recentlyReleasedBooks" -> listOf(
+                dateLeafCondition(
+                    "releaseDate",
+                    "after",
+                    ZonedDateTime.now().minusMonths(1).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+                ),
+            )
+            "recentlyAddedSeries", "recentlyUpdatedSeries" -> listOf(flagLeafCondition("oneShot", "isFalse"))
+            else -> emptyList()
+        }
+        val nativeSort = when (sectionId) {
+            "keepReading", "recentlyReadBooks" -> listOf("readProgress.readDate,desc")
+            "recentlyReleasedBooks" -> listOf("metadata.releaseDate,desc")
+            "recentlyAddedBooks", "recentlyAddedSeries" -> listOf("createdDate,desc")
+            "recentlyUpdatedSeries" -> listOf("lastModifiedDate,desc")
+            else -> null
+        }
+        val sortOverride = if (
+            options.sortField == defaultOptions.sortField && options.sortAscending == defaultOptions.sortAscending
+        ) {
+            nativeSort
+        } else {
+            null
+        }
+        return when (contentType) {
+            BrowseContentType.Books -> searchRepository.searchBooksPage(
+                term = "",
+                libraryIds = libraryIds,
+                options = options,
+                page = page,
+                size = size,
+                extraConditions = baseConditions,
+                sortOverride = sortOverride,
+            ).eraseType()
+            BrowseContentType.Series -> searchRepository.searchSeriesPage(
+                term = "",
+                libraryIds = libraryIds,
+                options = options,
+                page = page,
+                size = size,
+                extraConditions = baseConditions,
+                sortOverride = sortOverride,
+            ).eraseType()
+        }
+    }
 
     private fun updateSectionPaging(sectionId: String, transform: (DashboardSectionPaging) -> DashboardSectionPaging) {
         _state.update { state ->
@@ -1300,6 +1581,8 @@ class DashboardViewModel @Inject constructor(
                     libraries = libraries,
                 )
             }
+            // Full home reloads never consume overlays, but active overlays follow the new scope/session.
+            reloadOverlays()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1321,9 +1604,8 @@ class DashboardViewModel @Inject constructor(
     }
 
     /**
-     * Section-detail selection writes always resolve against the loaded feed window, not a separate query.
-     * Besides keeping "select all" honest, iterating the section rows preserves their display order for read lists
-     * and collections. The stable-id selection itself belongs to that page; all network work and progress live here.
+     * Selection writes resolve against the visible More-page window (native section feed or filtered overlay),
+     * preserving display order for membership writes. Home-only rows never leak into an overlay selection.
      */
     fun markSelected(
         sectionId: String,
@@ -1540,12 +1822,12 @@ class DashboardViewModel @Inject constructor(
         contentType: BrowseContentType,
         stableIds: Set<Int>,
     ): List<Pair<Int, String>> = when (contentType) {
-        BrowseContentType.Books -> sectionItems(sectionId).mapNotNull { item ->
+        BrowseContentType.Books -> sectionSelectionItems(sectionId).mapNotNull { item ->
             val book = item as? Book ?: return@mapNotNull null
             if (book.id !in stableIds) return@mapNotNull null
             detailRepository.bookDtoId(book.id)?.let { book.id to it }
         }
-        BrowseContentType.Series -> sectionItems(sectionId).mapNotNull { item ->
+        BrowseContentType.Series -> sectionSelectionItems(sectionId).mapNotNull { item ->
             val series = item as? Series ?: return@mapNotNull null
             if (series.id !in stableIds) return@mapNotNull null
             detailRepository.seriesDtoId(series.id)?.let { series.id to it }

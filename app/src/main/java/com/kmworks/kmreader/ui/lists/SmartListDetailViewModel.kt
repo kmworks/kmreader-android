@@ -30,6 +30,9 @@ import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.data.Book
+import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SmartListTarget
@@ -47,6 +50,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -125,6 +129,9 @@ class SmartListDetailViewModel @Inject constructor(
     private var currentDtoId: String? = null
     private var currentSearch: JsonObject? = null
     private var currentTarget: SmartListTarget? = null
+    private val _browseOptions = MutableStateFlow(defaultBrowseOptions(BrowseContentType.Books))
+    val browseOptions: StateFlow<BrowseOptions> = _browseOptions.asStateFlow()
+    private var displayedOptions: BrowseOptions? = null
     /**
      * Hit feeds (a smart list is books or series, never both). Both read the current DTO and search document,
      * so a reload of the same list keeps the pages already on screen (see [PagedFeed]).
@@ -134,8 +141,8 @@ class SmartListDetailViewModel @Inject constructor(
         identity = { book: Book -> book.id },
         fetch = { page, size ->
             currentDtoId?.let { dtoId ->
-                smartListRepository.smartListBooks(dtoId, currentSearch, page = page, size = size)
-                    ?.let { result ->
+                smartListRepository.smartListBooks(dtoId, _browseOptions.value, page = page, size = size)
+                    .let { result ->
                         Paged(result.items.map { dto -> dto.toUiBook() }, result.hasMore, result.totalElements)
                     }
             }
@@ -146,8 +153,8 @@ class SmartListDetailViewModel @Inject constructor(
         identity = { series: Series -> series.id },
         fetch = { page, size ->
             currentDtoId?.let { dtoId ->
-                smartListRepository.smartListSeries(dtoId, currentSearch, page = page, size = size)
-                    ?.let { result ->
+                smartListRepository.smartListSeries(dtoId, _browseOptions.value, page = page, size = size)
+                    .let { result ->
                         Paged(result.items.map { dto -> dto.toUiSeries() }, result.hasMore, result.totalElements)
                     }
             }
@@ -216,6 +223,13 @@ class SmartListDetailViewModel @Inject constructor(
         }
     }
 
+    /** Applies the overlay to the current hit feed without mutating the stored smart-list document. */
+    fun setBrowseOptions(options: BrowseOptions) {
+        if (_browseOptions.value == options) return
+        _browseOptions.value = options
+        reloadDetail()
+    }
+
     private fun reloadDetail() {
         val stableId = loadedId ?: return
         loadedId = null
@@ -249,10 +263,9 @@ class SmartListDetailViewModel @Inject constructor(
         if (SystemClock.elapsedRealtime() - lastLoadAtMs < SETTLE_SUPPRESS_MILLIS) return
         if (currentTarget != SmartListTarget.Series) return
         val dtoId = currentDtoId ?: return
-        val search = currentSearch ?: return
         viewModelScope.launch {
             val page = runCatching {
-                smartListRepository.smartListSeries(dtoId, search, page = 0, size = PAGE_SIZE)
+                smartListRepository.smartListSeries(dtoId, _browseOptions.value, page = 0, size = PAGE_SIZE)
             }.getOrNull() ?: return@launch
             val byId = page.items.mapNotNull { dto ->
                 DetailIdRegistry.seriesStableId(dto.id)?.let { it to dto.toUiSeries() }
@@ -369,6 +382,7 @@ class SmartListDetailViewModel @Inject constructor(
         // Captured before the reset below: a reload of the same list re-reads the pages it had, while a new list
         // starts from page 0.
         val previousTarget = currentTarget
+        val previousOptions = displayedOptions
         val previousPages = if (previousTarget == SmartListTarget.Series) seriesFeed.page else booksFeed.page
         val sameContent = contentId == stableId
         currentDtoId = dtoId
@@ -397,10 +411,15 @@ class SmartListDetailViewModel @Inject constructor(
                     return@launch
                 }
                 val target = if (detail.target == "SERIES") SmartListTarget.Series else SmartListTarget.Book
+                if (previousTarget != target) {
+                    _browseOptions.value = defaultBrowseOptions(
+                        if (target == SmartListTarget.Series) BrowseContentType.Series else BrowseContentType.Books,
+                    )
+                }
                 currentSearch = detail.search
                 currentTarget = target
-                // Same smart list and same target is the same query; switching either starts from page 0.
-                val sameQuery = sameContent && previousTarget == target
+                // Same smart list, target and overlay is the same query; any change starts from page 0.
+                val sameQuery = sameContent && previousTarget == target && previousOptions == _browseOptions.value
                 val keepPages = if (sameQuery) previousPages else 0
                 val books = if (target == SmartListTarget.Book) {
                     val current = if (sameQuery) _state.value.books.orEmpty() else emptyList()
@@ -433,6 +452,7 @@ class SmartListDetailViewModel @Inject constructor(
                         heroThumbnail = smartListRepository.smartListThumbnailUrl(dtoId),
                     )
                 }
+                displayedOptions = _browseOptions.value
                 contentId = stableId
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

@@ -16,20 +16,23 @@ import com.kmworks.kmreader.core.data.ContentChangeKind
 import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.ListRepository
-import com.kmworks.kmreader.core.data.Paged
 import com.kmworks.kmreader.core.data.PagedFeed
 import com.kmworks.kmreader.core.data.PatchOutcome
+import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.data.canRemoveSelectedMembers
+import com.kmworks.kmreader.core.data.leafCondition
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.data.observeChanges
 import com.kmworks.kmreader.core.data.toListEntry
-import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
+import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.ui.components.completionMessage
 import com.kmworks.kmreader.ui.components.failureMessage
@@ -84,6 +87,7 @@ class ReadListDetailViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val sessionManager: SessionManager,
     private val detailRepository: DetailRepository,
+    private val searchRepository: SearchRepository,
     private val actionRepository: ActionRepository,
     private val bookBatchActions: BookBatchActions,
     private val listRepository: ListRepository,
@@ -112,6 +116,9 @@ class ReadListDetailViewModel @Inject constructor(
      *  a forced refresh of the same entry keeps it). */
     private var contentId: Int? = null
     private var currentDtoId: String? = null
+    private val _options = MutableStateFlow(defaultBrowseOptions(BrowseContentType.Books))
+    val options: StateFlow<BrowseOptions> = _options.asStateFlow()
+    private var displayedOptions: BrowseOptions? = null
     /**
      * Book feed. The DTO is resolved on every call, so the fetch reads [currentDtoId] instead of capturing it:
      * a reload of the same read list then keeps the pages already on screen (see [PagedFeed]).
@@ -121,9 +128,15 @@ class ReadListDetailViewModel @Inject constructor(
         identity = { book: Book -> book.id },
         fetch = { page, size ->
             currentDtoId?.let { dtoId ->
-                detailRepository.readListBooks(dtoId, page = page, size = size)?.let { result ->
-                    Paged(result.items.map { dto -> dto.toUiBook() }, result.hasMore, result.totalElements)
-                }
+                val currentOptions = _options.value
+                searchRepository.browseBooksPage(
+                    libraryIds = null,
+                    options = currentOptions,
+                    page = page,
+                    size = size,
+                    extraConditions = listOf(leafCondition("readListId", "is", dtoId)),
+                    sortOverride = readListSortOverride(currentOptions),
+                )
             }
         },
     )
@@ -259,6 +272,7 @@ class ReadListDetailViewModel @Inject constructor(
         loadJob?.cancel()
         if (contentId != stableId) {
             val isAdmin = _uiState.value.isAdmin
+            displayedOptions = null
             _uiState.value = ReadListDetailUiState(hasSession = clients != null, isAdmin = isAdmin)
             _readLists.value = null
         }
@@ -269,7 +283,7 @@ class ReadListDetailViewModel @Inject constructor(
         }
         // A reload of the same read list keeps the rows and pages it already loaded; the loading flag alone must
         // not blank the list (that flashed the whole list on every server-side change).
-        val sameContent = contentId == stableId
+        val sameContent = contentId == stableId && displayedOptions == _options.value
         val keepPages = if (sameContent) booksFeed.page else 0
         val current = if (sameContent) _uiState.value.books.orEmpty() else emptyList()
         _uiState.update { it.copy(hasSession = true, loading = true, error = null) }
@@ -304,6 +318,7 @@ class ReadListDetailViewModel @Inject constructor(
                         heroThumbnail = detailRepository.readListThumbnailUrl(dtoId),
                     )
                 }
+                displayedOptions = _options.value
                 contentId = stableId
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -775,6 +790,13 @@ class ReadListDetailViewModel @Inject constructor(
     }
 
     /** Force-reload the current list (load deduplicates the same entry, so clear loadedId first). */
+    /** Applies the overlay to the readListId query while preserving manual order unless sort is chosen. */
+    fun setOptions(options: BrowseOptions) {
+        if (_options.value == options) return
+        _options.value = options
+        reloadBooks()
+    }
+
     private fun reloadBooks() {
         val stableId = loadedId ?: return
         loadedId = null
@@ -785,3 +807,7 @@ class ReadListDetailViewModel @Inject constructor(
         const val PAGE_SIZE = 50
     }
 }
+
+/** Empty means no sort query at all (preserve manual read-list order); null means use the selected book sort. */
+internal fun readListSortOverride(options: BrowseOptions): List<String>? =
+    if (options == defaultBrowseOptions(BrowseContentType.Books)) emptyList() else null

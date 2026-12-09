@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -77,7 +76,7 @@ import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
-import com.kmworks.kmreader.ui.components.libraryScopeIcon
+import com.kmworks.kmreader.ui.components.LibraryScopeButton
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
@@ -156,18 +155,17 @@ fun OfflineScreen(
             actions = {
                 // Library scope (mirrors LibraryScopeMenu): real library list filtering queue and downloads
                 Box {
-                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
-                        Crossfade(
-                            targetState = libraryScopeIcon(
-                                libraryScope ?: AppSettingsStore.SCOPE_ALL,
-                                emptySet(),
-                                libraries.size,
-                            ),
-                            label = "offlineScopeIcon",
-                        ) { icon ->
-                            Icon(icon, contentDescription = stringResource(R.string.offline_library_scope))
-                        }
-                    }
+                    LibraryScopeButton(
+                        scope = libraryScope ?: AppSettingsStore.SCOPE_ALL,
+                        pinnedIds = emptySet(),
+                        libraryCount = libraries.size,
+                        contentDescription = stringResource(R.string.offline_library_scope),
+                        // Offline downloads filter in memory, so there is no network reload to announce.
+                        loading = false,
+                        hazeState = hazeState,
+                        onClick = { scopeMenuOpen = true },
+                        crossfadeLabel = "offlineScopeIcon",
+                    )
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,
                         onDismissRequest = { scopeMenuOpen = false },

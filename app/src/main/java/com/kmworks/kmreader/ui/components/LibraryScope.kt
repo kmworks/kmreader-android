@@ -1,11 +1,13 @@
 package com.kmworks.kmreader.ui.components
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -14,12 +16,14 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,10 +32,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.settings.AppSettingsStore
+import dev.chrisbanes.haze.HazeState
 
 /**
  * Library scope string (pinned/all/library:{id}) → server libraryIds filter list.
@@ -59,6 +66,63 @@ fun libraryScopeIcon(scope: String, pinnedIds: Set<String>, libraryCount: Int): 
     scope == AppSettingsStore.SCOPE_PINNED && pinnedIds.isNotEmpty() && pinnedIds.size < libraryCount -> Icons.Filled.Checklist
     scope == AppSettingsStore.SCOPE_PINNED || scope == AppSettingsStore.SCOPE_ALL -> Icons.Filled.Menu
     else -> Icons.Filled.FilterList
+}
+
+/** Which user action owns the current query's loading affordance. */
+enum class QueryLoadingAction { Query, Scope, Filter }
+
+class QueryLoadingController {
+    var action by mutableStateOf<QueryLoadingAction?>(null)
+}
+
+/** Clears only the completed action, leaving an unrelated refresh/pull-to-refresh to the content indicator. */
+@Composable
+fun rememberQueryLoadingController(loading: Boolean): QueryLoadingController {
+    val controller = remember { QueryLoadingController() }
+    LaunchedEffect(loading) {
+        if (!loading) controller.action = null
+    }
+    return controller
+}
+
+fun QueryLoadingController.isLoading(action: QueryLoadingAction, loading: Boolean): Boolean =
+    this.action == action && loading
+
+/** Shared scope button: the toolbar slot stays fixed while real query progress replaces the scope icon. */
+@Composable
+fun LibraryScopeButton(
+    scope: String,
+    pinnedIds: Set<String>,
+    libraryCount: Int,
+    contentDescription: String,
+    loading: Boolean,
+    hazeState: HazeState?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    crossfadeLabel: String = "libraryScopeIcon",
+) {
+    val description = contentDescription
+    val loadingDescription = stringResource(R.string.common_loading)
+    GlassActionButton(onClick = onClick, hazeState = hazeState, modifier = modifier, enabled = enabled) {
+        if (loading) {
+            // The view model's real reload state replaces the scope glyph without shifting the toolbar.
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp).semantics {
+                    this.contentDescription = "$description, $loadingDescription"
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Crossfade(
+                targetState = libraryScopeIcon(scope, pinnedIds, libraryCount),
+                label = crossfadeLabel,
+            ) { icon ->
+                Icon(icon, contentDescription = contentDescription)
+            }
+        }
+    }
 }
 
 /** Display name of a library scope (mirrors the iOS LibraryScopeMenu labels). */

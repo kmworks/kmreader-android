@@ -210,7 +210,7 @@ class BrowseViewModel @Inject constructor(
         scope.value = value
     }
 
-    /** Search filters per content type (extra conditions layered on series/books full-text search; session-scoped). */
+    /** Filters per content type. They are reset by [resetBrowseOptions] when this Search surface is disposed. */
     val seriesBrowseOptionsFlow = seriesBrowseOptions.asStateFlow()
     val booksBrowseOptionsFlow = booksBrowseOptions.asStateFlow()
 
@@ -219,6 +219,12 @@ class BrowseViewModel @Inject constructor(
             BrowseContentType.Series -> seriesBrowseOptions.value = options
             BrowseContentType.Books -> booksBrowseOptions.value = options
         }
+    }
+
+    /** Leaving Search discards per-tab filters; scope and query remain independent user state. */
+    fun resetBrowseOptions() {
+        seriesBrowseOptions.value = defaultSearchOptions(BrowseContentType.Series)
+        booksBrowseOptions.value = defaultSearchOptions(BrowseContentType.Books)
     }
 
     /** Library scope switch (pinned/all/library:{id}, persisted; mirrors iOS @AppStorage("searchBrowseScope")). */

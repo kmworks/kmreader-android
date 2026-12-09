@@ -38,24 +38,32 @@ class SearchRepository @Inject constructor(
         options: BrowseOptions? = null,
         page: Int = 0,
         size: Int = 30,
+        extraConditions: List<JsonObject> = emptyList(),
+        sortOverride: List<String>? = null,
+        unpaged: Boolean? = null,
     ): Paged<Series> {
         val api = listSearchApi() ?: return Paged(emptyList(), hasMore = false)
         val result = api.series(
             searchBody(
                 // When options exist they stack with full-text search (mirrors the filter semantics of the iOS search tab)
                 condition = if (options != null) {
-                    combinedCondition(seriesConditions(libraryIds, options))
+                    combinedCondition(seriesConditions(libraryIds, options) + extraConditions)
                 } else {
-                    libraryIds?.takeIf { it.isNotEmpty() }?.let { libraryCondition(it) }
+                    combinedCondition(
+                        listOfNotNull(
+                            libraryIds?.takeIf { it.isNotEmpty() }?.let { libraryCondition(it) },
+                        ) + extraConditions,
+                    )
                 },
                 fullTextSearch = term.ifBlank { null },
             ),
             page = page,
             size = size,
+            unpaged = unpaged,
             // Relevance (the search tab's default) sends no sort, so Komga ranks the hits
             // (SeriesService.getSeries does the same); a field picked in the sort card is honoured
-            // even while a term is present.
-            sort = options?.takeIf { it.sortField != SortRelevance }?.let { seriesSort(it) },
+            // even while a term is present. A section/member query may pin its own native order instead.
+            sort = sortOverride ?: options?.takeIf { it.sortField != SortRelevance }?.let { seriesSort(it) },
         ).awaitBodyOrThrow() ?: return Paged(emptyList(), hasMore = false)
         return result.toSeriesPage()
     }
@@ -67,21 +75,29 @@ class SearchRepository @Inject constructor(
         options: BrowseOptions? = null,
         page: Int = 0,
         size: Int = 30,
+        extraConditions: List<JsonObject> = emptyList(),
+        sortOverride: List<String>? = null,
+        unpaged: Boolean? = null,
     ): Paged<Book> {
         val api = listSearchApi() ?: return Paged(emptyList(), hasMore = false)
         val result = api.books(
             searchBody(
                 condition = if (options != null) {
-                    combinedCondition(bookConditions(libraryIds, options))
+                    combinedCondition(bookConditions(libraryIds, options) + extraConditions)
                 } else {
-                    libraryIds?.takeIf { it.isNotEmpty() }?.let { libraryCondition(it) }
+                    combinedCondition(
+                        listOfNotNull(
+                            libraryIds?.takeIf { it.isNotEmpty() }?.let { libraryCondition(it) },
+                        ) + extraConditions,
+                    )
                 },
                 fullTextSearch = term.ifBlank { null },
             ),
             page = page,
             size = size,
+            unpaged = unpaged,
             // Same as the series call: relevance sends no sort, a picked field always applies.
-            sort = options?.takeIf { it.sortField != SortRelevance }?.let { bookSort(it) },
+            sort = sortOverride ?: options?.takeIf { it.sortField != SortRelevance }?.let { bookSort(it) },
         ).awaitBodyOrThrow() ?: return Paged(emptyList(), hasMore = false)
         return result.toBookPage()
     }
@@ -285,13 +301,21 @@ class SearchRepository @Inject constructor(
         options: BrowseOptions,
         page: Int = 0,
         size: Int = 50,
+        extraConditions: List<JsonObject> = emptyList(),
+        sortOverride: List<String>? = null,
+        unpaged: Boolean? = null,
     ): Paged<Series>? {
         val api = listSearchApi() ?: return null
         val body = searchBody(
-            condition = combinedCondition(seriesConditions(libraryIds, options)),
+            condition = combinedCondition(seriesConditions(libraryIds, options) + extraConditions),
         )
-        val result = api.series(body, page = page, size = size, sort = seriesSort(options))
-            .awaitBodyOrThrow() ?: return null
+        val result = api.series(
+            body,
+            page = page,
+            size = size,
+            sort = sortOverride ?: seriesSort(options),
+            unpaged = unpaged,
+        ).awaitBodyOrThrow() ?: return null
         return result.toSeriesPage()
     }
 
@@ -301,15 +325,29 @@ class SearchRepository @Inject constructor(
         options: BrowseOptions,
         page: Int = 0,
         size: Int = 50,
+        extraConditions: List<JsonObject> = emptyList(),
+        sortOverride: List<String>? = null,
+        unpaged: Boolean? = null,
     ): Paged<Book>? {
         val api = listSearchApi() ?: return null
         val body = searchBody(
-            condition = combinedCondition(bookConditions(libraryIds, options)),
+            condition = combinedCondition(bookConditions(libraryIds, options) + extraConditions),
         )
-        val result = api.books(body, page = page, size = size, sort = bookSort(options))
-            .awaitBodyOrThrow() ?: return null
+        val result = api.books(
+            body,
+            page = page,
+            size = size,
+            sort = sortOverride ?: bookSort(options),
+            unpaged = unpaged,
+        ).awaitBodyOrThrow() ?: return null
         return result.toBookPage()
     }
+
+    /** Public sort mapping shared by ordinary list queries and smart-list overlay queries. */
+    fun bookSortQuery(options: BrowseOptions): List<String> = bookSort(options)
+
+    /** Public sort mapping shared by ordinary list queries and smart-list overlay queries. */
+    fun seriesSortQuery(options: BrowseOptions): List<String> = seriesSort(options)
 
     /** Book filter conditions (condition keys and operators mirror iOS BookSearch.buildCondition). */
     private fun bookConditions(
@@ -320,10 +358,10 @@ class SearchRepository @Inject constructor(
         libraryIds?.takeIf { it.isNotEmpty() }?.let { conditions += libraryCondition(it) }
         conditions += readStatusConditions(options)
         if (options.oneshot == TriState.Include) {
-            conditions += flagLeafCondition("oneshot", "isTrue")
+            conditions += flagLeafCondition("oneShot", "isTrue")
         }
         if (options.oneshot == TriState.Exclude) {
-            conditions += flagLeafCondition("oneshot", "isFalse")
+            conditions += flagLeafCondition("oneShot", "isFalse")
         }
         if (options.deleted == TriState.Include) {
             conditions += flagLeafCondition("deleted", "isTrue")
@@ -355,10 +393,10 @@ class SearchRepository @Inject constructor(
         libraryIds?.takeIf { it.isNotEmpty() }?.let { conditions += libraryCondition(it) }
         conditions += readStatusConditions(options)
         if (options.oneshot == TriState.Include) {
-            conditions += flagLeafCondition("oneshot", "isTrue")
+            conditions += flagLeafCondition("oneShot", "isTrue")
         }
         if (options.oneshot == TriState.Exclude) {
-            conditions += flagLeafCondition("oneshot", "isFalse")
+            conditions += flagLeafCondition("oneShot", "isFalse")
         }
         if (options.deleted == TriState.Include) {
             conditions += flagLeafCondition("deleted", "isTrue")
@@ -382,30 +420,33 @@ class SearchRepository @Inject constructor(
             }
         }
         tagCondition(options)?.let { conditions += it }
-        // Series metadata dimensions: multiple values in one dimension become anyOf is (mirrors the original publisher/genre/… branches)
+        // Series metadata dimensions use their default ALL logic, matching iOS MetadataFilterConfig
+        // (the current Android sheet does not expose per-dimension ANY overrides).
         if (options.publishers.isNotEmpty()) {
-            conditions += anyOfCondition(options.publishers.map { leafCondition("publisher", "is", it) })
+            conditions += allOfCondition(options.publishers.map { leafCondition("publisher", "is", it) })
         }
         if (options.genres.isNotEmpty()) {
-            conditions += anyOfCondition(options.genres.map { leafCondition("genre", "is", it) })
+            conditions += allOfCondition(options.genres.map { leafCondition("genre", "is", it) })
         }
         if (options.ageRatings.isNotEmpty()) {
-            conditions += anyOfCondition(options.ageRatings.map { leafCondition("ageRating", "is", it) })
+            conditions += allOfCondition(options.ageRatings.mapNotNull(::ageRatingCondition))
         }
         if (options.languages.isNotEmpty()) {
-            conditions += anyOfCondition(options.languages.map { leafCondition("language", "is", it) })
+            conditions += allOfCondition(options.languages.map { leafCondition("language", "is", it) })
         }
-        if (options.releaseYears.isNotEmpty()) {
-            conditions += anyOfCondition(options.releaseYears.map { leafCondition("releaseYear", "is", it) })
+        val releaseYears = options.releaseYears.mapNotNull { it.trim().toIntOrNull() }
+        if (releaseYears.isNotEmpty()) {
+            conditions += allOfCondition(releaseYears.map(::releaseYearCondition))
         }
-        // Series status: included statuses are one ∧/∨ group, excluded ones are separate ≠ leaves
+        // Series status: included statuses are one ∧/∨ group, excluded ones share the same wrapper
         // (mirrors includeSeriesStatuses / excludeSeriesStatuses + seriesStatusLogic)
         if (options.seriesStatuses.isNotEmpty()) {
             val leaves = options.seriesStatuses.map { leafCondition("seriesStatus", "is", it.apiName) }
             conditions += if (options.seriesStatusAllMatch) allOfCondition(leaves) else anyOfCondition(leaves)
         }
-        options.excludedSeriesStatuses.forEach {
-            conditions += leafCondition("seriesStatus", "isNot", it.apiName)
+        if (options.excludedSeriesStatuses.isNotEmpty()) {
+            val leaves = options.excludedSeriesStatuses.map { leafCondition("seriesStatus", "isNot", it.apiName) }
+            conditions += if (options.seriesStatusAllMatch) allOfCondition(leaves) else anyOfCondition(leaves)
         }
         notableEntitiesCondition(options)?.let { conditions += it }
         return conditions

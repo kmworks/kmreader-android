@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -39,6 +40,17 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Business
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Stars
+import androidx.compose.material.icons.outlined.TheaterComedy
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChipDefaults
@@ -47,6 +59,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -79,6 +92,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -257,8 +271,10 @@ fun BrowseFilterChipFlow(
     onOpenOptions: () -> Unit,
     onApplyPreset: (SavedFilter) -> Unit,
     modifier: Modifier = Modifier,
+    loading: Boolean = false,
 ) {
     var presetsOpen by remember { mutableStateOf(false) }
+    val loadingLabel = stringResource(R.string.common_loading)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -328,7 +344,14 @@ fun BrowseFilterChipFlow(
             label = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(browseSortFieldLabel(options.sortField, contentType))
-                    if (supportsSortDirection(options.sortField, contentType)) {
+                    if (loading) {
+                        Spacer(Modifier.width(4.dp))
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp).semantics { contentDescription = loadingLabel },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            strokeWidth = 2.dp,
+                        )
+                    } else if (supportsSortDirection(options.sortField, contentType)) {
                         Icon(
                             if (options.sortAscending) Icons.Filled.KeyboardArrowUp
                             else Icons.Filled.KeyboardArrowDown,
@@ -378,13 +401,23 @@ fun BrowseSortChip(
     // Number of conditions narrowing the results, shown as the count badge. The filter chip used to
     // carry that count; with it gone, the chip row has no other way to admit a filtered result set.
     activeFilters: Int = 0,
+    loading: Boolean = false,
 ) {
     val filterCountLabel = stringResource(R.string.browse_filter_count, activeFilters)
+    val loadingLabel = stringResource(R.string.common_loading)
     // The stock M3 badge -- the same red, content colour and inset as the badge on the library's
     // filter button, so the two read as one affordance rather than two visual languages.
     BadgedBox(
         badge = {
-            if (activeFilters > 0) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp).semantics {
+                        contentDescription = loadingLabel
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    strokeWidth = 2.dp,
+                )
+            } else if (activeFilters > 0) {
                 Badge(
                     // A bare digit says nothing on its own; name what it counts
                     modifier = Modifier.clearAndSetSemantics { contentDescription = filterCountLabel },
@@ -436,27 +469,27 @@ fun BrowseOptions.activeFilterLabels(contentType: BrowseContentType): List<Activ
     return buildList {
     readStatuses.forEach { (status, state) ->
         when (state) {
-            TriState.Include -> add(ActiveFilter(stringResource(status.labelRes), negative = false))
-            TriState.Exclude -> add(ActiveFilter(stringResource(status.labelRes), negative = true))
+            TriState.Include -> add(ActiveFilter(stringResource(status.labelRes), negative = false, kind = "readStatus"))
+            TriState.Exclude -> add(ActiveFilter(stringResource(status.labelRes), negative = true, kind = "readStatus"))
             TriState.Off -> Unit
         }
     }
     if (oneshot != TriState.Off) {
-        add(ActiveFilter(stringResource(R.string.filter_oneshot), oneshot == TriState.Exclude))
+        add(ActiveFilter(stringResource(R.string.filter_oneshot), oneshot == TriState.Exclude, kind = "oneshot"))
     }
     // deleted is excluded by default (like the original); only an explicit "include deleted" counts as an active filter
     if (deleted == TriState.Include) {
-        add(ActiveFilter(stringResource(R.string.filter_deleted), negative = false))
+        add(ActiveFilter(stringResource(R.string.filter_deleted), negative = false, kind = "deleted"))
     }
     if (isSeries) {
-        if (complete == TriState.Include) add(ActiveFilter(stringResource(R.string.filter_complete), negative = false))
-        if (complete == TriState.Exclude) add(ActiveFilter(stringResource(R.string.filter_complete), negative = true))
+        if (complete == TriState.Include) add(ActiveFilter(stringResource(R.string.filter_complete), negative = false, kind = "complete"))
+        if (complete == TriState.Exclude) add(ActiveFilter(stringResource(R.string.filter_complete), negative = true, kind = "complete"))
     }
     if (authors.isNotEmpty()) {
-        add(ActiveFilter(authors.joinToString(if (authorLogicAnd) " ∧ " else " ∨ "), negative = false))
+        add(ActiveFilter(authors.joinToString(if (authorLogicAnd) " ∧ " else " ∨ "), negative = false, kind = "author"))
     }
     if (tags.isNotEmpty()) {
-        add(ActiveFilter(tags.joinToString(if (tagLogicAnd) " ∧ " else " ∨ "), negative = false))
+        add(ActiveFilter(tags.joinToString(if (tagLogicAnd) " ∧ " else " ∨ "), negative = false, kind = "tag"))
     }
     if (notableEntities.isNotEmpty()) {
         add(
@@ -468,17 +501,18 @@ fun BrowseOptions.activeFilterLabels(contentType: BrowseContentType): List<Activ
                     ) { "${it.kindLabel(context)} · ${it.name}" },
                 ),
                 negative = false,
+                kind = "notable",
             ),
         )
     }
     if (isSeries) {
-        if (publishers.isNotEmpty()) add(ActiveFilter(publishers.joinToString(" ∨ "), negative = false))
-        if (genres.isNotEmpty()) add(ActiveFilter(genres.joinToString(" ∨ "), negative = false))
-        if (ageRatings.isNotEmpty()) add(ActiveFilter(ageRatings.joinToString(" ∨ ") { "$it+" }, negative = false))
+        if (publishers.isNotEmpty()) add(ActiveFilter(publishers.joinToString(" ∨ "), negative = false, kind = "publisher"))
+        if (genres.isNotEmpty()) add(ActiveFilter(genres.joinToString(" ∨ "), negative = false, kind = "genre"))
+        if (ageRatings.isNotEmpty()) add(ActiveFilter(ageRatings.joinToString(" ∨ ") { "$it+" }, negative = false, kind = "ageRating"))
         if (languages.isNotEmpty()) {
-            add(ActiveFilter(languages.joinToString(" ∨ ") { languageDisplayName(it, displayLocale) }, negative = false))
+            add(ActiveFilter(languages.joinToString(" ∨ ") { languageDisplayName(it, displayLocale) }, negative = false, kind = "language"))
         }
-        if (releaseYears.isNotEmpty()) add(ActiveFilter(releaseYears.joinToString(" ∨ "), negative = false))
+        if (releaseYears.isNotEmpty()) add(ActiveFilter(releaseYears.joinToString(" ∨ "), negative = false, kind = "releaseYear"))
         if (seriesStatuses.isNotEmpty()) {
             val symbol = if (seriesStatusAllMatch) " ∧ " else " ∨ "
             // stringResource is a composable call, so the labels are collected in a loop instead of
@@ -489,11 +523,12 @@ fun BrowseOptions.activeFilterLabels(contentType: BrowseContentType): List<Activ
                 ActiveFilter(
                     statusLabels.joinToString(symbol),
                     negative = false,
+                    kind = "seriesStatus",
                 ),
             )
         }
         excludedSeriesStatuses.forEach { status ->
-            add(ActiveFilter(stringResource(status.labelRes), negative = true))
+            add(ActiveFilter(stringResource(status.labelRes), negative = true, kind = "seriesStatus"))
         }
     }
     }
@@ -513,6 +548,58 @@ private fun NegativeFilterChip(label: String, onClick: () -> Unit) {
             selectedLabelColor = MaterialTheme.colorScheme.onError,
         ),
     )
+}
+
+/**
+ * A second, always-visible row of the conditions narrowing the current list. It mirrors the metadata-chip
+ * jump's field icon + value treatment; tapping a chip reopens the panel rather than pretending it is a close button.
+ */
+@Composable
+fun ActiveFilterChipsRow(
+    options: BrowseOptions,
+    contentType: BrowseContentType,
+    onOpenOptions: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val filters = options.activeFilterLabels(contentType)
+    if (filters.isEmpty()) return
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        filters.forEach { filter ->
+            if (filter.negative) {
+                NegativeFilterChip(label = filter.label, onClick = onOpenOptions)
+            } else {
+                MetaChip(
+                    text = filter.label,
+                    icon = activeFilterKindIcon(filter.kind),
+                    onClickLabel = stringResource(R.string.browse_filter),
+                    onClick = onOpenOptions,
+                )
+            }
+        }
+    }
+}
+
+private fun activeFilterKindIcon(kind: String): ImageVector = when (kind) {
+    "readStatus" -> Icons.Outlined.CheckCircle
+    "oneshot" -> Icons.AutoMirrored.Outlined.MenuBook
+    "deleted" -> Icons.Outlined.Delete
+    "complete" -> Icons.Outlined.CheckCircle
+    "author" -> Icons.Outlined.Person
+    "tag" -> Icons.Outlined.Sell
+    "notable" -> Icons.Outlined.Stars
+    "publisher" -> Icons.Outlined.Business
+    "genre" -> Icons.Outlined.TheaterComedy
+    "ageRating" -> Icons.Outlined.StarBorder
+    "language" -> Icons.Outlined.Translate
+    "releaseYear" -> Icons.Outlined.CalendarMonth
+    "seriesStatus" -> Icons.Outlined.Bolt
+    else -> Icons.Outlined.Sell
 }
 
 /**

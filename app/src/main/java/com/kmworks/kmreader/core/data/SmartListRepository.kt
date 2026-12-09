@@ -3,6 +3,8 @@ package com.kmworks.kmreader.core.data
 import com.kmworks.kmreader.core.api.model.BookDto
 import com.kmworks.kmreader.core.api.model.SeriesDto
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseOptions
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.json.JsonObject
@@ -16,6 +18,7 @@ import kotlinx.serialization.json.JsonObject
 @Singleton
 class SmartListRepository @Inject constructor(
     private val sessionManager: SessionManager,
+    private val searchRepository: SearchRepository,
     private val contentChangeBus: ContentChangeBus,
 ) {
 
@@ -53,39 +56,51 @@ class SmartListRepository @Inject constructor(
             ?.also { DetailIdRegistry.registerSmartList(StableIds.smartList(it.id), it.id) }
     }
 
-    /** Matched books (body passes through the search document stored server-side; defaults to an empty document). */
+    /** Matched books. The body is only a page-level overlay; the endpoint ANDs it with the stored filter. */
     suspend fun smartListBooks(
         dtoId: String,
-        search: JsonObject?,
+        options: BrowseOptions,
         page: Int = 0,
         size: Int = 50,
     ): Paged<BookDto> {
         val api = sessionManager.clients.value?.smartLists ?: return Paged(emptyList(), hasMore = false)
+        val overlay = SmartListFilterMapper.searchDocument(
+            contentType = BrowseContentType.Books,
+            options = options,
+            libraryIds = emptyList(),
+            fullTextSearch = "",
+        )
         val body = api.getSmartListBooks(
             id = dtoId,
-            search = search ?: JsonObject(emptyMap()),
+            search = overlay,
             page = page,
             size = size,
-            sort = listOf("metadata.numberSort,asc"),
+            sort = searchRepository.bookSortQuery(options),
         ).awaitBody()
         val items = body?.content.orEmpty()
         return Paged(items, hasMore = items.size >= size && body?.last != true)
     }
 
-    /** Matched series. */
+    /** Matched series; page-level conditions use the same builder as SmartListEditSheet. */
     suspend fun smartListSeries(
         dtoId: String,
-        search: JsonObject?,
+        options: BrowseOptions,
         page: Int = 0,
         size: Int = 50,
     ): Paged<SeriesDto> {
         val api = sessionManager.clients.value?.smartLists ?: return Paged(emptyList(), hasMore = false)
+        val overlay = SmartListFilterMapper.searchDocument(
+            contentType = BrowseContentType.Series,
+            options = options,
+            libraryIds = emptyList(),
+            fullTextSearch = "",
+        )
         val body = api.getSmartListSeries(
             id = dtoId,
-            search = search ?: JsonObject(emptyMap()),
+            search = overlay,
             page = page,
             size = size,
-            sort = listOf("metadata.titleSort,asc"),
+            sort = searchRepository.seriesSortQuery(options),
         ).awaitBody()
         val items = body?.content.orEmpty()
         return Paged(items, hasMore = items.size >= size && body?.last != true)

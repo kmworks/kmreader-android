@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -87,6 +86,7 @@ import com.kmworks.kmreader.ui.components.BookListRow
 import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassFilterButton
 import com.kmworks.kmreader.ui.components.activeFilterLabels
+import com.kmworks.kmreader.ui.components.ActiveFilterChipsRow
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
 import com.kmworks.kmreader.ui.components.BrowseSortChip
@@ -108,7 +108,10 @@ import com.kmworks.kmreader.ui.components.LibraryPinSheet
 import com.kmworks.kmreader.ui.components.SeriesGridCard
 import com.kmworks.kmreader.ui.components.SeriesListRow
 import com.kmworks.kmreader.ui.components.libraryScopeLabel
-import com.kmworks.kmreader.ui.components.libraryScopeIcon
+import com.kmworks.kmreader.ui.components.LibraryScopeButton
+import com.kmworks.kmreader.ui.components.QueryLoadingAction
+import com.kmworks.kmreader.ui.components.isLoading
+import com.kmworks.kmreader.ui.components.rememberQueryLoadingController
 import com.kmworks.kmreader.ui.components.deviceBrowseLayoutDefault
 import com.kmworks.kmreader.ui.components.rememberPersistentBrowseLayout
 import com.kmworks.kmreader.ui.components.bookContextMenuItems
@@ -307,6 +310,13 @@ fun LibraryScreen(
     }
     // Display name of the current scope (mirrors iOS LibraryScopeMenu)
     val scopeLabel = libraryScopeLabel(state.scope, state.libraries)
+    val queryLoading = rememberQueryLoadingController(state.loading && !pulling)
+    val changeScope: (String) -> Unit = { next ->
+        if (next != state.scope) {
+            queryLoading.action = QueryLoadingAction.Scope
+            viewModel.setScope(next)
+        }
+    }
 
     // Series/books keep independent scroll positions, so both grids feed the same haze state for the bar.
     val seriesGridState = rememberLazyGridState()
@@ -568,18 +578,17 @@ fun LibraryScreen(
                 // The menu must live inside the same Box as its anchor button: a DropdownMenu placed directly in
                 // the actions Row anchors its popup to that full-width Row and opens against the screen's left edge.
                 Box {
-                    GlassActionButton(
-                        onClick = { scopeMenuOpen = true },
+                    LibraryScopeButton(
+                        scope = state.scope,
+                        pinnedIds = state.pinnedIds,
+                        libraryCount = state.libraries.size,
+                        contentDescription = scopeLabel,
+                        loading = queryLoading.isLoading(QueryLoadingAction.Scope, state.loading && !pulling),
                         hazeState = hazeState,
                         enabled = !batchState.isRunning,
-                    ) {
-                        Crossfade(
-                            targetState = libraryScopeIcon(state.scope, state.pinnedIds, state.libraries.size),
-                            label = "libraryScopeIcon",
-                        ) { icon ->
-                            Icon(icon, contentDescription = scopeLabel)
-                        }
-                    }
+                        onClick = { scopeMenuOpen = true },
+                        crossfadeLabel = "libraryScopeIcon",
+                    )
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,
                         onDismissRequest = { scopeMenuOpen = false },
@@ -593,7 +602,7 @@ fun LibraryScreen(
                                     Icon(Icons.Filled.PushPin, contentDescription = null)
                                 },
                                 onClick = {
-                                    viewModel.setScope(AppSettingsStore.SCOPE_PINNED)
+                                    changeScope(AppSettingsStore.SCOPE_PINNED)
                                     scopeMenuOpen = false
                                 },
                             )
@@ -601,7 +610,7 @@ fun LibraryScreen(
                         AppMenuItem(
                             text = stringResource(R.string.common_all_libraries),
                             onClick = {
-                                viewModel.setScope(AppSettingsStore.SCOPE_ALL)
+                                changeScope(AppSettingsStore.SCOPE_ALL)
                                 scopeMenuOpen = false
                             },
                         )
@@ -609,7 +618,7 @@ fun LibraryScreen(
                             AppMenuItem(
                                 text = library.name,
                                 onClick = {
-                                    viewModel.setScope(AppSettingsStore.scopeForLibrary(library.id))
+                                    changeScope(AppSettingsStore.scopeForLibrary(library.id))
                                     scopeMenuOpen = false
                                 },
                             )
@@ -632,6 +641,7 @@ fun LibraryScreen(
                         LibraryContentType.Series -> state.seriesBrowseOptions
                         LibraryContentType.Books -> state.booksBrowseOptions
                     }.activeFilterLabels(browseContentType).size,
+                    loading = queryLoading.isLoading(QueryLoadingAction.Filter, state.loading && !pulling),
                 )
                 Box {
                     GlassActionButton(
@@ -758,7 +768,16 @@ fun LibraryScreen(
                 LibraryContentType.Series -> state.seriesBrowseOptions
                 LibraryContentType.Books -> state.booksBrowseOptions
             },
-            onConfirm = { options -> viewModel.setBrowseOptions(browseContentType, options) },
+            onConfirm = { options ->
+                val current = when (contentType) {
+                    LibraryContentType.Series -> state.seriesBrowseOptions
+                    LibraryContentType.Books -> state.booksBrowseOptions
+                }
+                if (options != current) {
+                    queryLoading.action = QueryLoadingAction.Filter
+                    viewModel.setBrowseOptions(browseContentType, options)
+                }
+            },
             onDismiss = { showOptionsSheet = false },
             contentType = browseContentType,
             suggestionLibraryIds = resolveLibraryScopeIds(state.scope, state.pinnedIds),
@@ -769,6 +788,7 @@ fun LibraryScreen(
             libraries = state.libraries,
             pinnedIds = state.pinnedIds,
             onSave = { ids ->
+                if (ids != state.pinnedIds) queryLoading.action = QueryLoadingAction.Scope
                 viewModel.setPinnedLibraries(ids)
                 showPinSheet = false
             },
@@ -1104,8 +1124,8 @@ private fun LibraryErrorText(message: String, horizontalPadding: Dp = 16.dp) {
 }
 
 /**
- * Header rows of the library page: content-type chips carrying the server-side totals, the sort chip and the
- * active metadata-filter chip. It lives inside the scrolling content (instead of above it like the original
+ * Header rows of the library page: content-type chips carrying the server-side totals, the sort chip, the
+ * active-condition row and the active metadata-filter chip. It lives inside the scrolling content (instead of above it like the original
  * toolbar captions), so it scrolls away under the frosted bar and the grid starts right below it.
  */
 @Composable
@@ -1151,6 +1171,11 @@ private fun LibraryHeader(
                 )
             }
         }
+        ActiveFilterChipsRow(
+            options = sortOptions,
+            contentType = sortContentType,
+            onOpenOptions = onOpenSort,
+        )
         // Target of the metadata-chip jump. It wears the very chip that was tapped on the detail page (field
         // icon + value, no close glyph): the condition is metadata, not a text filter, and tapping the chip
         // drops it again (the page itself stays, like a browse page whose filter was reset).

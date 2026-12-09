@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -72,7 +71,7 @@ import com.kmworks.kmreader.ui.components.libraryScopeLabel
 import com.kmworks.kmreader.ui.components.seriesContextMenuItems
 import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
-import com.kmworks.kmreader.ui.components.libraryScopeIcon
+import com.kmworks.kmreader.ui.components.LibraryScopeButton
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
@@ -155,14 +154,16 @@ fun DashboardScreen(
             actions = {
                 // Visibility-scope switch matching the library/list pages: text button + dropdown
                 Box {
-                    GlassActionButton(onClick = { scopeMenuOpen = true }, hazeState = hazeState) {
-                        Crossfade(
-                            targetState = libraryScopeIcon(state.libraryScope, state.pinnedIds, state.libraries.size),
-                            label = "dashboardScopeIcon",
-                        ) { icon ->
-                            Icon(icon, contentDescription = libraryScopeLabel(state.libraryScope, state.libraries))
-                        }
-                    }
+                    LibraryScopeButton(
+                        scope = state.libraryScope,
+                        pinnedIds = state.pinnedIds,
+                        libraryCount = state.libraries.size,
+                        contentDescription = libraryScopeLabel(state.libraryScope, state.libraries),
+                        loading = state.loading && !pulling,
+                        hazeState = hazeState,
+                        onClick = { scopeMenuOpen = true },
+                        crossfadeLabel = "dashboardScopeIcon",
+                    )
                     KmDropdownMenu(
                         expanded = scopeMenuOpen,
                         onDismissRequest = { scopeMenuOpen = false },

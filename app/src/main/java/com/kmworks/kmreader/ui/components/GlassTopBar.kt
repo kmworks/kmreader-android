@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.outlined.FilterAlt
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +65,8 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -192,16 +195,29 @@ fun GlassFilterButton(
     activeCount: Int,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    loading: Boolean = false,
 ) {
+    val description = if (activeCount > 0) {
+        stringResource(R.string.browse_filter_count, activeCount)
+    } else {
+        stringResource(R.string.browse_filter)
+    }
+    val loadingDescription = stringResource(R.string.common_loading)
     GlassActionButton(onClick = onClick, hazeState = hazeState, modifier = modifier, enabled = enabled) {
-        Icon(
-            imageVector = if (activeCount > 0) Icons.Filled.FilterAlt else Icons.Outlined.FilterAlt,
-            contentDescription = if (activeCount > 0) {
-                stringResource(R.string.browse_filter_count, activeCount)
-            } else {
-                stringResource(R.string.browse_filter)
-            },
-        )
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp).semantics {
+                    this.contentDescription = "$description, $loadingDescription"
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Icon(
+                imageVector = if (activeCount > 0) Icons.Filled.FilterAlt else Icons.Outlined.FilterAlt,
+                contentDescription = description,
+            )
+        }
     }
 }
 

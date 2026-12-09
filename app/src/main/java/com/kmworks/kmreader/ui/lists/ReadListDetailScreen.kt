@@ -76,7 +76,6 @@ import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
-import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.ReadListDetail
 import com.kmworks.kmreader.data.ReadStatus
 import com.kmworks.kmreader.data.TriState
@@ -165,7 +164,7 @@ fun ReadListDetailScreen(
     )
     val sourceBooks = state.books ?: emptyList()
     val (layout, setLayout) = rememberPersistentBrowseLayout("readListDetail", BrowseLayout.List)
-    var options by remember { mutableStateOf(defaultBrowseOptions(BrowseContentType.Books)) }
+    val options by viewModel.options.collectAsState()
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<ReadListSelectionMode?>(null) }
     var selected by remember { mutableStateOf(setOf<Int>()) }
@@ -194,7 +193,9 @@ fun ReadListDetailScreen(
     val visible = sourceBooks.map { b ->
         demoMarks[b.id]?.let { r -> b.copy(progress = if (r) 1f else null) } ?: b
     }
-    val books = visible.filter { matchesReadStatus(it, options) }
+    // books/list applies every condition and explicit sort server-side. Only demo rows need a local
+    // read-status fallback; keeping real rows out of it also preserves the server's readListId order.
+    val books = if (state.hasSession) visible else visible.filter { matchesReadStatus(it, options) }
     val continuation = visible.indexOfFirst { it.progress == null || it.progress < 1f }
         .let { if (it < 0) null else it }
     val heroFirst = visible.firstOrNull()
@@ -460,10 +461,11 @@ fun ReadListDetailScreen(
                             canBatch = state.isAdmin && state.hasSession && !offline,
                             canManageMembers = state.isAdmin,
                             options = options,
+                            loading = state.loading,
                             layout = layout,
                             onLayoutChange = { setLayout(it) },
                             onOpenOptions = { optionsOpen = true },
-                            onApplyPreset = { options = it.options },
+                            onApplyPreset = { viewModel.setOptions(it.options) },
                             onStartBatch = { selectionMode = ReadListSelectionMode.Batch },
                             onStartManagingMembers = { selectionMode = ReadListSelectionMode.Members },
                         )
@@ -518,10 +520,11 @@ fun ReadListDetailScreen(
                         canBatch = state.isAdmin && state.hasSession && !offline,
                         canManageMembers = state.isAdmin,
                         options = options,
+                        loading = state.loading,
                         layout = layout,
                         onLayoutChange = { setLayout(it) },
                         onOpenOptions = { optionsOpen = true },
-                        onApplyPreset = { options = it.options },
+                        onApplyPreset = { viewModel.setOptions(it.options) },
                         onStartBatch = { selectionMode = ReadListSelectionMode.Batch },
                         onStartManagingMembers = { selectionMode = ReadListSelectionMode.Members },
                     )
@@ -556,7 +559,7 @@ fun ReadListDetailScreen(
     if (optionsOpen) {
         BrowseOptionsSheet(
             initialOptions = options,
-            onConfirm = { options = it },
+            onConfirm = { viewModel.setOptions(it) },
             onDismiss = { optionsOpen = false },
             contentType = BrowseContentType.Books,
             suggestionReadListStableId = readList.id,
@@ -940,6 +943,7 @@ private fun ReadListToolbar(
     canBatch: Boolean,
     canManageMembers: Boolean,
     options: BrowseOptions,
+    loading: Boolean,
     layout: BrowseLayout,
     onLayoutChange: (BrowseLayout) -> Unit,
     onOpenOptions: () -> Unit,
@@ -956,6 +960,7 @@ private fun ReadListToolbar(
             onOpenOptions = onOpenOptions,
             onApplyPreset = onApplyPreset,
             modifier = Modifier.weight(1f),
+            loading = loading,
         )
         // iOS exposes two entries: online full batch selection and a separate ADMIN member editor.
         if (selectionMode == null) {

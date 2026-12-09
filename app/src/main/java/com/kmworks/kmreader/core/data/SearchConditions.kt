@@ -79,6 +79,25 @@ internal fun notableEntityCondition(kind: String, name: String): JsonObject =
         },
     )
 
+/** Numeric age-rating leaf (Komga's value is an integer, not a display string). */
+internal fun ageRatingCondition(raw: String): JsonObject? {
+    val rating = raw.trim().toIntOrNull() ?: return null
+    return buildJsonObject {
+        putJsonObject("ageRating") {
+            put("operator", "is")
+            put("value", rating)
+        }
+    }
+}
+
+/** One release year as the after(Y-1)-12-31 / before(Y+1)-01-01 pair used by iOS SeriesSearch. */
+internal fun releaseYearCondition(year: Int): JsonObject = allOfCondition(
+    listOf(
+        dateLeafCondition("releaseDate", "after", "${year - 1}-12-31T12:00:00Z"),
+        dateLeafCondition("releaseDate", "before", "${year + 1}-01-01T12:00:00Z"),
+    ),
+)
+
 /** Library condition: a single library is a libraryId is leaf, several libraries become anyOf (mirrors the iOS libraryIds branch). */
 internal fun libraryCondition(libraryIds: List<String>): JsonObject {
     val leaves = libraryIds.map { leafCondition("libraryId", "is", it) }

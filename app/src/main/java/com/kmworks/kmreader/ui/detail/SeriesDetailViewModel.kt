@@ -14,6 +14,8 @@ import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.ContentRowRefresher
 import com.kmworks.kmreader.core.data.ContentChangeKind
 import com.kmworks.kmreader.core.data.PatchOutcome
+import com.kmworks.kmreader.core.data.SearchRepository
+import com.kmworks.kmreader.core.data.leafCondition
 import com.kmworks.kmreader.core.data.observeChanges
 import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.ImageCacheStore
@@ -39,6 +41,9 @@ import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.core.tracker.TrackerRepository
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
+import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.completionMessage
@@ -108,6 +113,7 @@ data class SeriesDetailUiState(
 class SeriesDetailViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val detailRepository: DetailRepository,
+    private val searchRepository: SearchRepository,
     private val actionRepository: ActionRepository,
     private val bookBatchActions: BookBatchActions,
     private val listRepository: ListRepository,
@@ -141,6 +147,10 @@ class SeriesDetailViewModel @Inject constructor(
 
     private val _readLists = MutableStateFlow<List<ListEntry>?>(null)
     val readLists: StateFlow<List<ListEntry>?> = _readLists.asStateFlow()
+
+    /** Overlay query for this series' books; changing it deliberately starts a fresh filtered result set. */
+    private val _bookBrowseOptions = MutableStateFlow(defaultBrowseOptions(BrowseContentType.Books))
+    val bookBrowseOptions: StateFlow<BrowseOptions> = _bookBrowseOptions.asStateFlow()
 
     /** Full DTO membership behind the picker rows; a partial match must remain actionable. */
     private val _readListMembers = MutableStateFlow<Map<Int, Set<String>>>(emptyMap())
@@ -228,9 +238,16 @@ class SeriesDetailViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             lastReloadAtMs = SystemClock.elapsedRealtime()
             try {
-                val (seriesDto, bookDtos) = coroutineScope {
+                val (seriesDto, bookItems) = coroutineScope {
                     val s = async { detailRepository.seriesDetail(dtoId) }
-                    val b = async { detailRepository.seriesBooks(dtoId) }
+                    val b = async {
+                        searchRepository.browseBooksPage(
+                            libraryIds = null,
+                            options = _bookBrowseOptions.value,
+                            extraConditions = listOf(leafCondition("seriesId", "is", dtoId)),
+                            unpaged = true,
+                        )
+                    }
                     s.await() to b.await()
                 }
                 // komf capability gate: kmrs feature + admin (mirrors KomfIntegrationStore)
@@ -239,7 +256,7 @@ class SeriesDetailViewModel @Inject constructor(
                 // Membership collections: failures yield an empty list and never block the detail body
                 val memberships = detailRepository.seriesCollections(dtoId)
                     .map { it.toListEntry() }
-                val books = bookDtos.map { it.toUiBook() }
+                val books = bookItems?.items.orEmpty()
                 _uiState.update {
                     it.copy(
                         loading = false,
@@ -305,6 +322,13 @@ class SeriesDetailViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** Applies every book condition to the server query instead of merely changing the chip row. */
+    fun setBookBrowseOptions(options: BrowseOptions) {
+        if (_bookBrowseOptions.value == options) return
+        _bookBrowseOptions.value = options
+        reloadDetail()
     }
 
     /** Loads the collections on demand (for the "add to collection" picker). */

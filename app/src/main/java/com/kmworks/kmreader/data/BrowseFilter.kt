@@ -49,7 +49,7 @@ enum class BrowseContentType(@param:StringRes val labelRes: Int) {
 }
 
 /** An activated filter condition (negative = excluded; chips render with the inverted variant). */
-data class ActiveFilter(val label: String, val negative: Boolean)
+data class ActiveFilter(val label: String, val negative: Boolean, val kind: String = "")
 
 /**
  * Browse filters + sort for one content type (series or books).
