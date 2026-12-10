@@ -66,9 +66,21 @@ class LocalCatalogRepository @Inject constructor(
      * of a hidden second shelf.
      */
     suspend fun libraries(): List<LibraryDto> = withContext(Dispatchers.IO) {
-        val sources = dao.sources()
-        if (sources.isEmpty()) return@withContext listOf(library())
-        sources.map { source -> LibraryDto(id = source.libraryId, name = source.displayName) }
+        // The managed shelf is always listed, even before the first import writes its source row:
+        // it is where 导入 puts books. Returning only the rows that exist made the shelf vanish the
+        // moment a linked folder was added, and the imported books became unreachable — they live in
+        // `local-default`, which was no longer in the picker at all.
+        val managed = dao.source(LocalInstance.DEFAULT_LIBRARY_ID)
+            ?.let { LibraryDto(id = it.libraryId, name = it.displayName) }
+            ?: library()
+        buildList {
+            add(managed)
+            dao.sources().forEach { source ->
+                if (source.libraryId != LocalInstance.DEFAULT_LIBRARY_ID) {
+                    add(LibraryDto(id = source.libraryId, name = source.displayName))
+                }
+            }
+        }
     }
 
     suspend fun books(): List<BookDto> = withContext(Dispatchers.IO) {

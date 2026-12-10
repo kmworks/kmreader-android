@@ -430,20 +430,6 @@ private fun settingsGroups(
                     onClick = { navigate(SettingsPage.Network) },
                 ),
             )
-            // Where the books on this device come from: the managed shelf plus every linked folder.
-            // Server mode has its own answer (服务器账户 lists the servers), so this row is local-only.
-            if (localSession) {
-                add(
-                    SettingsRow(
-                        title = stringResource(R.string.settings_local_libraries_title),
-                        subtitle = stringResource(R.string.settings_local_libraries_subtitle),
-                        icon = Icons.Outlined.FolderOpen,
-                        accent = SettingsAccent.Blue,
-                        selected = selectedPage == SettingsPage.LocalLibraries,
-                        onClick = { navigate(SettingsPage.LocalLibraries) },
-                    ),
-                )
-            }
             // The event stream belongs to a server. On My Device there is nothing to dial, so the page
             // would sit at "未连接 / 最后事件：无" forever with a switch that changes nothing; iOS does
             // not offer this row in local mode either.
@@ -500,9 +486,21 @@ private fun settingsGroups(
                     onClick = { navigate(SettingsPage.Account) },
                 ),
             )
-            // No On My Device row: this group is the account, and a local library is not one. The way in
-            // is the sign-in screen ("Use On My Device") and the card at the top of 服务器账户, which is
-            // the page where "which instance am I in" is answered. 服务器账户 is also the way back.
+            // On My Device has no account of its own, but this is where "what am I looking at" is
+            // answered: the instance row says 本机, and the row under 服务器账户 opens the folders that
+            // shelf reads from. Server mode keeps this page about servers only.
+            if (localSession) {
+                add(
+                    SettingsRow(
+                        title = stringResource(R.string.settings_local_libraries_title),
+                        subtitle = stringResource(R.string.settings_local_libraries_subtitle),
+                        icon = Icons.Outlined.FolderOpen,
+                        accent = SettingsAccent.Blue,
+                        selected = selectedPage == SettingsPage.LocalLibraries,
+                        onClick = { navigate(SettingsPage.LocalLibraries) },
+                    ),
+                )
+            }
             // Server administration is admin-only (mirrors iOS SettingsView: the server-management
             // section is gated by current.isAdmin).
             if (isAdmin) {

@@ -25,6 +25,7 @@ import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.ImageCacheStore
 import com.kmworks.kmreader.core.data.LibraryRepository
 import com.kmworks.kmreader.core.data.ListRepository
+import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.data.PatchOutcome
 import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.SeriesRepository
@@ -412,8 +413,24 @@ class LibraryViewModel @Inject constructor(
         if (uris.isEmpty()) return
         viewModelScope.launch {
             var accepted = 0
-            uris.forEach { uri -> if (localImporter.enqueue(uri) != null) accepted++ }
-            if (accepted == 0) _events.emit(context.getString(R.string.local_import_unsupported))
+            var openFailed = 0
+            uris.forEach { uri ->
+                // A URI the provider refuses (or a database that is momentarily unavailable) throws;
+                // that is not "this file type is unsupported" and must not be reported as one.
+                val outcome = runCatching { localImporter.enqueue(uri) }
+                when {
+                    outcome.getOrNull() != null -> accepted++
+                    outcome.isFailure -> {
+                        openFailed++
+                        AppLog.w(TAG, "queue ${uri.lastPathSegment} failed: ${outcome.exceptionOrNull()?.message}")
+                    }
+                }
+            }
+            when {
+                accepted > 0 -> Unit
+                openFailed > 0 -> _events.emit(context.getString(R.string.local_import_open_failed))
+                else -> _events.emit(context.getString(R.string.local_import_unsupported))
+            }
             refreshLocalImportState()
         }
     }
@@ -1455,6 +1472,7 @@ class LibraryViewModel @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "LibraryViewModel"
         /** Page size, mirroring pageSize = 50 of the original SeriesViewModel/BookViewModel. */
         const val PAGE_SIZE = 50
 

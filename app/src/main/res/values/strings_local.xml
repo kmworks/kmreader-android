@@ -19,6 +19,7 @@
     <string name="settings_local_libraries_subtitle">Folders on this device</string>
     <string name="local_libraries_intro">Books stay in the folder you choose. Removing a folder here only forgets it — its files are never deleted.</string>
     <string name="local_libraries_add">Add folder</string>
+    <string name="local_libraries_not_a_folder">That is not a folder. Pick a folder, not a single file.</string>
     <string name="local_libraries_rescan">Rescan</string>
     <string name="local_libraries_remove">Remove</string>
     <string name="local_libraries_remove_title">Remove “%1$s”?</string>
@@ -30,6 +31,7 @@
     <string name="local_libraries_last_scan">Last scan: %1$s</string>
     <string name="local_libraries_empty">No folders linked yet. Add one to read books where they are.</string>
     <string name="local_libraries_scan_result">%1$d added, %2$d removed</string>
+    <string name="local_libraries_scan_skipped">%1$d skipped (not readable or not a book)</string>
     <string name="local_libraries_managed">Imported books</string>
     <string name="local_libraries_managed_subtitle">Copies in app storage</string>
 

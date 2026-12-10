@@ -18,6 +18,7 @@
     <string name="settings_local_libraries_subtitle">本机上的文件夹</string>
     <string name="local_libraries_intro">书籍会留在你选择的文件夹里。在这里移除只会忘记它，不会删除任何文件。</string>
     <string name="local_libraries_add">添加文件夹</string>
+    <string name="local_libraries_not_a_folder">这不是文件夹。请选择一个文件夹，而不是单个文件。</string>
     <string name="local_libraries_rescan">重新扫描</string>
     <string name="local_libraries_remove">移除</string>
     <string name="local_libraries_remove_title">移除“%1$s”？</string>
@@ -29,6 +30,7 @@
     <string name="local_libraries_last_scan">上次扫描：%1$s</string>
     <string name="local_libraries_empty">还没有链接任何文件夹。添加一个即可原地阅读。</string>
     <string name="local_libraries_scan_result">新增 %1$d 本，移除 %2$d 本</string>
+    <string name="local_libraries_scan_skipped">跳过 %1$d 个（无法读取或不是书籍）</string>
     <string name="local_libraries_managed">已导入书籍</string>
     <string name="local_libraries_managed_subtitle">应用存储中的副本</string>
 

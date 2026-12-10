@@ -1340,11 +1340,16 @@ private fun LocalImportFailureBanner(count: Int, onRetry: () -> Unit) {
     }
 }
 
-/** Everything the managed importer validates. CBR/RAR/EPUB are not part of this pass and are not offered. */
+/**
+ * Everything the importer validates. EPUB is included: the picker filters on the *declared* MIME
+ * type, so a `.epub` offered as `application/epub+zip` was invisible and the import looked broken.
+ * RAR/CBR are not listed because the importer does not accept them yet.
+ */
 private val LOCAL_IMPORT_MIME_TYPES = arrayOf(
     "application/zip",
     "application/x-cbz",
     "application/vnd.comicbook+zip",
     "application/pdf",
+    "application/epub+zip",
     "application/octet-stream",
 )

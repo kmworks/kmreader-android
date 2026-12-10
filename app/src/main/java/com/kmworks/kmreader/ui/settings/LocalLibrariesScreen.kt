@@ -67,6 +67,8 @@ data class LocalLibrariesUiState(
     val busy: Boolean = false,
     /** Outcome of the last add/rescan, shown under the rows until the next one. */
     val lastResult: LocalScanResult? = null,
+    /** A failure that produced no [LocalScanResult] (the call itself threw). Never silent. */
+    val failure: String? = null,
 )
 
 /**
@@ -140,19 +142,37 @@ class LocalLibrariesViewModel @Inject constructor(
     }
 
     fun addFolder(uri: Uri) {
-        _state.update { it.copy(busy = true, lastResult = null) }
+        _state.update { it.copy(busy = true, lastResult = null, failure = null) }
         viewModelScope.launch {
-            val result = runCatching { linked.addTree(uri) }.getOrNull()
-            _state.update { it.copy(busy = false, lastResult = result) }
+            // Swallowing the exception left the page looking as if the button did nothing at all;
+            // an unwritable grant or a provider that rejects the tree must say so.
+            val outcome = runCatching { linked.addTree(uri) }
+            _state.update {
+                it.copy(
+                    busy = false,
+                    lastResult = outcome.getOrNull(),
+                    failure = outcome.exceptionOrNull()?.let { error ->
+                        error.message ?: error.javaClass.simpleName
+                    },
+                )
+            }
             refresh()
         }
     }
 
     fun rescan(libraryId: String) {
-        _state.update { it.copy(busy = true, lastResult = null) }
+        _state.update { it.copy(busy = true, lastResult = null, failure = null) }
         viewModelScope.launch {
-            val result = runCatching { linked.scan(libraryId) }.getOrNull()
-            _state.update { it.copy(busy = false, lastResult = result) }
+            val outcome = runCatching { linked.scan(libraryId) }
+            _state.update {
+                it.copy(
+                    busy = false,
+                    lastResult = outcome.getOrNull(),
+                    failure = outcome.exceptionOrNull()?.let { error ->
+                        error.message ?: error.javaClass.simpleName
+                    },
+                )
+            }
             refresh()
         }
     }
@@ -230,7 +250,8 @@ fun LocalLibrariesScreen(
             }
             item {
                 SettingsSection(
-                    footer = state.lastResult?.let { describe(it) }
+                    footer = state.failure?.let { stringResource(R.string.local_libraries_failed, it) }
+                        ?: state.lastResult?.let { describe(it) }
                         ?: if (state.rows.size <= 1) stringResource(R.string.local_libraries_empty) else null,
                 ) {
                     SettingsMenuRow(
@@ -281,11 +302,22 @@ private fun sectionFooter(row: LocalLibraryRow): String? = when {
     else -> null
 }
 
+/**
+ * What a scan did. The skipped count matters: a folder whose files are all unreadable or in a format
+ * the importer does not take otherwise reads as "0 added, 0 removed" — the same message as a folder
+ * that is genuinely empty.
+ */
 @Composable
 private fun describe(result: LocalScanResult): String = if (result.failed) {
     stringResource(R.string.local_libraries_failed, result.error.orEmpty())
 } else {
-    stringResource(R.string.local_libraries_scan_result, result.added, result.removed)
+    buildString {
+        append(stringResource(R.string.local_libraries_scan_result, result.added, result.removed))
+        if (result.skipped > 0) {
+            append(' ')
+            append(stringResource(R.string.local_libraries_scan_skipped, result.skipped))
+        }
+    }
 }
 
 private fun formatScanTime(epochMs: Long): String = runCatching {

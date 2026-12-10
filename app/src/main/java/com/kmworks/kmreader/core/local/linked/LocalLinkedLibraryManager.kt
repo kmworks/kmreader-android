@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.net.toUri
 import android.provider.DocumentsContract
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.ContentChange
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.ContentChangeKind
@@ -95,6 +96,16 @@ class LocalLinkedLibraryManager @Inject constructor(
      * an explicit "grant the folder again" state instead of dropping rows.
      */
     suspend fun addTree(treeUri: Uri): LocalScanResult = withContext(Dispatchers.IO) {
+        // A picker that returns a file instead of a folder (some third-party providers do) cannot be
+        // walked at all; say so in the user's language instead of letting getTreeDocumentId throw a
+        // stack-trace-shaped message that the page would have to show verbatim.
+        if (!DocumentsContract.isTreeUri(treeUri)) {
+            return@withContext LocalScanResult(
+                libraryId = libraryIdFor(treeUri),
+                failed = true,
+                error = context.getString(R.string.local_libraries_not_a_folder),
+            )
+        }
         runCatching {
             context.contentResolver.takePersistableUriPermission(
                 treeUri,
