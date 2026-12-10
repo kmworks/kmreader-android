@@ -48,8 +48,6 @@
             android:name=".ExternalImportActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:label="@string/local_import_action"
             android:theme="@style/Theme.KMReader.Transparent">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

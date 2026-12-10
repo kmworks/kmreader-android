@@ -44,9 +44,6 @@ class LocalCatalogReadingStats @Inject constructor(
                 libraryIds = libraryIds,
             )
         }
-
-    /** True when this device holds a catalog, so the page can tell "nothing yet" from "no session". */
-    suspend fun hasData(): Boolean = withContext(Dispatchers.IO) { dao.bookCount() > 0 }
 }
 
 /**

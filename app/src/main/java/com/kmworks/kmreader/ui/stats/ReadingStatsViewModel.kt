@@ -109,6 +109,9 @@ class ReadingStatsViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(ReadingStatsUiState())
     val uiState = _uiState.asStateFlow()
 
+    /** Instance whose numbers are on screen; a change means the previous rows are not this one's. */
+    private var statsSourceKey: String? = null
+
     init {
         // Both the session and the capability probe can change: load once both are ready
         viewModelScope.launch {
@@ -117,6 +120,22 @@ class ReadingStatsViewModel @Inject constructor(
                 sessionManager.clients,
                 serverProfileStore.profile,
             ) { session, clients, _ -> session to (clients != null) }.collect { (session, hasClients) ->
+                // A different instance is a different library list and a different catalog: keeping the
+                // previous one's rows (or its library filter) would show one instance's numbers under
+                // the other's name, which is exactly what "Local stats must not read server data" means.
+                val sourceKey = session.cacheNamespace
+                if (sourceKey != statsSourceKey) {
+                    statsSourceKey = sourceKey
+                    _uiState.update {
+                        it.copy(
+                            libraryId = null,
+                            libraries = emptyList(),
+                            summary = null,
+                            heatmapWeeks = null,
+                            pagesByDate = emptyMap(),
+                        )
+                    }
+                }
                 when {
                     // On My Device answers from its own catalog: it is a session, so the page must not
                     // read as signed out, and it knows a library dimension the cache rows do not.

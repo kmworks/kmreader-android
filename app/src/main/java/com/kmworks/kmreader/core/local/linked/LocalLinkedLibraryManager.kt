@@ -129,6 +129,11 @@ class LocalLinkedLibraryManager @Inject constructor(
 
     /** Rescans one folder. Also the retry path after a revoked grant. */
     suspend fun scan(libraryId: String): LocalScanResult = withContext(Dispatchers.IO) {
+        // A second tap on "rescan" while the first walk is running would interleave two passes over
+        // the same rows; the answer is the pass already in flight, not another one.
+        if (libraryId in _scanning.value) {
+            return@withContext LocalScanResult(libraryId)
+        }
         val source = dao.source(libraryId)
             ?: return@withContext LocalScanResult(libraryId, failed = true, error = "Unknown library")
         val treeUri = source.treeUri?.let(Uri::parse)
