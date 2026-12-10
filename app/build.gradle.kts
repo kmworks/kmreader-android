@@ -158,6 +158,11 @@ kotlin {
     }
 }
 
+ksp {
+    // Room schema output for the durable local catalog; migrations are reviewed against it.
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 tasks.named("preBuild") { dependsOn(fetchNcnnSdk) }
 
 dependencies {

@@ -1,0 +1,135 @@
+package com.kmworks.kmreader.core.local.db
+
+import androidx.room.Dao
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Upsert
+
+@Dao
+abstract class LocalCatalogDao {
+
+    @Query("SELECT * FROM local_sources ORDER BY createdAtMs")
+    abstract suspend fun sources(): List<LocalSourceEntity>
+
+    @Query("SELECT * FROM local_sources WHERE libraryId = :libraryId")
+    abstract suspend fun source(libraryId: String): LocalSourceEntity?
+
+    @Upsert
+    abstract suspend fun upsertSource(source: LocalSourceEntity)
+
+    @Query("SELECT * FROM local_series WHERE libraryId = :libraryId ORDER BY title")
+    abstract suspend fun seriesForLibrary(libraryId: String): List<LocalSeriesEntity>
+
+    @Query("SELECT * FROM local_series WHERE seriesId = :seriesId")
+    abstract suspend fun series(seriesId: String): LocalSeriesEntity?
+
+    @Upsert
+    abstract suspend fun upsertSeries(series: LocalSeriesEntity)
+
+    @Query("SELECT * FROM local_books WHERE bookId = :bookId")
+    abstract suspend fun book(bookId: String): LocalBookEntity?
+
+    @Query(
+        """
+        SELECT * FROM local_books
+        WHERE libraryId = :libraryId
+        ORDER BY numberSort, title
+        LIMIT :limit OFFSET :offset
+        """,
+    )
+    abstract suspend fun books(
+        libraryId: String,
+        limit: Int,
+        offset: Int,
+    ): List<LocalBookEntity>
+
+    @Query("SELECT * FROM local_books WHERE seriesId = :seriesId ORDER BY numberSort, title")
+    abstract suspend fun booksForSeries(seriesId: String): List<LocalBookEntity>
+
+    @Upsert
+    abstract suspend fun upsertBook(book: LocalBookEntity)
+
+    @Query("SELECT * FROM local_book_files WHERE libraryId = :libraryId AND locationKey = :locationKey")
+    abstract suspend fun file(libraryId: String, locationKey: String): LocalBookFileEntity?
+
+    @Query("SELECT * FROM local_book_files WHERE bookId = :bookId LIMIT 1")
+    abstract suspend fun fileForBook(bookId: String): LocalBookFileEntity?
+
+    @Query("SELECT * FROM local_book_files WHERE libraryId = :libraryId AND fullHash = :fullHash LIMIT 1")
+    abstract suspend fun fileByFullHash(libraryId: String, fullHash: String): LocalBookFileEntity?
+
+    @Upsert
+    abstract suspend fun upsertFile(file: LocalBookFileEntity)
+
+    @Upsert
+    abstract suspend fun upsertSeriesSource(source: LocalSeriesSourceEntity)
+
+    @Upsert
+    abstract suspend fun upsertMetadata(entries: List<LocalMetadataIndexEntity>)
+
+    @Upsert
+    abstract suspend fun upsertProgress(progress: LocalReadingProgressEntity)
+
+    @Query("SELECT * FROM local_reading_progress WHERE bookId = :bookId")
+    abstract suspend fun progress(bookId: String): LocalReadingProgressEntity?
+
+    @Upsert
+    abstract suspend fun upsertEpubPosition(position: LocalEpubPositionEntity)
+
+    @Upsert
+    abstract suspend fun upsertEpubBookmark(bookmark: LocalEpubBookmarkEntity)
+
+    @Query(
+        """
+        SELECT * FROM local_epub_bookmarks
+        WHERE bookId = :bookId
+        ORDER BY chapterIndex, chapterFraction, createdAtMs
+        """,
+    )
+    abstract suspend fun epubBookmarks(bookId: String): List<LocalEpubBookmarkEntity>
+
+    @Query("DELETE FROM local_books WHERE bookId = :bookId")
+    abstract suspend fun deleteBookRow(bookId: String)
+
+    @Query("DELETE FROM local_book_files WHERE bookId = :bookId")
+    abstract suspend fun deleteBookFiles(bookId: String)
+
+    @Query("DELETE FROM local_metadata_index WHERE bookId = :bookId")
+    abstract suspend fun deleteBookMetadata(bookId: String)
+
+    @Query("DELETE FROM local_reading_progress WHERE bookId = :bookId")
+    abstract suspend fun deleteBookProgress(bookId: String)
+
+    @Query("DELETE FROM local_epub_positions WHERE bookId = :bookId")
+    abstract suspend fun deleteBookPosition(bookId: String)
+
+    @Query("DELETE FROM local_epub_bookmarks WHERE bookId = :bookId")
+    abstract suspend fun deleteBookBookmarks(bookId: String)
+
+    /**
+     * Remove every row owned by one book in a single transaction. The caller deletes the original
+     * file first: a failure there must leave the catalog row intact for the next safe reconcile.
+     */
+    @Transaction
+    open suspend fun deleteBookCascade(bookId: String) {
+        deleteBookFiles(bookId)
+        deleteBookMetadata(bookId)
+        deleteBookProgress(bookId)
+        deleteBookPosition(bookId)
+        deleteBookBookmarks(bookId)
+        deleteBookRow(bookId)
+    }
+}
+
+@Dao
+abstract class LocalImportJobDao {
+
+    @Query("SELECT * FROM local_import_jobs WHERE state IN (:states) ORDER BY requestedAtMs")
+    abstract suspend fun jobsInStates(states: List<String>): List<LocalImportJobEntity>
+
+    @Upsert
+    abstract suspend fun upsert(job: LocalImportJobEntity)
+
+    @Query("DELETE FROM local_import_jobs WHERE jobId = :jobId")
+    abstract suspend fun delete(jobId: String)
+}

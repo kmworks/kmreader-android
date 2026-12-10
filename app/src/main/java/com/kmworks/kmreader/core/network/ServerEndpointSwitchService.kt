@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.core.network
 
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.logging.AppLog
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -55,6 +56,11 @@ class ServerEndpointSwitchService @Inject constructor(
         val target = endpoint.normalizedUrl
         if (target.isEmpty()) return@withLock EndpointSwitchResult.Unreachable
 
+        // On My Device has no route to switch, and a late probe must not act on the server config
+        // that is merely saved for the way back.
+        if (configStore.activeSession.first() !is ActiveSession.Komga) {
+            return@withLock EndpointSwitchResult.NotActiveInstance
+        }
         val current = configStore.config.first() ?: return@withLock EndpointSwitchResult.NotActiveInstance
         // Only the instance the session is actually signed in to may be switched; a stale row from
         // the list must not hijack another server's session.
@@ -168,6 +174,8 @@ class ServerFailoverCoordinator @Inject constructor(
 
     /** @return true when the session moved to a reachable address (the offline flag clears itself). */
     suspend fun attemptFailover(): Boolean {
+        // The saved Komga config is not an active route while On My Device owns the session.
+        if (configStore.activeSession.first() !is ActiveSession.Komga) return false
         val config = configStore.config.first() ?: return false
         val instance = configStore.instances.first().firstOrNull {
             it.username == config.username && it.containsUrl(config.normalizedBaseUrl)
