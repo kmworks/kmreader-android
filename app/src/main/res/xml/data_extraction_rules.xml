@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ backup policy. Cloud backup must not upload half a local library (catalog without
+  originals, or originals without catalog); device transfer keeps the default all-content rule so
+  a direct phone-to-phone move can carry both. Linked SAF grants are not transferable, so restored
+  linked rows must stay unavailable until the user grants the directory again.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="local-library/originals" />
+        <exclude domain="file" path="local-library/staging" />
+        <exclude domain="database" path="kmreader_local.db" />
+        <exclude domain="database" path="kmreader_local.db-journal" />
+        <exclude domain="database" path="kmreader_local.db-wal" />
+        <exclude domain="database" path="kmreader_local.db-shm" />
+    </cloud-backup>
+</data-extraction-rules>

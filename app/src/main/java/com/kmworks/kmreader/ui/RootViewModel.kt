@@ -6,6 +6,8 @@ import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.download.DownloadedIndex
+import com.kmworks.kmreader.core.local.session.ActiveSession
+import com.kmworks.kmreader.core.local.session.InstanceCapabilities
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
@@ -41,7 +43,7 @@ import kotlinx.coroutines.launch
  */
 enum class SessionGate { Loading, SignedIn, SignedOut }
 
-/** Session gating: any configured instance counts as signed in; also drives SSE long-connection start/stop. */
+/** Session gating: a configured Komga instance or On My Device counts as signed in; also drives SSE startup. */
 @HiltViewModel
 class RootViewModel @Inject constructor(
     private val configStore: ServerConfigStore,
@@ -61,13 +63,31 @@ class RootViewModel @Inject constructor(
     val config: StateFlow<ServerConfig?> = configStore.config
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** Explicit active instance; Local Mode is signed in without a [ServerConfig]. */
+    val activeSession: StateFlow<ActiveSession> = configStore.activeSession
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActiveSession.SignedOut)
+
+    /** Feature gates for the active instance (server transports vs local ownership). */
+    val capabilities: StateFlow<InstanceCapabilities> = activeSession
+        .map(InstanceCapabilities::of)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            InstanceCapabilities.of(ActiveSession.SignedOut),
+        )
+
     /** Eagerly collected so the gate is already resolved when the first frame is drawn. */
-    val sessionGate: StateFlow<SessionGate> = configStore.config
-        .map { config -> if (config?.isConfigured == true) SessionGate.SignedIn else SessionGate.SignedOut }
+    val sessionGate: StateFlow<SessionGate> = configStore.activeSession
+        .map { session -> if (session.isSignedIn) SessionGate.SignedIn else SessionGate.SignedOut }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SessionGate.Loading)
 
-    /** Server reachability (fed by the shared OkHttp client): drives the global offline indicator. */
-    val serverOffline: StateFlow<Boolean> = serverReachability.offline
+    /** Server reachability: drives the global offline indicator, but never while On My Device owns the session. */
+    val serverOffline: StateFlow<Boolean> = combine(
+        serverReachability.offline,
+        activeSession,
+    ) { offline, session ->
+        offline && session is ActiveSession.Komga
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /**
      * The server's task queue as the live stream last announced it (empty once disconnected). Read by the settings
@@ -212,6 +232,9 @@ class RootViewModel @Inject constructor(
 
     /** Logout: clear the active session key but keep saved instance rows (mirrors the iOS default logout; you can switch back afterwards). */
     fun logout() {
+        // On My Device has no server session to end and must never be cleared through the Komga
+        // logout path: doing so would turn a local library into "signed out" and hide user data.
+        if (sessionManager.activeSession.value is ActiveSession.Local) return
         val clients = sessionManager.clients.value
         // The session token belongs to the session that is ending: drop it with the credential so the
         // next sign-in never rides on a token the server may still consider valid (iOS logout does the

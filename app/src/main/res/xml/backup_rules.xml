@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Local Mode owns user books and reading state. Cloud backup deliberately excludes the durable
+  catalog and managed originals: restoring only the database would produce rows pointing at files
+  that were never uploaded. Device-to-device transfer (data_extraction_rules.xml) keeps the default
+  all-content rule, so both are carried when the system supports it.
+-->
+<full-backup-content>
+    <exclude domain="file" path="local-library/originals" />
+    <exclude domain="file" path="local-library/staging" />
+    <exclude domain="database" path="kmreader_local.db" />
+    <exclude domain="database" path="kmreader_local.db-journal" />
+    <exclude domain="database" path="kmreader_local.db-wal" />
+    <exclude domain="database" path="kmreader_local.db-shm" />
+</full-backup-content>

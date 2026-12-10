@@ -43,7 +43,7 @@ core/api/     Retrofit client GENERATED from api/openapi.json (openApiGenerate r
               plus deterministic post-generation patches in core/api/build.gradle.kts)
 app/src/main/java/com/kmworks/kmreader/
   core/       Data, network, downloads, readers (EPUB/DIVINA), tracker, komf,
-              settings, SSE, stats, logging
+              settings, SSE, stats, logging, local (durable local library foundation)
   data/       UI navigation and page models
   ui/         Compose screens per feature area; ui/components holds shared UI
 ```
@@ -57,6 +57,16 @@ post-generation fixes in `core/api/build.gradle.kts`.
 - **DI**: Hilt everywhere. ViewModels are `@HiltViewModel`; singletons take an application
   `CoroutineScope` for fire-and-forget work. Composables that need a singleton reach it through
   `EntryPointAccessors` (see `ImageLoaderEntryPoint` usage in `ui/components/Components.kt`).
+- **Session identity**: `ActiveSession` (`Komga` / `Local` / `SignedOut`) is the source of truth,
+  not a non-null `ServerConfig` or `clients != null`. Local Mode has the fixed `LocalInstance.ID`
+  and never builds `ApiClients`, so it cannot reach the saved Komga server. The Komga credentials
+  stay in DataStore while Local is active: returning to the server must not need a new login.
+- **Local Mode foundation**: `kmreader_local.db` is a durable user catalog, physically separate
+  from the disposable `kmreader_cache.db`; it has no destructive fallback and exports schema.
+  Managed originals live under `filesDir/local-library`, derived content under `noBackupFilesDir`,
+  and all catalog/file mutations go through `LocalLibraryReconciler`. A local source file is never
+  cache-owned: only an explicit delete may remove a managed original, and a linked SAF original is
+  never modified or deleted.
 - **Images**: Coil 3, split into two authenticated loaders owned by `ImageCacheStore` — page
   images vs covers/thumbnails, each with its own disk cache namespaced per server instance.
   Cover URLs carry a `cv` stamp (`CoverCacheStamps`) that *is* the cache-busting key: the stamp
@@ -89,7 +99,8 @@ post-generation fixes in `core/api/build.gradle.kts`.
   Compose hit-tests a covered composable, so a live neighbour's end-page card would fire through the
   page on screen. Do not fix that with a touch consumer — consuming a change zeroes the deck's own
   drag deltas (see `fix(reader): hidden deck slots must not swallow the deck's own drags`).
-- **Storage**: Room (cache entities), DataStore (settings, cover stamps), WorkManager (downloads).
+- **Storage**: Room (`kmreader_cache.db` for disposable server caches, `kmreader_local.db` for the
+  durable local catalog), DataStore (settings, session kind, cover stamps), WorkManager (downloads).
 
 ## UI conventions
 

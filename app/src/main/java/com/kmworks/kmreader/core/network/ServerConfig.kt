@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.kmworks.kmreader.core.local.session.ActiveSession
+import com.kmworks.kmreader.core.local.session.LocalInstance
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -89,11 +91,25 @@ class ServerConfigStore(private val context: Context) {
         val CacheKeyUrl = stringPreferencesKey("cache_key_url")
         /** Saved server instance list (JSON array, mirrors the iOS komga_instance table). */
         val InstancesJson = stringPreferencesKey("instances_json")
+        /**
+         * Which instance owns the current session. Missing on installs written before Local Mode:
+         * those fall back to "a configured Komga session is active", exactly the old behaviour.
+         */
+        val ActiveSessionKind = stringPreferencesKey("active_session_kind")
+        /** Fixed local-instance id; only meaningful when [ActiveSessionKind] is [ACTIVE_SESSION_LOCAL]. */
+        val ActiveSessionId = stringPreferencesKey("active_session_id")
     }
 
     private val json = Json { ignoreUnknownKeys = true }
 
     val config: Flow<ServerConfig?> = context.serverConfigStore.data.map(::readActiveConfig)
+
+    /**
+     * Active instance kind. Kept beside the Komga credentials instead of replacing them: entering
+     * On My Device preserves the saved server configuration, so returning to the server needs no
+     * new login and clearing server data can never delete the local library.
+     */
+    val activeSession: Flow<ActiveSession> = context.serverConfigStore.data.map(::readActiveSession)
 
     private fun readActiveConfig(prefs: Preferences): ServerConfig? {
         val baseUrl = prefs[Keys.BaseUrl].orEmpty()
@@ -108,6 +124,13 @@ class ServerConfigStore(private val context: Context) {
         )
     }
 
+    private fun readActiveSession(prefs: Preferences): ActiveSession =
+        resolveActiveSession(
+            kind = prefs[Keys.ActiveSessionKind],
+            localInstanceId = prefs[Keys.ActiveSessionId],
+            config = readActiveConfig(prefs),
+        )
+
     private fun writeActiveConfig(prefs: MutablePreferences, config: ServerConfig) {
         prefs[Keys.BaseUrl] = config.normalizedBaseUrl
         prefs[Keys.Username] = config.username
@@ -115,6 +138,13 @@ class ServerConfigStore(private val context: Context) {
         prefs[Keys.ApiKey] = config.apiKey
         prefs[Keys.IsAdmin] = config.isAdmin
         prefs[Keys.CacheKeyUrl] = config.normalizedCacheKeyUrl
+        markKomgaActive(prefs)
+    }
+
+    /** Saving, probing or logging in to a Komga instance always leaves Local Mode. */
+    private fun markKomgaActive(prefs: MutablePreferences) {
+        prefs[Keys.ActiveSessionKind] = ACTIVE_SESSION_KOMGA
+        prefs.remove(Keys.ActiveSessionId)
     }
 
     /** Saved instance list, ordered by lastUsedAt descending (mirrors iOS fetchServerDisplayItems). */
@@ -162,6 +192,8 @@ class ServerConfigStore(private val context: Context) {
     suspend fun saveIfCurrent(expected: ServerConfig, config: ServerConfig): Boolean {
         var saved = false
         context.serverConfigStore.edit { prefs ->
+            // A probe started on the server must not drag the app back out of On My Device.
+            if (prefs[Keys.ActiveSessionKind] == ACTIVE_SESSION_LOCAL) return@edit
             if (readActiveConfig(prefs) != expected) return@edit
             writeActiveConfig(prefs, config)
             saved = true
@@ -275,6 +307,18 @@ class ServerConfigStore(private val context: Context) {
         }
     }
 
+    /**
+     * Enter On My Device. The saved Komga credentials stay untouched: they are the way back to the
+     * server, and clearing server state later must not be able to interpret this as a logout.
+     */
+    suspend fun activateLocal(instanceId: String = LocalInstance.ID) {
+        val id = instanceId.takeIf { it.isNotBlank() } ?: LocalInstance.ID
+        context.serverConfigStore.edit { prefs ->
+            prefs[Keys.ActiveSessionKind] = ACTIVE_SESSION_LOCAL
+            prefs[Keys.ActiveSessionId] = id
+        }
+    }
+
     /** Clear only the active session keys, keeping the instance rows (mirrors the iOS default logout: still one tap away from switching back). */
     suspend fun clearActiveSession() {
         context.serverConfigStore.edit { prefs ->
@@ -285,10 +329,35 @@ class ServerConfigStore(private val context: Context) {
             prefs.remove(Keys.IsAdmin)
             // The cache anchor goes with the session: the next sign-in re-establishes its own.
             prefs.remove(Keys.CacheKeyUrl)
+            prefs.remove(Keys.ActiveSessionKind)
+            prefs.remove(Keys.ActiveSessionId)
         }
     }
 
     suspend fun clear() {
         context.serverConfigStore.edit { it.clear() }
     }
+}
+
+private const val ACTIVE_SESSION_KOMGA = "komga"
+private const val ACTIVE_SESSION_LOCAL = "local"
+
+/**
+ * Resolve the saved session kind with the legacy rule intact: before Local Mode existed the only
+ * signal was a configured Komga server, so a missing kind must keep signing those installs in.
+ * An unknown future kind is treated as signed out rather than guessing an instance.
+ */
+internal fun resolveActiveSession(
+    kind: String?,
+    localInstanceId: String?,
+    config: ServerConfig?,
+): ActiveSession = when (kind) {
+    ACTIVE_SESSION_LOCAL -> ActiveSession.Local(
+        localInstanceId?.takeIf { it.isNotBlank() } ?: LocalInstance.ID,
+    )
+    ACTIVE_SESSION_KOMGA, null -> config
+        ?.takeIf { it.isConfigured }
+        ?.let(ActiveSession::Komga)
+        ?: ActiveSession.SignedOut
+    else -> ActiveSession.SignedOut
 }

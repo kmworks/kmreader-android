@@ -3,6 +3,8 @@ package com.kmworks.kmreader.core.network
 import android.content.Context
 import coil3.ImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.kmworks.kmreader.core.local.session.ActiveSession
+import com.kmworks.kmreader.core.local.session.InstanceCapabilities
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import dagger.Module
 import dagger.Provides
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -47,6 +50,20 @@ class SessionManager @Inject constructor(
 ) {
 
     /**
+     * The active instance, including On My Device. Consumers that only need to know who owns local
+     * state must read this instead of inferring a session from [clients].
+     */
+    val activeSession: StateFlow<ActiveSession> = configStore.activeSession
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, ActiveSession.SignedOut)
+
+    /** Capability switchboard for the active instance; recomputed only when the instance changes. */
+    val capabilities: StateFlow<InstanceCapabilities> = activeSession
+        .map(InstanceCapabilities::of)
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, InstanceCapabilities.of(ActiveSession.SignedOut))
+
+    /**
      * Clients are rebuilt in step when the timeout setting (AppSettingsStore.networkTimeoutSeconds) changes.
      *
      * Both inputs are deduplicated by value: the underlying DataStore flows re-emit on *every* write to their
@@ -54,12 +71,15 @@ class SessionManager @Inject constructor(
      * produce a new [ApiClients]. Nothing downstream can tell that apart from a real instance switch — the image
      * loaders were rebuilt and, worse, the SSE connection was torn down and re-dialed on every settings write,
      * which is why the stream never stayed up long enough to deliver anything.
+     *
+     * Local Mode is deliberately not a fake Komga configuration: it produces no client at all, clears the
+     * host-scoped token, and therefore cannot accidentally reach the server that is still saved for later.
      */
     val clients: StateFlow<ApiClients?> = combine(
-        configStore.config.distinctUntilChanged(),
+        configStore.activeSession.distinctUntilChanged(),
         appSettings.networkTimeoutSeconds.distinctUntilChanged(),
-    ) { config, timeoutSeconds ->
-        val active = config?.takeIf { it.isConfigured }
+    ) { session, timeoutSeconds ->
+        val active = (session as? ActiveSession.Komga)?.config
         // Session tokens are host scoped: bind the store to the session that is signing in. A token
         // captured by a late response from an address the app already left is dropped (putNow).
         sessionTokens.setActive(active?.sessionIdentity.orEmpty())
