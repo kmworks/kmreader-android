@@ -87,6 +87,19 @@ class LocalPageProvider @Inject constructor(
         target.takeIf { it.isFile && it.length() > 0 }
     }
 
+    /**
+     * The cover file if it is already derived, without generating one.
+     *
+     * List projection asks this while mapping rows: rendering page 1 for every book there would
+     * stall the first frame of a large shelf, so the actual render happens once, off the list path
+     * ([coverFile]), and a missing cover simply keeps the placeholder until it exists.
+     */
+    fun existingCoverFile(bookId: String): File? {
+        if (bookId.isBlank()) return null
+        val target = File(coverDirectory(), "$bookId.jpg")
+        return target.takeIf { it.isFile && it.length() > 0 }
+    }
+
     /** Cover of a series: the first book that has one, in reading order. */
     suspend fun seriesCoverFile(seriesId: String): File? {
         val books = dao.booksForSeries(seriesId)

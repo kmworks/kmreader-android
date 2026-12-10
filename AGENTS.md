@@ -67,14 +67,24 @@ post-generation fixes in `core/api/build.gradle.kts`.
   and all catalog/file mutations go through `LocalLibraryReconciler`. A local source file is never
   cache-owned: only an explicit delete may remove a managed original, and a linked SAF original is
   never modified or deleted.
-- **Local Mode content**: local rows are projected into the Komga DTOs the screens already speak, so
-  a local book *is* a `BookDto` whose id carries the `local-book-` prefix (`LocalIds`). Only the
-  source differs: `ReaderRepository`, `DetailRepository` and `ActionRepository` dispatch local ids to
-  `LocalCatalogRepository`; everything downstream (mappers, cover registry, detail page, reader) is
-  shared. Never branch on `clients == null` to detect Local Mode — test the id or the session.
+- **Local Mode is an instance, not a second app**: it uses the same tab skeleton and screens as a
+  server. Every repository that feeds a list (`LibraryRepository`, `SeriesRepository`,
+  `BookRepository`, `SearchRepository`) answers Local by dispatching to `LocalCatalogRepository`,
+  which projects rows into the Komga DTOs the screens already speak (`local-book-` /
+  `local-series-` prefixes, `LocalIds`). Discovery/ordering lives in `LocalBrowse` and runs over the
+  whole catalog before a page is cut, so filtering and sorting stay correct across pages. Never
+  branch on `clients == null` to detect Local Mode — test the session or the id; a screen that keys
+  its "has session" flag on `clients` reads Local as signed out.
+- **Local Mode content**: `ReaderRepository`, `DetailRepository` and `ActionRepository` dispatch
+  local ids too, so the detail pages and the reader are shared, not mirrored. Covers are *registered*
+  only when already derived (`LocalPageProvider.existingCoverFile`): rendering page 1 inside list
+  projection stalls a large shelf, so the one render happens on the import path instead.
   Managed imports (CBZ/ZIP/PDF) stream into staging, hash while copying, and commit through the
-  reconciler under a WorkManager job whose row outlives the process; pages and covers are derived
-  into the rebuildable `local-derived` / cache directories on demand.
+  reconciler under a WorkManager job whose row outlives the process; a committed import notifies
+  `ContentChangeBus` so open shelves re-read, and pages/covers are derived into the rebuildable
+  `local-derived` / cache directories on demand. The import button and its queue state live on the
+  library tab (`LibraryUiState.isLocal`), and the instance itself is listed in the server list next
+  to saved servers.
 - **Images**: Coil 3, split into two authenticated loaders owned by `ImageCacheStore` — page
   images vs covers/thumbnails, each with its own disk cache namespaced per server instance.
   Cover URLs carry a `cv` stamp (`CoverCacheStamps`) that *is* the cache-busting key: the stamp

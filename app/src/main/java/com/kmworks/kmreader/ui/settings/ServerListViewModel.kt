@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.core.data.CoverUrlRegistry
 import com.kmworks.kmreader.core.network.EndpointSwitchResult
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.ServerEndpoint
@@ -32,6 +33,10 @@ class ServerListViewModel @Inject constructor(
 
     val activeConfig: StateFlow<ServerConfig?> = configStore.config
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Which instance owns the app, including On My Device (a saved config alone no longer means "signed in"). */
+    val activeSession: StateFlow<ActiveSession> = configStore.activeSession
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActiveSession.SignedOut)
 
     private val _switchingInstanceId = MutableStateFlow<String?>(null)
 

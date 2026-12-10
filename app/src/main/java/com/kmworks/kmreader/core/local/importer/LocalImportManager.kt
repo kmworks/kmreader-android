@@ -27,6 +27,9 @@ import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalSeriesSourceEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceKind
+import com.kmworks.kmreader.core.data.ContentChange
+import com.kmworks.kmreader.core.data.ContentChangeBus
+import com.kmworks.kmreader.core.data.ContentChangeKind
 import com.kmworks.kmreader.core.local.reconcile.LocalLibraryReconciler
 import com.kmworks.kmreader.core.local.session.LocalInstance
 import com.kmworks.kmreader.core.local.storage.LocalStorageLayout
@@ -85,6 +88,7 @@ class LocalImportManager @Inject constructor(
     private val reconciler: LocalLibraryReconciler,
     private val layout: LocalStorageLayout,
     private val pageProvider: LocalPageProvider,
+    private val contentChangeBus: ContentChangeBus,
     private val appScope: CoroutineScope,
 ) {
 
@@ -273,6 +277,10 @@ class LocalImportManager @Inject constructor(
         // placeholder and the next projection retries it.
         runCatching { pageProvider.coverFile(bookId) }
         stagingDirectory.deleteRecursively()
+        // Any open shelf re-reads its page: a new book cannot be patched into a list that never had it.
+        contentChangeBus.notify(
+            ContentChange.Books(setOf(bookId), ContentChangeKind.Created, libraryId = libraryId),
+        )
         return LocalImportOutcome.Imported
     }
 

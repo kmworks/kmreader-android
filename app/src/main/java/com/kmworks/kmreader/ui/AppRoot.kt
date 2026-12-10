@@ -111,7 +111,6 @@ import com.kmworks.kmreader.ui.lists.ListsScreen
 import com.kmworks.kmreader.ui.lists.ListsViewModel
 import com.kmworks.kmreader.ui.lists.ReadListDetailScreen
 import com.kmworks.kmreader.ui.lists.SmartListDetailScreen
-import com.kmworks.kmreader.ui.local.LocalLibraryScreen
 import com.kmworks.kmreader.ui.login.LoginScreen
 import com.kmworks.kmreader.ui.offline.OfflineScreen
 import com.kmworks.kmreader.ui.reader.CustomFontsScreen
@@ -341,17 +340,29 @@ fun AppRoot(
         SessionGate.SignedIn -> Unit
     }
 
-    // On My Device is a session of its own: it gets a root instead of the server tab skeleton,
-    // because every tab is built on server repositories and server-side filtering. Rendering them
-    // here would either show empty screens or, worse, start requests for an instance that is not
-    // the active one. The local shelf hands books to the same DIVINA/PDF reader.
+    // On My Device is an instance like any other: same tab skeleton, same screens. The repository
+    // layer answers local ids from kmreader_local.db, so a local book traverses the library grid, the
+    // detail page and the reader through the exact code the server uses. What a device-only library
+    // genuinely cannot have is a tab: downloads are already local, and collections/read lists live
+    // on a server, so both stay out of the bar instead of opening an empty page.
     val activeSession by rootViewModel.activeSession.collectAsStateWithLifecycle()
-    if (activeSession is ActiveSession.Local) {
-        LocalLibraryScreen()
-        return
-    }
+    val localSession = activeSession is ActiveSession.Local
 
     var tab by remember { mutableStateOf(AppTab.Home) }
+    // On My Device keeps the shelves and the search tab. Collections and read lists are server
+    // objects with no local backing, and downloads are already on the device, so neither tab is
+    // offered rather than opening a page that can only say "nothing here".
+    val visibleTabs = remember(localSession) {
+        if (localSession) {
+            listOf(AppTab.Home, AppTab.Library, AppTab.Browse)
+        } else {
+            AppTab.entries.toList()
+        }
+    }
+    // Switching instances while a hidden tab is open would leave it selected but gone from the bar.
+    LaunchedEffect(visibleTabs) {
+        if (tab !in visibleTabs) tab = visibleTabs.first()
+    }
     // The tab skeleton's view-model store. A pushed page gets its own store from PageScope, so a
     // page that must share a tab's view model resolves it against this owner instead.
     val tabViewModelStoreOwner = LocalViewModelStoreOwner.current
@@ -613,6 +624,7 @@ fun AppRoot(
                         contentAlignment = Alignment.Center,
                     ) {
                         FloatingNavBar(
+                            tabs = visibleTabs,
                             selected = tab,
                             // Switching tabs leaves the pages of the previous tab on the stack; the reader is
                             // the one page that keeps the screen (a backgrounded read is a phone call away).
@@ -1160,7 +1172,12 @@ private fun LayerSlot(
  * insetting it, and the width is capped at 400dp on wide screens.
  */
 @Composable
-private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBackdrop: LayerBackdrop?) {
+private fun FloatingNavBar(
+    tabs: List<AppTab>,
+    selected: AppTab,
+    onSelect: (AppTab) -> Unit,
+    navBackdrop: LayerBackdrop?,
+) {
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     val lightTheme = MaterialTheme.colorScheme.background.luminance() >= 0.5f
     // Match Miuix's secondaryContainer capsule exactly; only the accent foreground differs.
@@ -1214,7 +1231,7 @@ private fun FloatingNavBar(selected: AppTab, onSelect: (AppTab) -> Unit, navBack
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppTab.entries.forEach { item ->
+            tabs.forEach { item ->
                 val isSelected = selected == item
                 val contentColor by animateColorAsState(
                     targetValue = when {

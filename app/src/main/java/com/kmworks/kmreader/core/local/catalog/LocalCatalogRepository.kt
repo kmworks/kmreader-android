@@ -4,16 +4,19 @@ import com.kmworks.kmreader.core.api.model.AuthorDto
 import com.kmworks.kmreader.core.api.model.BookDto
 import com.kmworks.kmreader.core.api.model.BookMetadataAggregationDto
 import com.kmworks.kmreader.core.api.model.BookMetadataDto
+import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.api.model.MediaDto
 import com.kmworks.kmreader.core.api.model.PageDto
 import com.kmworks.kmreader.core.api.model.ReadProgressDto
 import com.kmworks.kmreader.core.api.model.SeriesDto
 import com.kmworks.kmreader.core.api.model.SeriesMetadataDto
 import com.kmworks.kmreader.core.data.LocalCoverRegistry
+import com.kmworks.kmreader.core.data.Paged
 import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
 import com.kmworks.kmreader.core.local.content.LocalPageProvider
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
+import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
 import com.kmworks.kmreader.core.local.db.LocalImportJobDao
 import com.kmworks.kmreader.core.local.db.LocalImportJobEntity
@@ -23,6 +26,9 @@ import com.kmworks.kmreader.core.local.importer.LocalBookMetadata
 import com.kmworks.kmreader.core.local.importer.LocalMetadataCodec
 import com.kmworks.kmreader.core.local.reconcile.LocalLibraryReconciler
 import com.kmworks.kmreader.core.local.session.LocalInstance
+import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.ReadStatus
+import java.io.File
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -49,24 +55,114 @@ class LocalCatalogRepository @Inject constructor(
 
     // ---- Series / books ----
 
-    suspend fun books(libraryId: String? = null): List<BookDto> = withContext(Dispatchers.IO) {
-        val rows = if (libraryId == null) dao.allBooks() else dao.books(libraryId, Int.MAX_VALUE, 0)
-        rows.mapNotNull { book -> bookDto(book) }
+    /** The single On My Device library, in the shape every list screen already understands. */
+    suspend fun library(): LibraryDto = withContext(Dispatchers.IO) {
+        LibraryDto(id = LocalInstance.DEFAULT_LIBRARY_ID, name = MANAGED_LIBRARY_NAME)
+    }
+
+    suspend fun books(): List<BookDto> = withContext(Dispatchers.IO) {
+        rows().map { bookDto(it) }
     }
 
     suspend fun booksOfSeries(seriesId: String): List<BookDto> = withContext(Dispatchers.IO) {
-        dao.booksForSeries(seriesId).mapNotNull { book -> bookDto(book) }
+        rows(seriesId).map { bookDto(it) }
     }
 
     suspend fun book(bookId: String): BookDto? = withContext(Dispatchers.IO) {
-        dao.book(bookId)?.let { bookDto(it) }
+        val book = dao.book(bookId) ?: return@withContext null
+        bookDto(row(book), file = dao.fileForBook(bookId))
+    }
+
+    /**
+     * One page of books for the library grid and the search tab.
+     *
+     * Filtering and ordering run over the whole catalog before the page is cut (see [LocalBrowse]),
+     * so a "load more" never repeats a row when the order is by read date or title.
+     */
+    suspend fun booksPage(
+        page: Int = 0,
+        size: Int = 50,
+        options: BrowseOptions? = null,
+        term: String? = null,
+        seriesId: String? = null,
+    ): Paged<BookDto> = withContext(Dispatchers.IO) {
+        LocalBrowse.books(rows(seriesId), options, term).pageOf(page, size) { bookDto(it) }
+    }
+
+    suspend fun seriesPage(
+        page: Int = 0,
+        size: Int = 50,
+        options: BrowseOptions? = null,
+        term: String? = null,
+        excludeOneshot: Boolean = false,
+    ): Paged<SeriesDto> = withContext(Dispatchers.IO) {
+        LocalBrowse.series(seriesRows(), options, term, excludeOneshot)
+            .pageOf(page, size) { seriesDto(it) }
     }
 
     suspend fun seriesById(seriesId: String): SeriesDto? = withContext(Dispatchers.IO) {
         val series = dao.series(seriesId) ?: return@withContext null
-        val progress = dao.allProgress().associateBy { it.bookId }
-        seriesDto(series, dao.booksForSeries(seriesId), progress)
+        seriesDto(LocalBrowse.SeriesRow(series, rows(seriesId)))
     }
+
+    // ---- Home tab feeds (the same section names the server dashboard uses) ----
+
+    suspend fun keepReadingPage(page: Int = 0, size: Int = 50): Paged<BookDto> =
+        readStatePage(page, size, ReadStatus.InProgress)
+
+    suspend fun recentlyReadPage(page: Int = 0, size: Int = 50): Paged<BookDto> =
+        readStatePage(page, size, ReadStatus.Read)
+
+    private suspend fun readStatePage(page: Int, size: Int, state: ReadStatus): Paged<BookDto> =
+        withContext(Dispatchers.IO) {
+            rows().filter { it.readState == state }
+                .sortedWith(compareByDescending<LocalBrowse.Row> { it.lastReadAtMs ?: 0L }.thenBy { it.book.bookId })
+                .pageOf(page, size) { bookDto(it) }
+        }
+
+    /** Newly imported books, newest first. */
+    suspend fun recentlyAddedPage(page: Int = 0, size: Int = 50): Paged<BookDto> =
+        withContext(Dispatchers.IO) {
+            rows().sortedWith(
+                compareByDescending<LocalBrowse.Row> { it.book.createdAtMs }.thenBy { it.book.bookId },
+            ).pageOf(page, size) { bookDto(it) }
+        }
+
+    /**
+     * First unread volume of every series that has at least one read book, most recently read first
+     * (Komga `/books/ondeck`). A series nobody has started is not "on deck": that is what the newly
+     * added shelf is for.
+     */
+    suspend fun onDeckPage(page: Int = 0, size: Int = 50): Paged<BookDto> = withContext(Dispatchers.IO) {
+        val picks = rows()
+            .groupBy { it.book.seriesId ?: it.book.bookId }
+            .values
+            .mapNotNull { books ->
+                if (books.none { it.completed }) return@mapNotNull null
+                val ordered = books.sortedWith(compareBy({ it.book.numberSort }, { it.book.title }))
+                val next = ordered.firstOrNull { !it.completed } ?: return@mapNotNull null
+                next to (books.mapNotNull { it.lastReadAtMs }.maxOrNull() ?: 0L)
+            }
+            .sortedWith(compareByDescending<Pair<LocalBrowse.Row, Long>> { it.second }.thenBy { it.first.book.bookId })
+            .map { it.first }
+        picks.pageOf(page, size) { bookDto(it) }
+    }
+
+    suspend fun newlyAddedSeries(page: Int = 0, size: Int = 50): Paged<SeriesDto> =
+        seriesPage(
+            page = page,
+            size = size,
+            options = BrowseOptions(sortField = "createdDate", sortAscending = false),
+            excludeOneshot = true,
+        )
+
+    suspend fun recentlyUpdatedSeries(page: Int = 0, size: Int = 50): Paged<SeriesDto> =
+        seriesPage(
+            page = page,
+            size = size,
+            options = BrowseOptions(sortField = "lastModifiedDate", sortAscending = false),
+            excludeOneshot = true,
+        )
 
     suspend fun bookCount(): Int = withContext(Dispatchers.IO) { dao.bookCount() }
 
@@ -83,9 +179,54 @@ class LocalCatalogRepository @Inject constructor(
     suspend fun adjacent(bookId: String): Pair<BookDto?, BookDto?>? = withContext(Dispatchers.IO) {
         val book = dao.book(bookId) ?: return@withContext null
         val seriesId = book.seriesId ?: return@withContext null
-        val previous = dao.previousInSeries(seriesId, book.numberSort, book.title)?.let { bookDto(it) }
-        val next = dao.nextInSeries(seriesId, book.numberSort, book.title)?.let { bookDto(it) }
+        val previous = dao.previousInSeries(seriesId, book.numberSort, book.title)
+            ?.let { bookDto(row(it), file = dao.fileForBook(it.bookId)) }
+        val next = dao.nextInSeries(seriesId, book.numberSort, book.title)
+            ?.let { bookDto(row(it), file = dao.fileForBook(it.bookId)) }
         previous to next
+    }
+
+    // ---- Catalog rows ----
+
+    private suspend fun rows(seriesId: String? = null): List<LocalBrowse.Row> = withContext(Dispatchers.IO) {
+        val books = if (seriesId == null) dao.allBooks() else dao.booksForSeries(seriesId)
+        if (books.isEmpty()) return@withContext emptyList()
+        val progress = dao.allProgress().associateBy { it.bookId }
+        val series = dao.seriesForLibrary(LocalInstance.DEFAULT_LIBRARY_ID).associateBy { it.seriesId }
+        books.map { book -> row(book, progress[book.bookId], series[book.seriesId]) }
+    }
+
+    private suspend fun seriesRows(): List<LocalBrowse.SeriesRow> = withContext(Dispatchers.IO) {
+        val bySeries = rows().groupBy { it.book.seriesId }
+        dao.seriesForLibrary(LocalInstance.DEFAULT_LIBRARY_ID).map { series ->
+            LocalBrowse.SeriesRow(series, bySeries[series.seriesId].orEmpty())
+        }
+    }
+
+    private fun row(
+        book: LocalBookEntity,
+        progress: LocalReadingProgressEntity? = null,
+        series: LocalSeriesEntity? = null,
+    ): LocalBrowse.Row {
+        val metadata = LocalMetadataCodec.decode(book.metadataJson)
+        return LocalBrowse.Row(
+            book = book,
+            metadata = metadata,
+            seriesTitle = series?.title ?: metadata.seriesTitle,
+            page = progress?.page ?: 0,
+            completed = progress?.completed == true,
+            lastReadAtMs = progress?.lastReadAtMs,
+        )
+    }
+
+    /** Slice a fully ordered list into one page; totals let the feed stop without an extra probe. */
+    private fun <T, R> List<T>.pageOf(page: Int, size: Int, map: (T) -> R): Paged<R> {
+        val safeSize = size.coerceAtLeast(1)
+        // An "unpaged" caller asks for Int.MAX_VALUE: multiplying it by a page index overflows.
+        val from = if (safeSize == Int.MAX_VALUE) 0 else page.coerceAtLeast(0) * safeSize
+        if (from >= this.size) return Paged(emptyList(), hasMore = false, totalElements = this.size.toLong())
+        val to = minOf(from + safeSize, this.size)
+        return Paged(subList(from, to).map(map), hasMore = to < this.size, totalElements = this.size.toLong())
     }
 
     // ---- Writes ----
@@ -123,6 +264,27 @@ class LocalCatalogRepository @Inject constructor(
         true
     }
 
+    /** Mark every volume of a series read/unread, mirroring the server's series action. */
+    suspend fun setSeriesCompleted(seriesId: String, completed: Boolean): Boolean =
+        withContext(Dispatchers.IO) {
+            val books = dao.booksForSeries(seriesId)
+            if (books.isEmpty()) return@withContext false
+            val now = System.currentTimeMillis()
+            books.forEach { book ->
+                dao.upsertProgress(
+                    LocalReadingProgressEntity(
+                        bookId = book.bookId,
+                        page = if (completed) book.pageCount else 0,
+                        completed = completed,
+                        readingTimeSeconds = dao.progress(book.bookId)?.readingTimeSeconds ?: 0,
+                        lastReadAtMs = now,
+                        updatedAtMs = now,
+                    ),
+                )
+            }
+            true
+        }
+
     /**
      * "Delete from device": the reconciler removes the managed original first and only then the
      * rows, so a failed file deletion can never leave a book the user can no longer reach.
@@ -142,17 +304,22 @@ class LocalCatalogRepository @Inject constructor(
 
     // ---- Projection ----
 
-    private suspend fun bookDto(book: LocalBookEntity): BookDto? {
-        val metadata = LocalMetadataCodec.decode(book.metadataJson)
-        val progress = dao.progress(book.bookId)
-        val series = book.seriesId?.let { dao.series(it) }
-        val file = dao.fileForBook(book.bookId)
-        LocalCoverRegistry.put(book.bookId, pages.coverFile(book.bookId))
+    /**
+     * A local row as the DTO every screen already speaks.
+     *
+     * The cover is only *registered* when it is already derived: generating one here would decode
+     * page 1 of every book while the grid waits for its first frame. [LocalPageProvider.coverFile]
+     * runs the actual render, once, off the list path.
+     */
+    private fun bookDto(row: LocalBrowse.Row, file: LocalBookFileEntity? = null): BookDto {
+        val book = row.book
+        val metadata = row.metadata
+        LocalCoverRegistry.put(book.bookId, pages.existingCoverFile(book.bookId))
         return BookDto(
             id = book.bookId,
             libraryId = book.libraryId,
             seriesId = book.seriesId.orEmpty(),
-            seriesTitle = series?.title ?: metadata.seriesTitle,
+            seriesTitle = row.seriesTitle,
             name = metadata.title.ifBlank { book.title },
             number = metadata.number.toIntOrNull() ?: book.numberSort.toInt(),
             oneshot = book.oneshot,
@@ -163,7 +330,7 @@ class LocalCatalogRepository @Inject constructor(
                 mediaProfile = if (LocalBookFormat.isPdf(book.mediaType)) "PDF" else "DIVINA",
             ),
             metadata = metadata.toBookMetadataDto(),
-            readProgress = progress?.toReadProgressDto(),
+            readProgress = row.toReadProgressDto(),
             sizeBytes = file?.sizeBytes ?: 0L,
             created = iso(book.createdAtMs),
             lastModified = iso(book.lastModifiedAtMs),
@@ -172,30 +339,22 @@ class LocalCatalogRepository @Inject constructor(
         )
     }
 
-    private suspend fun seriesDto(
-        series: LocalSeriesEntity,
-        books: List<LocalBookEntity>,
-        progress: Map<String, LocalReadingProgressEntity>,
-    ): SeriesDto {
-        val read = books.count { progress[it.bookId]?.completed == true }
-        val inProgress = books.count { row ->
-            val p = progress[row.bookId]
-            p != null && !p.completed && p.page > 0
-        }
-        val metadata = books.map { LocalMetadataCodec.decode(it.metadataJson) }
+    private fun seriesDto(row: LocalBrowse.SeriesRow): SeriesDto {
+        val series = row.series
+        val metadata = row.books.map { it.metadata }
         val authors = metadata.flatMap { it.writers }.distinct().map { AuthorDto(name = it, role = "writer") }
         val tags = metadata.flatMap { it.genres }.distinct().toSet()
         val first = metadata.firstOrNull()
-        LocalCoverRegistry.put(series.seriesId, pages.seriesCoverFile(series.seriesId))
+        LocalCoverRegistry.put(series.seriesId, seriesCover(row))
         return SeriesDto(
             id = series.seriesId,
             libraryId = series.libraryId,
             name = series.title,
-            oneshot = books.size == 1 && books.first().oneshot,
-            booksCount = books.size,
-            booksReadCount = read,
-            booksInProgressCount = inProgress,
-            booksUnreadCount = (books.size - read).coerceAtLeast(0),
+            oneshot = row.oneshot,
+            booksCount = row.bookCount,
+            booksReadCount = row.readCount,
+            booksInProgressCount = row.inProgressCount,
+            booksUnreadCount = row.bookCount - row.readCount,
             created = iso(series.createdAtMs),
             lastModified = iso(series.lastModifiedAtMs),
             fileLastModified = iso(series.lastModifiedAtMs),
@@ -206,7 +365,7 @@ class LocalCatalogRepository @Inject constructor(
                 publisher = first?.publisher.orEmpty(),
                 genres = tags,
                 status = "ONGOING",
-                totalBookCount = books.size,
+                totalBookCount = row.bookCount,
             ),
             booksMetadata = BookMetadataAggregationDto(
                 authors = authors,
@@ -214,6 +373,14 @@ class LocalCatalogRepository @Inject constructor(
                 tags = tags,
             ),
         )
+    }
+
+    /** A series cover is the first volume that already has one, in reading order. */
+    private fun seriesCover(row: LocalBrowse.SeriesRow): File? {
+        for (book in row.books) {
+            pages.existingCoverFile(book.book.bookId)?.let { return it }
+        }
+        return null
     }
 
     private fun LocalBookMetadata.toBookMetadataDto(): BookMetadataDto = BookMetadataDto(
@@ -226,13 +393,16 @@ class LocalCatalogRepository @Inject constructor(
         releaseDate = year?.let { "$it-01-01" },
     )
 
-    private fun LocalReadingProgressEntity.toReadProgressDto(): ReadProgressDto = ReadProgressDto(
-        page = page,
-        completed = completed,
-        readDate = lastReadAtMs?.let(::iso).orEmpty(),
-        lastModified = iso(updatedAtMs),
-        created = iso(updatedAtMs),
-    )
+    private fun LocalBrowse.Row.toReadProgressDto(): ReadProgressDto? {
+        if (page <= 0 && !completed) return null
+        return ReadProgressDto(
+            page = page,
+            completed = completed,
+            readDate = lastReadAtMs?.let(::iso).orEmpty(),
+            lastModified = lastReadAtMs?.let(::iso) ?: iso(book.lastModifiedAtMs),
+            created = lastReadAtMs?.let(::iso) ?: iso(book.lastModifiedAtMs),
+        )
+    }
 
     private fun iso(epochMs: Long): String = Instant.ofEpochMilli(epochMs).toString()
 

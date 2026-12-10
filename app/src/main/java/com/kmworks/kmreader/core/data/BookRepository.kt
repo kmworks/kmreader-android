@@ -2,6 +2,8 @@ package com.kmworks.kmreader.core.data
 
 import com.kmworks.kmreader.core.api.model.BookDto
 import com.kmworks.kmreader.core.api.model.BookSearch
+import com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.SessionManager
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -10,9 +12,12 @@ import javax.inject.Singleton
 @Singleton
 class BookRepository @Inject constructor(
     private val sessionManager: SessionManager,
+    private val localCatalog: LocalCatalogRepository,
 ) {
 
     private val api get() = sessionManager.clients.value?.books
+
+    private fun isLocal() = sessionManager.activeSession.value is ActiveSession.Local
 
     private fun listSearchApi(): ListSearchApi? =
         sessionManager.clients.value?.let { LocalApiFactory.create(it, ListSearchApi::class.java) }
@@ -30,6 +35,7 @@ class BookRepository @Inject constructor(
         libraryIds: List<String>? = null,
         readDateAfter: java.time.Instant? = null,
     ): List<BookDto> {
+        if (isLocal()) return localCatalog.keepReadingPage(size = size).items
         val api = listSearchApi() ?: return emptyList()
         val condition = combinedCondition(
             listOfNotNull(
@@ -49,6 +55,7 @@ class BookRepository @Inject constructor(
      *  (POST api/v1/books/list, condition readStatus is READ; aligned with iOS
      *  DashboardSection.recentlyReadBooks). */
     suspend fun recentlyRead(size: Int = 12, libraryIds: List<String>? = null): List<BookDto> {
+        if (isLocal()) return localCatalog.recentlyReadPage(size = size).items
         val api = listSearchApi() ?: return emptyList()
         val condition = combinedCondition(
             listOfNotNull(
@@ -67,6 +74,9 @@ class BookRepository @Inject constructor(
      *  (POST api/v1/books/list, condition releaseDate after(now-1 month);
      *  aligned with iOS DashboardSection.recentlyReleasedBooks). */
     suspend fun recentlyReleased(size: Int = 12, libraryIds: List<String>? = null): List<BookDto> {
+        // A local import keeps no release date (ComicInfo carries a year at best), so this section is
+        // genuinely empty on device instead of sneaking in something the metadata never said.
+        if (isLocal()) return emptyList()
         val api = listSearchApi() ?: return emptyList()
         val after = java.time.ZonedDateTime.now().minusMonths(1)
         val condition = combinedCondition(
@@ -87,6 +97,7 @@ class BookRepository @Inject constructor(
 
     /** First unread book of series with at least one book read (GET api/v1/books/ondeck). */
     suspend fun onDeck(size: Int = 12, libraryIds: List<String>? = null): List<BookDto> {
+        if (isLocal()) return localCatalog.onDeckPage(size = size).items
         val api = api ?: return emptyList()
         return api.getBooksOnDeck(
             libraryId = libraryIds?.takeIf { it.isNotEmpty() },
@@ -96,6 +107,7 @@ class BookRepository @Inject constructor(
 
     /** Newly added books. Scoped mode follows iOS DashboardSection: POST books/list sorted by createdDate. */
     suspend fun latest(size: Int = 12, libraryIds: List<String>? = null): List<BookDto> {
+        if (isLocal()) return localCatalog.recentlyAddedPage(size = size).items
         if (libraryIds.isNullOrEmpty()) {
             val api = api ?: return emptyList()
             return api.getBooksLatest(size = size).awaitBody()?.content.orEmpty()
@@ -114,6 +126,7 @@ class BookRepository @Inject constructor(
         size: Int = 60,
         sort: List<String> = listOf("metadata.numberSort,asc"),
     ): List<BookDto> {
+        if (isLocal()) return localCatalog.booksPage(page = page, size = size).items
         val api = api ?: return emptyList()
         return api.getBooks(BookSearch(), page = page, size = size, sort = sort)
             .awaitBody()?.content.orEmpty()

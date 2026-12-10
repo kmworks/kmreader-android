@@ -190,10 +190,12 @@ class BookDetailViewModel @Inject constructor(
         if (loadedId == stableId) return
         loadedId = stableId
         val clients = sessionManager.clients.value
+        // On My Device is signed in without a client, so the page must not read "no session" there.
+        val signedIn = sessionManager.activeSession.value.isSignedIn
         val dtoId = detailRepository.bookDtoId(stableId)
         loadJob?.cancel()
         if (contentId != stableId) {
-            _uiState.value = BookDetailUiState(hasSession = clients != null)
+            _uiState.value = BookDetailUiState(hasSession = signedIn)
             _readLists.value = null
             _downloaded.value = null
         }
@@ -202,13 +204,13 @@ class BookDetailViewModel @Inject constructor(
             // offline shell (and a book from another server) still has a cover to fall back to.
             val localCover = dtoId?.let { downloadRepository.coverFile(it) }
             if (localCover != null) _uiState.update { it.copy(localCoverFile = localCover) }
-            if (clients == null || dtoId == null) {
-                _uiState.update { it.copy(hasSession = clients != null, loading = false) }
+            if (!signedIn || dtoId == null) {
+                _uiState.update { it.copy(hasSession = signedIn, loading = false) }
                 return@launch
             }
             _uiState.update { it.copy(hasSession = true, loading = true, error = null) }
             try {
-                val isAdmin = resolveIsAdmin(clients)
+                val isAdmin = clients?.let { resolveIsAdmin(it) } ?: false
                 val dto = detailRepository.bookDetail(dtoId)
                 if (dto == null) {
                     _uiState.update { it.copy(loading = false, isAdmin = isAdmin) }

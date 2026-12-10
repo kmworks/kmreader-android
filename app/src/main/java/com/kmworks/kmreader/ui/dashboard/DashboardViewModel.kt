@@ -36,6 +36,8 @@ import com.kmworks.kmreader.core.data.toListEntry
 import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.data.ThumbnailCache
 import com.kmworks.kmreader.core.download.DownloadRepository
+import com.kmworks.kmreader.core.local.session.ActiveSession
+import com.kmworks.kmreader.core.local.session.LocalInstance
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
@@ -285,6 +287,8 @@ class DashboardViewModel @Inject constructor(
 
     private var contentNamespace: String? = null
     private var sessionClients: ApiClients? = null
+    /** On My Device owns dashboard content without a client, so the session itself is the identity. */
+    private var sessionIsLocal = false
     private var sessionJob: Job? = null
     private var sessionScope: CoroutineScope? = null
     private var sessionReady: Job? = null
@@ -293,8 +297,8 @@ class DashboardViewModel @Inject constructor(
      * Replace the whole session scope, not just the namespace. Every load/revalidate/append below runs
      * in this scope, so an endpoint/client rebuild cancels the old Feed owners before new ones can page.
      */
-    private fun prepareSession(clients: ApiClients?) {
-        if (sessionClients === clients) return
+    private fun prepareSession(clients: ApiClients?, isLocal: Boolean = false) {
+        if (sessionClients === clients && sessionIsLocal == isLocal) return
         val previousSession = sessionJob
         val previousDrain = sessionReady
         sessionJob = null
@@ -303,14 +307,15 @@ class DashboardViewModel @Inject constructor(
         previousSession?.cancel()
 
         sessionClients = clients
-        contentNamespace = clients?.cacheNamespace
+        sessionIsLocal = isLocal
+        contentNamespace = if (isLocal) LocalInstance.cacheNamespace() else clients?.cacheNamespace
         loadingOwner = null
         scopeLoaded = false
         clearSessionContent()
         _state.update {
             it.copy(
-                hasSession = clients != null,
-                contentKey = clients?.cacheNamespace,
+                hasSession = clients != null || isLocal,
+                contentKey = contentNamespace,
                 loading = false,
                 error = null,
                 sections = null,
@@ -326,7 +331,7 @@ class DashboardViewModel @Inject constructor(
                 libraryScope = AppSettingsStore.SCOPE_ALL,
             )
         }
-        if (clients != null) {
+        if (clients != null || isLocal) {
             val job = SupervisorJob(viewModelScope.coroutineContext[Job])
             sessionJob = job
             sessionScope = CoroutineScope(viewModelScope.coroutineContext + job)
@@ -340,11 +345,19 @@ class DashboardViewModel @Inject constructor(
     }
 
     /** A request may publish only after its session scope is current and the old scope has drained. */
-    private fun isContentCurrent(clients: ApiClients): Boolean =
-        sessionClients === clients &&
-            sessionManager.isCurrent(clients) &&
-            contentNamespace == clients.cacheNamespace &&
-            sessionReady?.isCompleted == true
+    private fun isContentCurrent(clients: ApiClients?): Boolean {
+        val session = sessionManager.activeSession.value
+        val ready = sessionReady?.isCompleted == true
+        // A local instance has no client to compare: its own session and namespace are the identity, and
+        // a stale load from the server it replaced is rejected because `sessionIsLocal` no longer matches.
+        return if (sessionIsLocal) {
+            session is ActiveSession.Local && clients == null &&
+                contentNamespace == LocalInstance.cacheNamespace() && ready
+        } else {
+            clients != null && sessionClients === clients && session is ActiveSession.Komga &&
+                sessionManager.isCurrent(clients) && contentNamespace == clients.cacheNamespace && ready
+        }
+    }
 
     /** runCatching must never turn an explicit refresh/session cancellation into a successful fallback. */
     private inline fun <T> cancellableCatching(block: () -> T): Result<T> = try {
@@ -361,8 +374,13 @@ class DashboardViewModel @Inject constructor(
      * refresh indicator up meanwhile while the work itself stays in the active session scope.
      */
     fun refresh(): Job {
-        val clients = sessionManager.clients.value ?: return viewModelScope.launch { }
-        return load(clients)
+        val session = sessionManager.activeSession.value
+        return when (session) {
+            is ActiveSession.Local -> load(null, isLocal = true)
+            is ActiveSession.Komga -> sessionManager.clients.value?.let { load(it) }
+                ?: viewModelScope.launch { }
+            ActiveSession.SignedOut -> viewModelScope.launch { }
+        }
     }
     /** What one SSE event kind can move: sections to re-read and/or the list rows plus continuation strip. */
     private data class AffectedSections(val sections: Set<String> = emptySet(), val lists: Boolean = false)
@@ -441,7 +459,7 @@ class DashboardViewModel @Inject constructor(
         // rows; falling back to the full reload here would re-read every section on each progress event, since
         // the empty ones stay missing.
         val present = rawSections.mapTo(HashSet()) { it.id }
-        val clients = sessionManager.clients.value ?: return
+        val clients = sessionManager.clients.value
         if (!isContentCurrent(clients)) return
         // Only the sections re-read here are invalidated (per-section generations): a targeted re-read must not
         // discard an append already in flight for another section.
@@ -517,7 +535,7 @@ class DashboardViewModel @Inject constructor(
                 }
                 // A section removed meanwhile must not keep a paging entry nothing can page.
                 paging.keys.retainAll(nextRawSections.mapTo(HashSet()) { it.id })
-                cancellableCatching { persistDashboard(nextRawSections, clients.cacheNamespace) }
+                cancellableCatching { persistDashboard(nextRawSections, contentNamespace.orEmpty()) }
                 if (!isContentCurrent(clients)) return@launch
                 rawSections = nextRawSections
                 // Every section gone means no sections, not the previous cards: keeping `it.sections` would
@@ -564,13 +582,11 @@ class DashboardViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            sessionManager.clients.collect { clients ->
-                if (clients == null) {
-                    prepareSession(null)
-                } else {
-                    // load() also prepares the session so a recovery/refresh that wins the race with
-                    // this collector cannot run a new client against the previous instance's feeds.
-                    load(clients)
+            sessionManager.activeSession.collect { session ->
+                when (session) {
+                    is ActiveSession.Local -> load(null, isLocal = true)
+                    is ActiveSession.Komga -> sessionManager.clients.value?.let(::load)
+                    ActiveSession.SignedOut -> prepareSession(null)
                 }
             }
         }
@@ -900,7 +916,8 @@ class DashboardViewModel @Inject constructor(
         val options = sectionBrowseOptions[sectionId] ?: defaultBrowseOptions(
             if (sectionId in SERIES_SECTIONS) BrowseContentType.Series else BrowseContentType.Books,
         )
-        val clients = sessionManager.clients.value ?: return
+        val clients = sessionManager.clients.value
+        if (!isContentCurrent(clients)) return
         val generation = (overlayGenerations[sectionId] ?: 0) + 1
         overlayGenerations[sectionId] = generation
         overlayFeeds.remove(sectionId)
@@ -973,7 +990,8 @@ class DashboardViewModel @Inject constructor(
     private fun loadMoreOverlay(sectionId: String) {
         val overlay = _state.value.sectionOverlays[sectionId] ?: return
         if (overlay.loading || overlay.paging.loadingMore || !overlay.paging.hasMore) return
-        val clients = sessionManager.clients.value ?: return
+        val clients = sessionManager.clients.value
+        if (!isContentCurrent(clients)) return
         val generation = overlayGenerations[sectionId] ?: 0
         _state.update { state ->
             state.copy(
@@ -1042,7 +1060,8 @@ class DashboardViewModel @Inject constructor(
             pendingLoadMoreSections += sectionId
             return
         }
-        val clients = sessionManager.clients.value ?: return
+        val clients = sessionManager.clients.value
+        if (!isContentCurrent(clients)) return
         val gen = sectionGeneration(sectionId)
         sessionScope?.launch {
             if (!isContentCurrent(clients)) return@launch
@@ -1298,7 +1317,8 @@ class DashboardViewModel @Inject constructor(
      */
     private fun refreshLists() {
         if (!_state.value.hasSession) return
-        val clients = sessionManager.clients.value ?: return
+        val clients = sessionManager.clients.value
+        if (!isContentCurrent(clients)) return
         val generation = ++listsGeneration
         sessionScope?.launch {
             if (!isContentCurrent(clients)) return@launch
@@ -1330,7 +1350,7 @@ class DashboardViewModel @Inject constructor(
                     catalogCache.saveLists(
                         collections?.take(LISTS_CACHE_PAGE_SIZE),
                         readLists.take(LISTS_CACHE_PAGE_SIZE),
-                        cacheNamespace = clients.cacheNamespace,
+                        cacheNamespace = contentNamespace.orEmpty(),
                     )
                 }
                 if (!layout.continuation) return@launch
@@ -1380,12 +1400,16 @@ class DashboardViewModel @Inject constructor(
     }
 
     private fun load() {
-        val clients = sessionManager.clients.value ?: return
-        load(clients)
+        val session = sessionManager.activeSession.value
+        when (session) {
+            is ActiveSession.Local -> load(null, isLocal = true)
+            is ActiveSession.Komga -> sessionManager.clients.value?.let(::load)
+            ActiveSession.SignedOut -> Unit
+        }
     }
 
-    private fun load(clients: ApiClients): Job {
-        prepareSession(clients)
+    private fun load(clients: ApiClients?, isLocal: Boolean = false): Job {
+        prepareSession(clients, isLocal)
         val scope = sessionScope ?: return viewModelScope.launch { }
         val ready = sessionReady
         return scope.launch {
@@ -1410,7 +1434,7 @@ class DashboardViewModel @Inject constructor(
     }
 
     /** One-time read of the persisted scope before the first feed query (otherwise the "all libraries" default wins). */
-    private suspend fun ensureScopeLoaded(clients: ApiClients) {
+    private suspend fun ensureScopeLoaded(clients: ApiClients?) {
         if (scopeLoaded || !isContentCurrent(clients)) return
         val stored = cancellableCatching { appSettings.dashboardBrowseScope.first() }
             .getOrDefault(AppSettingsStore.SCOPE_ALL)
@@ -1422,7 +1446,7 @@ class DashboardViewModel @Inject constructor(
     }
 
     /** A persisted single-library scope whose library disappeared falls back to "all libraries" (as on iOS). */
-    private suspend fun normalizeScope(clients: ApiClients, libraries: List<LibraryDto>) {
+    private suspend fun normalizeScope(clients: ApiClients?, libraries: List<LibraryDto>) {
         val current = _state.value.libraryScope
         val normalized = normalizeLibraryScope(current, libraries)
         if (normalized != current && isContentCurrent(clients)) {
@@ -1433,7 +1457,7 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadLocked(clients: ApiClients, owner: Job) {
+    private suspend fun loadLocked(clients: ApiClients?, owner: Job) {
         ensureScopeLoaded(clients)
         if (!isContentCurrent(clients)) return
         feedsGeneration++
@@ -1458,7 +1482,7 @@ class DashboardViewModel @Inject constructor(
         // that long and then replace the cache almost instantly, which looks like no cache at all.
         // Only seeds an empty screen, never overrides.
         if (_state.value.sections == null) {
-            val cached = cancellableCatching { catalogCache.seedDashboard(clients.cacheNamespace) }.getOrDefault(emptyList())
+            val cached = cancellableCatching { catalogCache.seedDashboard(contentNamespace.orEmpty()) }.getOrDefault(emptyList())
             if (!isContentCurrent(clients)) return
             if (cached.isNotEmpty()) {
                 rawSections = cached
@@ -1561,7 +1585,7 @@ class DashboardViewModel @Inject constructor(
             // First page only, even when this reload kept deeper pages on screen: the cache is a launch seed,
             // and writing every merged row on each content change would churn the store for no benefit.
             // Pin the write to the captured session: reading the active namespace here could store A under B.
-            cancellableCatching { persistDashboard(allSections, clients.cacheNamespace) }
+            cancellableCatching { persistDashboard(allSections, contentNamespace.orEmpty()) }
             if (!isContentCurrent(clients)) return
             rawSections = allSections
             _state.update {

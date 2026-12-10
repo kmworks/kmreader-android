@@ -8,12 +8,8 @@
     <string name="local_empty_title">還沒有書籍</string>
     <string name="local_empty_body">CBZ、ZIP 和 PDF 會保存在本機，不會上傳到任何地方。</string>
     <string name="local_import_unsupported">暫不支援該檔案類型。</string>
-    <string name="local_import_partial">部分檔案已略過。</string>
-    <string name="local_delete_title">從本機刪除？</string>
-    <string name="local_delete_body">「%1$s」將從本機刪除，此操作無法復原。</string>
-    <string name="local_delete_failed">無法刪除這本書。</string>
-    <string name="local_switch_to_server">切換到伺服器</string>
     <string name="local_login_entry">使用本機模式</string>
     <string name="settings_local_subtitle">本機模式：匯入並閱讀不會離開這台裝置的書籍。</string>
     <string name="local_import_failed">匯入失敗：%1$d 個</string>
+    <string name="local_instance_subtitle">儲存在本機的書籍</string>
 </resources>

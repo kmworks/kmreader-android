@@ -65,6 +65,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import com.kmworks.kmreader.core.local.db.LocalImportState
+import com.kmworks.kmreader.core.local.importer.LocalImportManager
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -115,6 +118,12 @@ data class LibraryUiState(
     val isAdmin: Boolean = false,
     /** kmf capability: admin + server feature; when false the three komf menu items are not rendered. */
     val komfAvailable: Boolean = false,
+    /** On My Device: the shelf owns the import button, so it also owns the queue it shows. */
+    val isLocal: Boolean = false,
+    val importing: Boolean = false,
+    val importCurrent: String? = null,
+    /** Failed imports stay visible as a retry banner instead of disappearing with the picker. */
+    val failedImports: Int = 0,
 )
 
 /** Real library content (scope + filters drive paged POST list queries). */
@@ -141,6 +150,8 @@ class LibraryViewModel @Inject constructor(
     private val serverAdminRepository: ServerAdminRepository,
     private val serverProfileStore: ServerProfileStore,
     private val serverReachability: ServerReachability,
+    private val localImporter: LocalImportManager,
+    private val localCatalog: com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -213,6 +224,21 @@ class LibraryViewModel @Inject constructor(
     private var filterInstanceKey: String? = null
 
     init {
+        // The import button and its queue only exist on the device shelf, so the state follows the
+        // session: a server instance never shows them, and switching back re-reads the queue.
+        viewModelScope.launch {
+            sessionManager.activeSession.collect { session ->
+                val local = session is ActiveSession.Local
+                _state.update { it.copy(isLocal = local) }
+                if (local) refreshLocalImportState()
+            }
+        }
+        viewModelScope.launch {
+            localImporter.progress.collect { progress ->
+                _state.update { it.copy(importing = progress.running, importCurrent = progress.current) }
+                if (!progress.running) refreshLocalImportState()
+            }
+        }
         viewModelScope.launch {
             // Back online after an outage (probe, SSE reconnect or any request): reload the cached screen,
             // mirroring the iOS recovery refresh. drop(1) skips the initial `false` (StateFlow conflates repeats).
@@ -237,15 +263,17 @@ class LibraryViewModel @Inject constructor(
         // scope/filters drive the query directly)
         viewModelScope.launch {
             combine(
-                sessionManager.clients,
+                // The session, not the client: On My Device is signed in without one, and keying this
+                // flow on `clients` made the whole tab render as "offline" with no session.
+                sessionManager.activeSession,
                 appSettings.libraryBrowseScope,
                 appSettings.pinnedLibraryIds,
                 seriesBrowseOptionsFlow,
                 booksBrowseOptionsFlow,
-            ) { clients, scope, pinned, seriesOptions, booksOptions ->
+            ) { session, scope, pinned, seriesOptions, booksOptions ->
                 ScopeQuery(
-                    clients?.cacheNamespace,
-                    clients != null,
+                    session.cacheNamespace,
+                    session.isSignedIn,
                     scope,
                     pinned,
                     seriesOptions,
@@ -344,6 +372,32 @@ class LibraryViewModel @Inject constructor(
      * may have just landed; reading again would be the same request twice. Skipping cannot lose the correction:
      * a load that recent has already read the post-write numbers.
      */
+    /** Queue every picked file. The picker's MIME filter is broad on purpose, so a reject is reported. */
+    fun importLocal(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            var accepted = 0
+            uris.forEach { uri -> if (localImporter.enqueue(uri) != null) accepted++ }
+            if (accepted == 0) _events.emit(context.getString(R.string.local_import_unsupported))
+            refreshLocalImportState()
+        }
+    }
+
+    fun retryFailedImports() {
+        viewModelScope.launch {
+            localCatalog.importJobs(limit = 50)
+                .filter { it.state == LocalImportState.FAILED }
+                .forEach { localImporter.retry(it.jobId) }
+            refreshLocalImportState()
+        }
+    }
+
+    private suspend fun refreshLocalImportState() {
+        if (!_state.value.isLocal) return
+        val failed = localCatalog.importJobs(limit = 50).count { it.state == LocalImportState.FAILED }
+        _state.update { it.copy(failedImports = failed) }
+    }
+
     private fun settleRefresh() {
         if (SystemClock.elapsedRealtime() - lastLoadAtMs < SETTLE_SUPPRESS_MILLIS) return
         val current = query ?: return

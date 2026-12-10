@@ -136,8 +136,8 @@ class BrowseViewModel @Inject constructor(
     init {
         // library list for the scope menu (on failure fall back to an empty list, no error state)
         viewModelScope.launch {
-            sessionManager.clients.collectLatest { clients ->
-                if (clients == null) {
+            sessionManager.activeSession.collectLatest { session ->
+                if (!session.isSignedIn) {
                     _state.update { it.copy(hasSession = false, libraries = emptyList()) }
                 } else {
                     val libraries = try {
@@ -166,9 +166,9 @@ class BrowseViewModel @Inject constructor(
                     scope,
                     appSettings.searchBrowseScope,
                     appSettings.pinnedLibraryIds,
-                    sessionManager.clients,
-                ) { q, s, libraryScope, pinned, clients ->
-                    SearchRequest(q.trim(), s, resolveLibraryScopeIds(libraryScope, pinned), clients != null)
+                    sessionManager.activeSession,
+                ) { q, s, libraryScope, pinned, session ->
+                    SearchRequest(q.trim(), s, resolveLibraryScopeIds(libraryScope, pinned), session.isSignedIn)
                 },
                 seriesBrowseOptions,
                 booksBrowseOptions,
@@ -182,8 +182,8 @@ class BrowseViewModel @Inject constructor(
         // server, where its authors/tags/library ids (and the read-status semantics under a different account)
         // would silently narrow the result set. Drop both sets whenever the session's instance changes.
         viewModelScope.launch {
-            sessionManager.clients
-                .map { it?.cacheNamespace }
+            sessionManager.activeSession
+                .map { it.cacheNamespace }
                 .distinctUntilChanged()
                 .collect {
                     seriesBrowseOptions.value = defaultSearchOptions(BrowseContentType.Series)

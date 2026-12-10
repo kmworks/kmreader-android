@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.ServerEndpoint
 import com.kmworks.kmreader.core.network.ServerEndpointProbeStatus
 import com.kmworks.kmreader.core.network.ServerInstance
@@ -103,6 +105,7 @@ fun ServerListScreen(
 ) {
     val instances by viewModel.instances.collectAsStateWithLifecycle()
     val activeConfig by viewModel.activeConfig.collectAsStateWithLifecycle()
+    val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val switchingId by viewModel.switchingInstanceId.collectAsStateWithLifecycle()
     val switchingEndpointId by viewModel.switchingEndpointId.collectAsStateWithLifecycle()
     val endpointStatuses by viewModel.endpointStatuses.collectAsStateWithLifecycle()
@@ -180,6 +183,17 @@ fun ServerListScreen(
                         )
                     }
                 }
+            }
+            // On My Device sits with the servers because that is what it is: the instance the app is
+            // currently signed in to, one tap away in either direction.
+            item(key = "on-my-device") {
+                LocalDeviceCard(
+                    active = activeSession is ActiveSession.Local,
+                    onClick = {
+                        if (activeSession !is ActiveSession.Local) rootViewModel.enterLocalMode()
+                    },
+                )
+                Spacer(Modifier.height(10.dp))
             }
             items(instances, key = { it.id }) { instance ->
                 // The active instance is the one whose session is signed in to *any* of its addresses,
@@ -647,5 +661,51 @@ private fun relativeTime(epochMs: Long): String {
         days < 7 -> stringResource(R.string.settings_time_days_ago, days)
         // LocalConfiguration.current recomposes on locale change; Locale.getDefault() is not observable.
         else -> SimpleDateFormat("yyyy-MM-dd", LocalConfiguration.current.locales[0]).format(Date(epochMs))
+    }
+}
+
+/** The built-in, server-less library, shown above saved servers (mirrors iOS ServerListView local row). */
+@Composable
+private fun LocalDeviceCard(active: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(enabled = !active, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Outlined.PhoneAndroid,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.local_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = stringResource(R.string.local_instance_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (active) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.server_active_badge),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }

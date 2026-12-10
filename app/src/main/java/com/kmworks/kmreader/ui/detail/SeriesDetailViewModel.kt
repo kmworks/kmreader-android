@@ -34,6 +34,7 @@ import com.kmworks.kmreader.core.komf.KomfRepository
 import com.kmworks.kmreader.core.komf.KomfSearchResultDto
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.ServerReachability
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.core.server.ServerFeature
@@ -210,6 +211,7 @@ class SeriesDetailViewModel @Inject constructor(
         if (loadedId == stableId) return
         loadedId = stableId
         val clients = sessionManager.clients.value
+        val signedIn = sessionManager.activeSession.value.isSignedIn
         val dtoId = detailRepository.seriesDtoId(stableId)
         this.dtoId = dtoId
         // When the entry changes, clear the previous entry's content and its satellite state so stale data
@@ -217,16 +219,16 @@ class SeriesDetailViewModel @Inject constructor(
         // cleared loadedId) keeps the content and refreshes silently.
         loadJob?.cancel()
         if (contentId != stableId) {
-            _uiState.value = SeriesDetailUiState(hasSession = clients != null)
+            _uiState.value = SeriesDetailUiState(hasSession = signedIn)
             _readLists.value = null
             _readListMembers.value = emptyMap()
             _collections.value = null
             _downloaded.value = emptyMap()
         }
-        if (clients == null || dtoId == null) {
+        if (!signedIn || dtoId == null) {
             _uiState.update {
                 it.copy(
-                    hasSession = clients != null,
+                    hasSession = signedIn,
                     loading = false,
                     komfAvailable = false,
                     trackerSupported = trackerRepository.supported,
@@ -251,7 +253,10 @@ class SeriesDetailViewModel @Inject constructor(
                     s.await() to b.await()
                 }
                 // komf capability gate: kmrs feature + admin (mirrors KomfIntegrationStore)
-                val isAdmin = configStore.config.first()?.isAdmin == true
+                // A device-only library has no server roles: the saved server's admin flag must not
+                // re-enable komf here.
+                val isAdmin = sessionManager.activeSession.value is ActiveSession.Komga &&
+                    configStore.config.first()?.isAdmin == true
                 val komfAvailable = serverProfileStore.hasFeature(ServerFeature.Komf) && isAdmin
                 // Membership collections: failures yield an empty list and never block the detail body
                 val memberships = detailRepository.seriesCollections(dtoId)
