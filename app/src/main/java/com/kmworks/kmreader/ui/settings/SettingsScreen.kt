@@ -113,11 +113,14 @@ internal fun isSettingsSplitLayout(smallestScreenWidthDp: Int, screenWidthDp: In
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    // Not a default parameter on purpose: this screen is a pushed page with its own view-model store, and a
+    // RootViewModel resolved here would be a *second* instance — one whose SSE gate never sees ON_START and
+    // therefore stops the app-wide stream the moment the page opens. The root hands its instance down.
+    rootViewModel: RootViewModel,
     onOpenPage: (SettingsPage) -> Unit = {},
     splitDetail: (@Composable (page: SettingsPage, onDismiss: () -> Unit, onNavigate: (SettingsPage) -> Unit) -> Unit)? = null,
     viewModel: SettingsEntryViewModel = hiltViewModel(),
     prefsViewModel: SettingsPrefsViewModel = hiltViewModel(),
-    rootViewModel: RootViewModel = hiltViewModel(),
 ) {
     // The true-black quick toggle and the appearance screen read/write the same AppSettingsStore.trueBlackDark, so both stay in sync
     val trueBlack by prefsViewModel.trueBlackDark.collectAsStateWithLifecycle()

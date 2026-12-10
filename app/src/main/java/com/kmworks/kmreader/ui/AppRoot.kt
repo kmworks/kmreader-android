@@ -805,6 +805,7 @@ fun AppRoot(
                 is SettingsRoute -> SettingsScreen(
                     onBack = pop,
                     onOpenPage = { page -> push(SettingsPageRoute(page)) },
+                    rootViewModel = rootViewModel,
                     // Tablet split: the hub keeps its column and the chosen page renders beside it. The
                     // pane gets its own view-model scope, so a page that is left takes its state with it.
                     splitDetail = { page, onDismiss, onNavigate ->
@@ -816,6 +817,7 @@ fun AppRoot(
                                     onBack = onDismiss,
                                     onNavigate = onNavigate,
                                     updateViewModel = updateViewModel,
+                                    rootViewModel = rootViewModel,
                                 )
                             }
                         }
@@ -827,6 +829,7 @@ fun AppRoot(
                     onBack = pop,
                     onNavigate = { page -> push(SettingsPageRoute(page)) },
                     updateViewModel = updateViewModel,
+                    rootViewModel = rootViewModel,
                 )
 
                 // The filtered library list a metadata chip pushed: a page of its own, so the library tab
@@ -944,6 +947,11 @@ private fun SettingsPageContent(
     // Shared with the root so the About page reports into the one dialog the root draws: a page keeps
     // its own view-model scope, which would otherwise hide the prompt from the app-wide instance.
     updateViewModel: AppUpdateViewModel,
+    // Shared with the root for the same reason, and one more that is not cosmetic: RootViewModel drives the
+    // *app-wide* SSE stream, so a page-scoped second instance stops the one connection the whole app shares
+    // (its gate starts at "not foreground" and nothing ever sets it otherwise). Pages therefore never resolve
+    // it themselves — they take the activity-scoped instance the root already holds.
+    rootViewModel: RootViewModel,
 ) {
     when (page) {
         SettingsPage.Appearance -> AppearanceSettingsScreen(onBack = onBack)
@@ -958,9 +966,9 @@ private fun SettingsPageContent(
         SettingsPage.CustomFonts -> CustomFontsScreen(onBack = onBack)
         SettingsPage.Cache -> CacheSettingsScreen(onBack = onBack)
         SettingsPage.Network -> NetworkSettingsScreen(onBack = onBack)
-        SettingsPage.Sse -> SseSettingsScreen(onBack = onBack)
+        SettingsPage.Sse -> SseSettingsScreen(onBack = onBack, rootViewModel = rootViewModel)
         SettingsPage.Logs -> LogsScreen(onBack = onBack)
-        SettingsPage.Account -> ServerListScreen(onBack = onBack)
+        SettingsPage.Account -> ServerListScreen(onBack = onBack, rootViewModel = rootViewModel)
         SettingsPage.Server -> ServerAdminScreen(onBack = onBack)
         SettingsPage.About -> AboutScreen(onBack = onBack, updateViewModel = updateViewModel)
         SettingsPage.Licenses -> OpenSourceLicensesScreen(onBack = onBack)
