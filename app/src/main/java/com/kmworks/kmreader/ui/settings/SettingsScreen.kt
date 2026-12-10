@@ -55,6 +55,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.ui.RootViewModel
@@ -122,6 +123,10 @@ fun SettingsScreen(
     val trueBlack by prefsViewModel.trueBlackDark.collectAsStateWithLifecycle()
     val themeMode by prefsViewModel.themeMode.collectAsStateWithLifecycle()
     val serverConfig by rootViewModel.config.collectAsStateWithLifecycle()
+    // Which instance owns the session: the saved server config is kept while On My Device is active,
+    // so a non-null config alone would report the server as the instance in use.
+    val activeSession by rootViewModel.activeSession.collectAsStateWithLifecycle()
+    val localSession = activeSession is ActiveSession.Local
     // Live queue count (iOS badges its server row with `taskQueueStatus.count`); zero or "not announced yet" shows
     // nothing rather than a "0" the user would read as a broken counter.
     val taskQueue by rootViewModel.taskQueue.collectAsStateWithLifecycle()
@@ -151,11 +156,20 @@ fun SettingsScreen(
         selectedPage = selectedPage.takeIf { split },
         trackersSupported = trackersSupported,
         statsSupported = statsSupported,
-        currentInstance = serverConfig?.normalizedBaseUrl,
-        isAdmin = serverConfig?.isAdmin == true,
+        currentInstance = if (localSession) {
+            stringResource(R.string.local_title)
+        } else {
+            serverConfig?.normalizedBaseUrl
+        },
+        // Server administration is a Komga-instance capability: the preserved credentials do not make
+        // the user an admin of anything while On My Device owns the session.
+        isAdmin = !localSession && serverConfig?.isAdmin == true,
         taskQueueCount = taskQueue.count.takeIf { taskQueue.updatedAt != null && it > 0 },
+        localSession = localSession,
         onOpenLocalMode = rootViewModel::enterLocalMode,
         account = when {
+            // The preserved server credentials are the way back, not an account in use.
+            localSession -> null
             serverConfig == null -> null
             serverConfig?.useApiKey == true -> "API Key"
             else -> serverConfig?.username.orEmpty()
@@ -267,6 +281,8 @@ private fun settingsGroups(
     account: String?,
     /** Live queued-task count from the SSE snapshot; null hides the trailing value (iOS shows it only when > 0). */
     taskQueueCount: Int?,
+    /** True while On My Device owns the session: that row is where the user already is, so it is not offered. */
+    localSession: Boolean,
     /** Leave the server session for On My Device; the saved server stays one tap away. */
     onOpenLocalMode: () -> Unit,
 ): List<SettingsGroup> = listOf(
@@ -449,16 +465,19 @@ private fun settingsGroups(
                 ),
             )
             // Local Mode is a library location, not a setting: it sits with the servers because that
-            // is where the user looks for "which library am I browsing".
-            add(
-                SettingsRow(
-                    title = stringResource(R.string.local_title),
-                    subtitle = stringResource(R.string.settings_local_subtitle),
-                    icon = Icons.AutoMirrored.Outlined.MenuBook,
-                    accent = SettingsAccent.Gray,
-                    onClick = onOpenLocalMode,
-                ),
-            )
+            // is where the user looks for "which library am I browsing". Inside Local Mode the row is
+            // gone -- it would only say "you are here" -- and 服务器账户 is the way back.
+            if (!localSession) {
+                add(
+                    SettingsRow(
+                        title = stringResource(R.string.local_title),
+                        subtitle = stringResource(R.string.settings_local_subtitle),
+                        icon = Icons.AutoMirrored.Outlined.MenuBook,
+                        accent = SettingsAccent.Gray,
+                        onClick = onOpenLocalMode,
+                    ),
+                )
+            }
             // Server administration is admin-only (mirrors iOS SettingsView: the server-management
             // section is gated by current.isAdmin).
             if (isAdmin) {

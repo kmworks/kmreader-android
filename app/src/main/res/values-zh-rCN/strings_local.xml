@@ -11,5 +11,4 @@
     <string name="local_login_entry">使用本机模式</string>
     <string name="settings_local_subtitle">本机模式：导入并阅读不会离开这台设备的书籍。</string>
     <string name="local_import_failed">导入失败：%1$d 个</string>
-    <string name="local_instance_subtitle">存储在本机的书籍</string>
 </resources>

@@ -12,5 +12,4 @@
     <string name="local_login_entry">Use On My Device</string>
     <string name="settings_local_subtitle">On My Device (Local Mode): import and read books that never leave this device.</string>
     <string name="local_import_failed">Imports failed: %1$d</string>
-    <string name="local_instance_subtitle">Books stored on this device</string>
 </resources>
