@@ -79,6 +79,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.CollectionDetail
 import com.kmworks.kmreader.data.DashboardSection
@@ -110,6 +111,7 @@ import com.kmworks.kmreader.ui.lists.ListsScreen
 import com.kmworks.kmreader.ui.lists.ListsViewModel
 import com.kmworks.kmreader.ui.lists.ReadListDetailScreen
 import com.kmworks.kmreader.ui.lists.SmartListDetailScreen
+import com.kmworks.kmreader.ui.local.LocalLibraryScreen
 import com.kmworks.kmreader.ui.login.LoginScreen
 import com.kmworks.kmreader.ui.offline.OfflineScreen
 import com.kmworks.kmreader.ui.reader.CustomFontsScreen
@@ -333,10 +335,20 @@ fun AppRoot(
             return
         }
         SessionGate.SignedOut -> {
-            LoginScreen()
+            LoginScreen(onUseLocalMode = rootViewModel::enterLocalMode)
             return
         }
         SessionGate.SignedIn -> Unit
+    }
+
+    // On My Device is a session of its own: it gets a root instead of the server tab skeleton,
+    // because every tab is built on server repositories and server-side filtering. Rendering them
+    // here would either show empty screens or, worse, start requests for an instance that is not
+    // the active one. The local shelf hands books to the same DIVINA/PDF reader.
+    val activeSession by rootViewModel.activeSession.collectAsStateWithLifecycle()
+    if (activeSession is ActiveSession.Local) {
+        LocalLibraryScreen()
+        return
     }
 
     var tab by remember { mutableStateOf(AppTab.Home) }

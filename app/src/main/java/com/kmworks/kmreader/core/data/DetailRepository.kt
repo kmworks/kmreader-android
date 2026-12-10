@@ -46,6 +46,7 @@ object DetailIdRegistry {
 @Singleton
 class DetailRepository @Inject constructor(
     private val sessionManager: SessionManager,
+    private val localCatalog: com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository,
 ) {
 
     fun seriesThumbnailUrl(seriesId: String): String? =
@@ -86,11 +87,13 @@ class DetailRepository @Inject constructor(
     }.toSet()
 
     suspend fun seriesDetail(dtoId: String): SeriesDto? {
+        if (com.kmworks.kmreader.core.local.LocalIds.isSeries(dtoId)) return localCatalog.seriesById(dtoId)
         val api = sessionManager.clients.value?.series ?: return null
         return api.getSeriesById(dtoId).awaitBody()
     }
 
     suspend fun seriesBooks(dtoId: String): List<BookDto> {
+        if (com.kmworks.kmreader.core.local.LocalIds.isSeries(dtoId)) return localCatalog.booksOfSeries(dtoId)
         val api = sessionManager.clients.value?.series ?: return emptyList()
         return api.getBooksBySeriesId(
             seriesId = dtoId,
@@ -100,6 +103,7 @@ class DetailRepository @Inject constructor(
     }
 
     suspend fun bookDetail(dtoId: String): BookDto? {
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) return localCatalog.book(dtoId)
         val api = sessionManager.clients.value?.books ?: return null
         return api.getBookById(dtoId).awaitBody()
     }

@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonObject
 class ActionRepository @Inject constructor(
     private val sessionManager: SessionManager,
     private val contentChangeBus: ContentChangeBus,
+    private val localCatalog: com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository,
 ) {
 
     suspend fun markSeriesRead(seriesDtoId: String): Boolean = actionOrFalse {
@@ -56,6 +57,13 @@ class ActionRepository @Inject constructor(
     }
 
     suspend fun markBookReadOrThrow(bookDtoId: String) {
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
+            localCatalog.setCompleted(bookDtoId, completed = true)
+            contentChangeBus.notify(
+                booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = true),
+            )
+            return
+        }
         val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
         clients.books
             .markBookReadProgress(bookDtoId, ReadProgressUpdateDto(completed = true))
@@ -71,6 +79,13 @@ class ActionRepository @Inject constructor(
     }
 
     suspend fun markBookUnreadOrThrow(bookDtoId: String) {
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
+            localCatalog.setCompleted(bookDtoId, completed = false)
+            contentChangeBus.notify(
+                booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = false),
+            )
+            return
+        }
         val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
         clients.books.deleteBookReadProgress(bookDtoId).awaitSuccessOrThrow()
         ensureCurrentSession(clients)
@@ -81,6 +96,9 @@ class ActionRepository @Inject constructor(
 
     /** Not broadcast: the reader reports progress on every settled page, so callers get the debounced SSE path. */
     suspend fun updateBookReadProgress(bookDtoId: String, page: Int, completed: Boolean = false): Boolean {
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
+            return localCatalog.updateProgress(bookDtoId, page, completed)
+        }
         val clients = sessionManager.clients.value ?: return false
         val body = ReadProgressUpdateDto(completed = if (completed) true else null, page = page)
         return clients.books.markBookReadProgress(bookDtoId, body).awaitSuccess()

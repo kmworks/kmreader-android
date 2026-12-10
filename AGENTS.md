@@ -67,6 +67,14 @@ post-generation fixes in `core/api/build.gradle.kts`.
   and all catalog/file mutations go through `LocalLibraryReconciler`. A local source file is never
   cache-owned: only an explicit delete may remove a managed original, and a linked SAF original is
   never modified or deleted.
+- **Local Mode content**: local rows are projected into the Komga DTOs the screens already speak, so
+  a local book *is* a `BookDto` whose id carries the `local-book-` prefix (`LocalIds`). Only the
+  source differs: `ReaderRepository`, `DetailRepository` and `ActionRepository` dispatch local ids to
+  `LocalCatalogRepository`; everything downstream (mappers, cover registry, detail page, reader) is
+  shared. Never branch on `clients == null` to detect Local Mode — test the id or the session.
+  Managed imports (CBZ/ZIP/PDF) stream into staging, hash while copying, and commit through the
+  reconciler under a WorkManager job whose row outlives the process; pages and covers are derived
+  into the rebuildable `local-derived` / cache directories on demand.
 - **Images**: Coil 3, split into two authenticated loaders owned by `ImageCacheStore` — page
   images vs covers/thumbnails, each with its own disk cache namespaced per server instance.
   Cover URLs carry a `cv` stamp (`CoverCacheStamps`) that *is* the cache-busting key: the stamp

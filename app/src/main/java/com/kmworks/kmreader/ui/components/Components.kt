@@ -348,7 +348,16 @@ fun CoverArt(
         val serverOwnedImage = resolvedUrl != null && serverBaseUrl != null &&
             sameOrigin(resolvedUrl, serverBaseUrl)
         // Komga / same-origin covers must use the authenticated session loader; only real third-party URLs use the unauthenticated singleton loader.
-        val loader = if (serverOwnedImage || (!usingFallback && stableId != null)) sessionLoader else externalLoader
+        // On My Device covers are local files and there is no session loader while it owns the app, so
+        // they always take the session-independent loader (its default components read `file://`).
+        val localFileCover = resolvedUrl?.startsWith("file:") == true
+        val loader = if (localFileCover) {
+            externalLoader
+        } else if (serverOwnedImage || (!usingFallback && stableId != null)) {
+            sessionLoader
+        } else {
+            externalLoader
+        }
 
         LaunchedEffect(stableId, imageUrl, clients, primaryResolvedUrl, usingFallback) {
             if (!usingFallback && stableId != null && clients != null && primaryResolvedUrl == null) {

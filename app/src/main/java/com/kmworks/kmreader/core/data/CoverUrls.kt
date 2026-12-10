@@ -42,6 +42,9 @@ object CoverUrlRegistry {
     /** Absolute cover URL for a UI stable id, or null when unknown / not logged in. */
     fun url(stableId: Int, clients: ApiClients?): String? {
         val ref = refs[stableId] ?: return null
+        // On My Device covers are files, not server URLs: answer them before the session check so a
+        // local shelf shows its covers without a Komga client.
+        LocalCoverRegistry.uri(ref.dtoId)?.let { return it }
         if (clients == null) return null
         return when (ref.kind) {
             Kind.Series -> clients.seriesThumbnailUrl(ref.dtoId)

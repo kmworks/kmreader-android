@@ -230,6 +230,14 @@ class RootViewModel @Inject constructor(
         viewModelScope.launch { appSettings.setSseEnabled(enabled) }
     }
 
+    /**
+     * Switch to On My Device. The saved Komga configuration is deliberately kept: it is the way back,
+     * and it means entering Local Mode never asks for a password again.
+     */
+    fun enterLocalMode() {
+        viewModelScope.launch(Dispatchers.IO) { configStore.activateLocal() }
+    }
+
     /** Logout: clear the active session key but keep saved instance rows (mirrors the iOS default logout; you can switch back afterwards). */
     fun logout() {
         // On My Device has no server session to end and must never be cleared through the Komga

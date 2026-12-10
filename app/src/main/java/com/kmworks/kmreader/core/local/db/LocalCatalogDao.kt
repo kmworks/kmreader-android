@@ -46,6 +46,34 @@ abstract class LocalCatalogDao {
     @Query("SELECT * FROM local_books WHERE seriesId = :seriesId ORDER BY numberSort, title")
     abstract suspend fun booksForSeries(seriesId: String): List<LocalBookEntity>
 
+    /** Whole catalog in reading order; the shelf groups it in memory (the catalog is one device's library). */
+    @Query("SELECT * FROM local_books ORDER BY numberSort, title")
+    abstract suspend fun allBooks(): List<LocalBookEntity>
+
+    @Query("SELECT COUNT(*) FROM local_books")
+    abstract suspend fun bookCount(): Int
+
+    /** Next/previous volume inside a series, used by the reader's end page. */
+    @Query(
+        """
+        SELECT * FROM local_books
+        WHERE seriesId = :seriesId AND (numberSort > :numberSort OR (numberSort = :numberSort AND title > :title))
+        ORDER BY numberSort, title
+        LIMIT 1
+        """,
+    )
+    abstract suspend fun nextInSeries(seriesId: String, numberSort: Float, title: String): LocalBookEntity?
+
+    @Query(
+        """
+        SELECT * FROM local_books
+        WHERE seriesId = :seriesId AND (numberSort < :numberSort OR (numberSort = :numberSort AND title < :title))
+        ORDER BY numberSort DESC, title DESC
+        LIMIT 1
+        """,
+    )
+    abstract suspend fun previousInSeries(seriesId: String, numberSort: Float, title: String): LocalBookEntity?
+
     @Upsert
     abstract suspend fun upsertBook(book: LocalBookEntity)
 
@@ -72,6 +100,9 @@ abstract class LocalCatalogDao {
 
     @Query("SELECT * FROM local_reading_progress WHERE bookId = :bookId")
     abstract suspend fun progress(bookId: String): LocalReadingProgressEntity?
+
+    @Query("SELECT * FROM local_reading_progress")
+    abstract suspend fun allProgress(): List<LocalReadingProgressEntity>
 
     @Upsert
     abstract suspend fun upsertEpubPosition(position: LocalEpubPositionEntity)
@@ -126,6 +157,13 @@ abstract class LocalImportJobDao {
 
     @Query("SELECT * FROM local_import_jobs WHERE state IN (:states) ORDER BY requestedAtMs")
     abstract suspend fun jobsInStates(states: List<String>): List<LocalImportJobEntity>
+
+    @Query("SELECT * FROM local_import_jobs WHERE jobId = :jobId")
+    abstract suspend fun job(jobId: String): LocalImportJobEntity?
+
+    /** Recent jobs for the import sheet, newest first. */
+    @Query("SELECT * FROM local_import_jobs ORDER BY requestedAtMs DESC LIMIT :limit")
+    abstract suspend fun recent(limit: Int): List<LocalImportJobEntity>
 
     @Upsert
     abstract suspend fun upsert(job: LocalImportJobEntity)

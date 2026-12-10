@@ -154,6 +154,7 @@ fun SettingsScreen(
         currentInstance = serverConfig?.normalizedBaseUrl,
         isAdmin = serverConfig?.isAdmin == true,
         taskQueueCount = taskQueue.count.takeIf { taskQueue.updatedAt != null && it > 0 },
+        onOpenLocalMode = rootViewModel::enterLocalMode,
         account = when {
             serverConfig == null -> null
             serverConfig?.useApiKey == true -> "API Key"
@@ -266,6 +267,8 @@ private fun settingsGroups(
     account: String?,
     /** Live queued-task count from the SSE snapshot; null hides the trailing value (iOS shows it only when > 0). */
     taskQueueCount: Int?,
+    /** Leave the server session for On My Device; the saved server stays one tap away. */
+    onOpenLocalMode: () -> Unit,
 ): List<SettingsGroup> = listOf(
     SettingsGroup(
         title = stringResource(R.string.appearance_title),
@@ -443,6 +446,17 @@ private fun settingsGroups(
                     accent = SettingsAccent.Gray,
                     selected = selectedPage == SettingsPage.Account,
                     onClick = { navigate(SettingsPage.Account) },
+                ),
+            )
+            // Local Mode is a library location, not a setting: it sits with the servers because that
+            // is where the user looks for "which library am I browsing".
+            add(
+                SettingsRow(
+                    title = stringResource(R.string.local_title),
+                    subtitle = stringResource(R.string.settings_local_subtitle),
+                    icon = Icons.AutoMirrored.Outlined.MenuBook,
+                    accent = SettingsAccent.Gray,
+                    onClick = onOpenLocalMode,
                 ),
             )
             // Server administration is admin-only (mirrors iOS SettingsView: the server-management

@@ -27,6 +27,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +62,8 @@ fun LoginScreen(
     viewModel: LoginViewModel = hiltViewModel(),
     /** When used as "Add Server" from a signed-in state, notify the caller to close this page after login. */
     onLoggedIn: (() -> Unit)? = null,
+    /** Enter On My Device without a server. Null hides the entry (e.g. the "Add Server" page). */
+    onUseLocalMode: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -256,6 +259,17 @@ fun LoginScreen(
                         Text(stringResource(R.string.login_connect))
                     }
                 }
+                }
+                // Local Mode needs no account at all: it is offered beside the login form rather than
+                // hidden behind a failed sign-in, and it leaves any saved server untouched.
+                if (onUseLocalMode != null) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        onClick = onUseLocalMode,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.local_login_entry))
+                    }
                 }
             }
             Spacer(Modifier.weight(1f))

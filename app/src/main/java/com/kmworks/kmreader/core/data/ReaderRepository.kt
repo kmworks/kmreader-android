@@ -4,6 +4,8 @@ import com.kmworks.kmreader.core.api.BookPagesApi
 import com.kmworks.kmreader.core.api.ReadlistBooksApi
 import com.kmworks.kmreader.core.api.model.BookDto
 import com.kmworks.kmreader.core.api.model.PageDto
+import com.kmworks.kmreader.core.local.LocalIds
+import com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository
 import com.kmworks.kmreader.core.network.SessionManager
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -13,10 +15,15 @@ import javax.inject.Singleton
  *
  * ApiClients does not expose BookPagesApi (core/network is read-only); the service is built via
  * LocalApiFactory with the same session's authenticated OkHttpClient; URL composition follows ThumbnailUrls.
+ *
+ * Local books answer the same calls from the local catalog. Their pages have no URL at all — the
+ * reader extracts each page from the managed file on demand — so [pageUrl] returns null for them and
+ * the reader's own local branch takes over.
  */
 @Singleton
 class ReaderRepository @Inject constructor(
     private val sessionManager: SessionManager,
+    private val localCatalog: LocalCatalogRepository,
 ) {
 
     private val clients get() = sessionManager.clients.value
@@ -29,15 +36,23 @@ class ReaderRepository @Inject constructor(
 
     /** Page list (number/fileName/mediaType/width/height); empty on error or no session. */
     suspend fun pages(dtoId: String): List<PageDto> =
-        api()?.getBookPages(dtoId)?.awaitBody().orEmpty()
+        if (LocalIds.isBook(dtoId)) {
+            localCatalog.pages(dtoId)
+        } else {
+            api()?.getBookPages(dtoId)?.awaitBody().orEmpty()
+        }
 
-    /** Full page image URL (1-based page number). */
-    fun pageUrl(dtoId: String, pageNumber: Int): String? =
-        clients?.let { "${it.baseUrl}/api/v1/books/$dtoId/pages/$pageNumber" }
+    /** Full page image URL (1-based page number). Local pages are extracted, so they have none. */
+    fun pageUrl(dtoId: String, pageNumber: Int): String? {
+        if (LocalIds.isBook(dtoId)) return null
+        return clients?.let { "${it.baseUrl}/api/v1/books/$dtoId/pages/$pageNumber" }
+    }
 
     /** Page thumbnail URL (300px, for the thumbnail strip). */
-    fun pageThumbnailUrl(dtoId: String, pageNumber: Int): String? =
-        clients?.let { "${it.baseUrl}/api/v1/books/$dtoId/pages/$pageNumber/thumbnail" }
+    fun pageThumbnailUrl(dtoId: String, pageNumber: Int): String? {
+        if (LocalIds.isBook(dtoId)) return null
+        return clients?.let { "${it.baseUrl}/api/v1/books/$dtoId/pages/$pageNumber/thumbnail" }
+    }
 
     /**
      * Previous/next sibling of a book (GET /books/{bookId}/previous|next, the same endpoints the
@@ -53,6 +68,7 @@ class ReaderRepository @Inject constructor(
      * Null when there is no session yet.
      */
     suspend fun adjacentBooks(dtoId: String, readListId: String? = null): Pair<BookDto?, BookDto?>? {
+        if (LocalIds.isBook(dtoId)) return localCatalog.adjacent(dtoId)
         val clients = clients ?: return null
         if (readListId != null) {
             val api = LocalApiFactory.create(clients, ReadlistBooksApi::class.java)
