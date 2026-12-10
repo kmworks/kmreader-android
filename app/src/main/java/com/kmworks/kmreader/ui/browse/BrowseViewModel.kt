@@ -536,6 +536,7 @@ class BrowseViewModel @Inject constructor(
     }
 
     private suspend fun performSearch(request: SearchRequest) {
+        val previousRequest = currentRequest
         currentRequest = request
         // No session or blank query: clear results and let the screen show its empty state (no fake-data fallback)
         if (!request.hasSession || request.query.isBlank()) {
@@ -571,6 +572,34 @@ class BrowseViewModel @Inject constructor(
         val wantsBooks = request.scope == SearchScope.All || request.scope == SearchScope.Books
         val wantsReadLists = request.scope == SearchScope.All || request.scope == SearchScope.ReadLists
         val wantsCollections = request.scope == SearchScope.All || request.scope == SearchScope.Collections
+
+        // Another instance owns none of the hits on screen. The reuse keys already refuse to carry them over,
+        // but the lists themselves have to go too: a search that fails against the new instance used to leave the
+        // previous one's rows and counts under it, with only an error banner to say they were not its own.
+        if (previousRequest?.instanceKey != request.instanceKey) {
+            kindSignatures.clear()
+            seriesPage = 0
+            booksPage = 0
+            readListsPage = 0
+            collectionsPage = 0
+            _state.update { st ->
+                st.copy(
+                    series = emptyList(),
+                    books = emptyList(),
+                    readLists = emptyList(),
+                    collections = emptyList(),
+                    seriesHasMore = false,
+                    booksHasMore = false,
+                    readListsHasMore = false,
+                    collectionsHasMore = false,
+                    seriesTotal = null,
+                    booksTotal = null,
+                    readListsTotal = null,
+                    collectionsTotal = null,
+                    hasMore = false,
+                )
+            }
+        }
 
         // A kind keeps its accumulated pages when this request reproduces the exact query its
         // visible list was fetched with; anything else goes back to page 0.

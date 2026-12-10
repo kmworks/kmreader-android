@@ -335,6 +335,16 @@ class LibraryViewModel @Inject constructor(
                                 loadingMore = false,
                                 series = null,
                                 books = null,
+                                seriesTotal = null,
+                                booksTotal = null,
+                                seriesHasMore = false,
+                                booksHasMore = false,
+                                hasMore = false,
+                                libraryCount = 0,
+                                collections = null,
+                                readLists = null,
+                                collectionMembers = emptyMap(),
+                                readListMembers = emptyMap(),
                                 libraries = emptyList(),
                                 scope = snapshot.scope,
                                 pinnedIds = snapshot.pinned,
@@ -727,16 +737,33 @@ class LibraryViewModel @Inject constructor(
         loadingMoreBooks = false
         lastLoadAtMs = SystemClock.elapsedRealtime()
         _state.update {
-            it.copy(
-                hasSession = true,
-                loading = true,
-                loadingMore = false,
-                error = null,
-                // Drop the previous instance's rows now rather than when the answer lands: the remembered
-                // server may be unreachable, and those rows would stay on screen labelled as its own.
-                series = if (instanceChanged) null else it.series,
-                books = if (instanceChanged) null else it.books,
-            )
+            if (instanceChanged) {
+                // Drop everything that belongs to the instance we just left, not only the rows: the header counts,
+                // the "load more" affordance, the library list behind the scope menu and the Lists strip are all
+                // its. They used to survive the switch (the counts stayed the previous server's until the new one
+                // answered, and stayed for good when it did not), because only the row lists were replaced.
+                it.copy(
+                    hasSession = true,
+                    loading = true,
+                    loadingMore = false,
+                    error = null,
+                    series = null,
+                    books = null,
+                    seriesTotal = null,
+                    booksTotal = null,
+                    seriesHasMore = false,
+                    booksHasMore = false,
+                    hasMore = false,
+                    libraries = emptyList(),
+                    libraryCount = 0,
+                    collections = null,
+                    readLists = null,
+                    collectionMembers = emptyMap(),
+                    readListMembers = emptyMap(),
+                )
+            } else {
+                it.copy(hasSession = true, loading = true, loadingMore = false, error = null)
+            }
         }
         // Data-cache parity: paint the cached first page for the same query before the network answers.
         // Only seeds an empty screen; the response below replaces it.
