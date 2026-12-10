@@ -166,7 +166,6 @@ fun SettingsScreen(
         isAdmin = !localSession && serverConfig?.isAdmin == true,
         taskQueueCount = taskQueue.count.takeIf { taskQueue.updatedAt != null && it > 0 },
         localSession = localSession,
-        onOpenLocalMode = rootViewModel::enterLocalMode,
         account = when {
             // The preserved server credentials are the way back, not an account in use.
             localSession -> null
@@ -281,10 +280,8 @@ private fun settingsGroups(
     account: String?,
     /** Live queued-task count from the SSE snapshot; null hides the trailing value (iOS shows it only when > 0). */
     taskQueueCount: Int?,
-    /** True while On My Device owns the session: that row is where the user already is, so it is not offered. */
+    /** True while On My Device owns the session: 当前实例 reads 本机 and no server account is in use. */
     localSession: Boolean,
-    /** Leave the server session for On My Device; the saved server stays one tap away. */
-    onOpenLocalMode: () -> Unit,
 ): List<SettingsGroup> = listOf(
     SettingsGroup(
         title = stringResource(R.string.appearance_title),
@@ -464,20 +461,9 @@ private fun settingsGroups(
                     onClick = { navigate(SettingsPage.Account) },
                 ),
             )
-            // Local Mode is a library location, not a setting: it sits with the servers because that
-            // is where the user looks for "which library am I browsing". Inside Local Mode the row is
-            // gone -- it would only say "you are here" -- and 服务器账户 is the way back.
-            if (!localSession) {
-                add(
-                    SettingsRow(
-                        title = stringResource(R.string.local_title),
-                        subtitle = stringResource(R.string.settings_local_subtitle),
-                        icon = Icons.AutoMirrored.Outlined.MenuBook,
-                        accent = SettingsAccent.Gray,
-                        onClick = onOpenLocalMode,
-                    ),
-                )
-            }
+            // No On My Device row: this group is the account, and a local library is not one. The way in
+            // is the sign-in screen ("Use On My Device") and the card at the top of 服务器账户, which is
+            // the page where "which instance am I in" is answered. 服务器账户 is also the way back.
             // Server administration is admin-only (mirrors iOS SettingsView: the server-management
             // section is gated by current.isAdmin).
             if (isAdmin) {

@@ -84,12 +84,13 @@ post-generation fixes in `core/api/build.gradle.kts`.
   `ContentChangeBus` so open shelves re-read, and pages/covers are derived into the rebuildable
   `local-derived` / cache directories on demand. The import button and its queue state live on the
   library tab (`LibraryUiState.isLocal`).
-- **Entering and leaving Local Mode**: the way in is the sign-in screen (`Use On My Device`) and the
-  Settings 本机 row, which is hidden while Local is already active. The way out is Settings →
-  服务器账户 (the saved-server list): the server cards are tappable there because the preserved
-  Komga credentials are *not* an active session. Never derive "which instance is active" from a
-  non-null `ServerConfig` in that list — On My Device keeps the config on purpose, and marking that
-  row Active also disables its tap, which locks the user inside Local Mode.
+- **Entering and leaving Local Mode**: the ways in are the sign-in screen (`Use On My Device`) and the
+  On My Device card at the top of 服务器账户 — the page that answers "which instance am I in", and the
+  same page that lists the servers back. Settings has no local row: its account group lists accounts,
+  and a local library is not one. The way out is that saved-server list: its cards must stay tappable,
+  because the preserved Komga credentials are *not* an active session. Never derive "which instance is
+  active" from a non-null `ServerConfig` there — On My Device keeps the config on purpose, and marking
+  that row Active also disables its tap, which locks the user inside Local Mode.
 - **Images**: Coil 3, split into two authenticated loaders owned by `ImageCacheStore` — page
   images vs covers/thumbnails, each with its own disk cache namespaced per server instance.
   Cover URLs carry a `cv` stamp (`CoverCacheStamps`) that *is* the cache-busting key: the stamp

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -105,6 +106,8 @@ fun ServerListScreen(
     val instances by viewModel.instances.collectAsStateWithLifecycle()
     val activeConfig by viewModel.activeConfig.collectAsStateWithLifecycle()
     val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
+    // On My Device owns the session: no card is current and there is no server session to end.
+    val localSession = activeSession is ActiveSession.Local
     val switchingId by viewModel.switchingInstanceId.collectAsStateWithLifecycle()
     val switchingEndpointId by viewModel.switchingEndpointId.collectAsStateWithLifecycle()
     val endpointStatuses by viewModel.endpointStatuses.collectAsStateWithLifecycle()
@@ -183,6 +186,16 @@ fun ServerListScreen(
                     }
                 }
             }
+            // On My Device sits with the servers because that is what it is: the other instance the app
+            // can be in, one tap away in either direction. It is not in Settings, where the account
+            // group lists accounts and a local library is not one.
+            item(key = "on-my-device") {
+                LocalDeviceCard(
+                    active = localSession,
+                    onClick = { if (!localSession) rootViewModel.enterLocalMode() },
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             items(instances, key = { it.id }) { instance ->
                 // The active instance is the one whose session is signed in to *any* of its addresses,
                 // not necessarily the address currently configured (it may fail over later). A saved
@@ -218,12 +231,16 @@ fun ServerListScreen(
                         onClick = { showAddServer = true },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    AppSecondaryButton(
-                        text = stringResource(R.string.server_logout),
-                        onClick = { showLogoutConfirm = true },
-                        destructive = true,
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    )
+                    // On My Device has no server session to end, and the preserved credentials are only
+                    // signed out of from the instance that is actually in use, so the row is not offered.
+                    if (!localSession) {
+                        AppSecondaryButton(
+                            text = stringResource(R.string.server_logout),
+                            onClick = { showLogoutConfirm = true },
+                            destructive = true,
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        )
+                    }
                 } else {
                     TextButton(
                         onClick = { showAddServer = true },
@@ -233,14 +250,16 @@ fun ServerListScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.server_add))
                     }
-                    TextButton(
-                        onClick = { showLogoutConfirm = true },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) {
-                        Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.server_logout))
+                    if (!localSession) {
+                        TextButton(
+                            onClick = { showLogoutConfirm = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) {
+                            Icon(Icons.Outlined.PowerSettingsNew, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.server_logout))
+                        }
                     }
                 }
             }
@@ -654,6 +673,55 @@ private fun relativeTime(epochMs: Long): String {
         days < 7 -> stringResource(R.string.settings_time_days_ago, days)
         // LocalConfiguration.current recomposes on locale change; Locale.getDefault() is not observable.
         else -> SimpleDateFormat("yyyy-MM-dd", LocalConfiguration.current.locales[0]).format(Date(epochMs))
+    }
+}
+
+/**
+ * The built-in, server-less library, listed with the saved servers. Entering it keeps the Komga
+ * credentials in place, which is why the row above it can come back with one tap.
+ */
+@Composable
+private fun LocalDeviceCard(active: Boolean, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(enabled = !active, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Outlined.PhoneAndroid,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.local_title),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = stringResource(R.string.local_instance_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (active) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.server_active_badge),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 
