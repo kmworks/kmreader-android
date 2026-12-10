@@ -14,10 +14,12 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
@@ -83,6 +85,10 @@ class SessionManager @Inject constructor(
         // Session tokens are host scoped: bind the store to the session that is signing in. A token
         // captured by a late response from an address the app already left is dropped (putNow).
         sessionTokens.setActive(active?.sessionIdentity.orEmpty())
+        // No server owns the app (On My Device / signed out): the saved server's last outage is not
+        // this session's state, and its retired client's late failures must not leak in. activate()
+        // clears `offline` and bumps the generation, so both of those are already handled.
+        if (active == null) reachability.activate()
         active?.let { ApiClients(it, timeoutSeconds, reachability, sessionTokens) }
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
@@ -92,6 +98,34 @@ class SessionManager @Inject constructor(
      * change. Blocking Retrofit calls cannot always be cancelled; this rejects their late results.
      */
     fun isCurrent(session: ApiClients): Boolean = clients.value === session
+
+    /**
+     * The active instance as *content* must be read from it, as opposed to [activeSession], which is the
+     * instance the UI must draw.
+     *
+     * They are separate flows for a reason, and they do not flip together: [activeSession] changes the
+     * moment DataStore publishes the new configuration, while [clients] is rebuilt from that same write a
+     * moment later — and leaving On My Device starts from no client at all. Every repository reads
+     * `clients.value` when it is called and answers with *nothing* (empty list, null body) while that client
+     * is missing, so a collector that reacts to the session and queries right away can publish the previous
+     * instance's content or an empty screen and never be corrected, because nothing re-emits once the client
+     * finally exists. The dashboard did exactly that on On My Device → server, until a pull-to-refresh.
+     *
+     * This flow publishes a server session only once its client exists, so "collect, then query" is safe.
+     * Local Mode needs no client and is published at once; signed out is published as itself so a screen can
+     * clear. Distinct by value: a client rebuilt for a settings change (the network timeout) keeps the same
+     * session and is not a switch.
+     */
+    val contentSession: Flow<ActiveSession> = combine(
+        activeSession,
+        clients,
+    ) { session, clients ->
+        when (session) {
+            is ActiveSession.Local -> session
+            is ActiveSession.Komga -> session.takeIf { clients != null }
+            ActiveSession.SignedOut -> session
+        }
+    }.filterNotNull().distinctUntilChanged()
 
     /**
      * Dedicated loader for third-party covers (komf identify results, tracker remote covers): carries no

@@ -34,6 +34,7 @@ import com.kmworks.kmreader.core.komf.KomfRepository
 import com.kmworks.kmreader.core.komf.KomfSearchResultDto
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.ServerReachability
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.core.server.ServerFeature
@@ -76,6 +77,8 @@ import kotlinx.serialization.json.JsonObject
 /** Series detail state; when series/books are null the UI falls back to the sample data passed in. */
 data class SeriesDetailUiState(
     val hasSession: Boolean = false,
+    /** On My Device: the files already are the series, so there is nothing to download and nothing to share. */
+    val isLocal: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
     val series: Series? = null,
@@ -210,6 +213,9 @@ class SeriesDetailViewModel @Inject constructor(
         if (loadedId == stableId) return
         loadedId = stableId
         val clients = sessionManager.clients.value
+        val session = sessionManager.activeSession.value
+        val signedIn = session.isSignedIn
+        val isLocal = session is ActiveSession.Local
         val dtoId = detailRepository.seriesDtoId(stableId)
         this.dtoId = dtoId
         // When the entry changes, clear the previous entry's content and its satellite state so stale data
@@ -217,16 +223,16 @@ class SeriesDetailViewModel @Inject constructor(
         // cleared loadedId) keeps the content and refreshes silently.
         loadJob?.cancel()
         if (contentId != stableId) {
-            _uiState.value = SeriesDetailUiState(hasSession = clients != null)
+            _uiState.value = SeriesDetailUiState(hasSession = signedIn, isLocal = isLocal)
             _readLists.value = null
             _readListMembers.value = emptyMap()
             _collections.value = null
             _downloaded.value = emptyMap()
         }
-        if (clients == null || dtoId == null) {
+        if (!signedIn || dtoId == null) {
             _uiState.update {
                 it.copy(
-                    hasSession = clients != null,
+                    hasSession = signedIn,
                     loading = false,
                     komfAvailable = false,
                     trackerSupported = trackerRepository.supported,
@@ -234,7 +240,9 @@ class SeriesDetailViewModel @Inject constructor(
             }
             return
         }
-        _uiState.update { it.copy(hasSession = true, loading = true, error = null) }
+        _uiState.update {
+            it.copy(hasSession = true, isLocal = isLocal, loading = true, error = null)
+        }
         loadJob = viewModelScope.launch {
             lastReloadAtMs = SystemClock.elapsedRealtime()
             try {
@@ -251,7 +259,10 @@ class SeriesDetailViewModel @Inject constructor(
                     s.await() to b.await()
                 }
                 // komf capability gate: kmrs feature + admin (mirrors KomfIntegrationStore)
-                val isAdmin = configStore.config.first()?.isAdmin == true
+                // A device-only library has no server roles: the saved server's admin flag must not
+                // re-enable komf here.
+                val isAdmin = sessionManager.activeSession.value is ActiveSession.Komga &&
+                    configStore.config.first()?.isAdmin == true
                 val komfAvailable = serverProfileStore.hasFeature(ServerFeature.Komf) && isAdmin
                 // Membership collections: failures yield an empty list and never block the detail body
                 val memberships = detailRepository.seriesCollections(dtoId)

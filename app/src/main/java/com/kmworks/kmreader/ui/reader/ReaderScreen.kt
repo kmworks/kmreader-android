@@ -2443,23 +2443,25 @@ private fun ReaderPageMenuSheet(
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        pageUrl?.let { url ->
+            // A page link only exists on a server: On My Device has no /book/{id}/page/{n} to point at,
+            // so the row would dismiss the sheet and do nothing.
+            if (pageUrl != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
                             val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(android.content.Intent.EXTRA_TEXT, url)
+                                putExtra(android.content.Intent.EXTRA_TEXT, pageUrl)
                             }
                             context.startActivity(android.content.Intent.createChooser(intent, shareLabel))
+                            onDismiss()
                         }
-                        onDismiss()
-                    }
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(shareLabel, style = MaterialTheme.typography.bodyLarge)
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(shareLabel, style = MaterialTheme.typography.bodyLarge)
+                }
             }
             if (soloAction != null) {
                 val soloLabel = if (soloAction.isSolo) {

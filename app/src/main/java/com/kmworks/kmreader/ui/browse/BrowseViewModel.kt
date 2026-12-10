@@ -9,6 +9,7 @@ import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.LibraryRepository
 import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.libraryChanges
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.data.Book
@@ -48,6 +49,8 @@ enum class SearchScope(@param:StringRes val labelRes: Int) {
 /** Browse (search) tab state; series/books/readLists/collections are accumulated result pages. */
 data class BrowseUiState(
     val hasSession: Boolean = false,
+    /** On My Device: collections and read lists are server objects, so their scopes are not offered. */
+    val isLocal: Boolean = false,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val error: String? = null,
@@ -81,6 +84,12 @@ private data class SearchRequest(
     val scope: SearchScope,
     val libraryIds: List<String>?,
     val hasSession: Boolean,
+    /**
+     * Which instance the results belong to. The request must carry it: `hasSession` alone is unchanged by a
+     * switch (both instances are signed in), so `distinctUntilChanged` below would keep the previous
+     * instance's hits on screen — local series after leaving On My Device, for instance.
+     */
+    val instanceKey: String? = null,
     /**
      * Search filters (session-scoped, not persisted; mirrors the search tab's own browseOptions on
      * iOS). Series and books keep separate sets like the library tabs do: the series set carries the
@@ -136,9 +145,14 @@ class BrowseViewModel @Inject constructor(
     init {
         // library list for the scope menu (on failure fall back to an empty list, no error state)
         viewModelScope.launch {
-            sessionManager.clients.collectLatest { clients ->
-                if (clients == null) {
-                    _state.update { it.copy(hasSession = false, libraries = emptyList()) }
+            // `contentSession`: `LibraryRepository.libraries()` answers with an empty list while a server's client
+            // is still being built, and this collector never ran again once it arrived — the scope menu stayed
+            // empty after leaving On My Device.
+            sessionManager.contentSession.collectLatest { session ->
+                if (!session.isSignedIn) {
+                    _state.update {
+                        it.copy(hasSession = false, isLocal = false, libraries = emptyList())
+                    }
                 } else {
                     val libraries = try {
                         libraryRepository.libraries()
@@ -147,7 +161,13 @@ class BrowseViewModel @Inject constructor(
                     } catch (e: Exception) {
                         emptyList()
                     }
-                    _state.update { it.copy(hasSession = true, libraries = libraries) }
+                    _state.update {
+                        it.copy(
+                            hasSession = true,
+                            isLocal = session is ActiveSession.Local,
+                            libraries = libraries,
+                        )
+                    }
                 }
             }
         }
@@ -166,9 +186,18 @@ class BrowseViewModel @Inject constructor(
                     scope,
                     appSettings.searchBrowseScope,
                     appSettings.pinnedLibraryIds,
-                    sessionManager.clients,
-                ) { q, s, libraryScope, pinned, clients ->
-                    SearchRequest(q.trim(), s, resolveLibraryScopeIds(libraryScope, pinned), clients != null)
+                    // `contentSession`: querying this repository while the client of a freshly chosen server
+                    // is still being built answers with nothing, and `distinctUntilChanged` would then keep
+                    // that empty (or the previous instance's) answer until the query text changed.
+                    sessionManager.contentSession,
+                ) { q, s, libraryScope, pinned, session ->
+                    SearchRequest(
+                        query = q.trim(),
+                        scope = s,
+                        libraryIds = resolveLibraryScopeIds(libraryScope, pinned),
+                        hasSession = session.isSignedIn,
+                        instanceKey = session.cacheNamespace,
+                    )
                 },
                 seriesBrowseOptions,
                 booksBrowseOptions,
@@ -182,8 +211,8 @@ class BrowseViewModel @Inject constructor(
         // server, where its authors/tags/library ids (and the read-status semantics under a different account)
         // would silently narrow the result set. Drop both sets whenever the session's instance changes.
         viewModelScope.launch {
-            sessionManager.clients
-                .map { it?.cacheNamespace }
+            sessionManager.activeSession
+                .map { it.cacheNamespace }
                 .distinctUntilChanged()
                 .collect {
                     seriesBrowseOptions.value = defaultSearchOptions(BrowseContentType.Series)
@@ -367,20 +396,28 @@ class BrowseViewModel @Inject constructor(
 
     // Default options run the same query as no options (library condition + the type's default
     // sort), so they do not distinguish a kind's signature: untouched filters reuse, real filters refetch.
+    /**
+     * Identity of a kind's visible list: the query, the scope's library ids and its filters — plus the instance,
+     * because every one of those can be identical on two instances (both unfiltered, same text). Without it a
+     * switch "reproduced the exact query", the kind was reused and the previous instance's hits stayed on screen
+     * while the search never ran against the new one.
+     */
     private fun seriesKey(request: SearchRequest): String = listOf(
+        request.instanceKey,
         request.query,
         request.libraryIds?.joinToString(","),
         request.seriesFilters?.takeIf { it != defaultSearchOptions(BrowseContentType.Series) },
     ).joinToString("|")
 
     private fun booksKey(request: SearchRequest): String = listOf(
+        request.instanceKey,
         request.query,
         request.libraryIds?.joinToString(","),
         request.bookFilters?.takeIf { it != defaultSearchOptions(BrowseContentType.Books) },
     ).joinToString("|")
 
     private fun listsKey(request: SearchRequest): String =
-        listOf(request.query, request.libraryIds?.joinToString(",")).joinToString("|")
+        listOf(request.instanceKey, request.query, request.libraryIds?.joinToString(",")).joinToString("|")
 
     private fun resetKind(kind: SearchScope) {
         kindSignatures.remove(kind)
@@ -499,6 +536,7 @@ class BrowseViewModel @Inject constructor(
     }
 
     private suspend fun performSearch(request: SearchRequest) {
+        val previousRequest = currentRequest
         currentRequest = request
         // No session or blank query: clear results and let the screen show its empty state (no fake-data fallback)
         if (!request.hasSession || request.query.isBlank()) {
@@ -534,6 +572,34 @@ class BrowseViewModel @Inject constructor(
         val wantsBooks = request.scope == SearchScope.All || request.scope == SearchScope.Books
         val wantsReadLists = request.scope == SearchScope.All || request.scope == SearchScope.ReadLists
         val wantsCollections = request.scope == SearchScope.All || request.scope == SearchScope.Collections
+
+        // Another instance owns none of the hits on screen. The reuse keys already refuse to carry them over,
+        // but the lists themselves have to go too: a search that fails against the new instance used to leave the
+        // previous one's rows and counts under it, with only an error banner to say they were not its own.
+        if (previousRequest?.instanceKey != request.instanceKey) {
+            kindSignatures.clear()
+            seriesPage = 0
+            booksPage = 0
+            readListsPage = 0
+            collectionsPage = 0
+            _state.update { st ->
+                st.copy(
+                    series = emptyList(),
+                    books = emptyList(),
+                    readLists = emptyList(),
+                    collections = emptyList(),
+                    seriesHasMore = false,
+                    booksHasMore = false,
+                    readListsHasMore = false,
+                    collectionsHasMore = false,
+                    seriesTotal = null,
+                    booksTotal = null,
+                    readListsTotal = null,
+                    collectionsTotal = null,
+                    hasMore = false,
+                )
+            }
+        }
 
         // A kind keeps its accumulated pages when this request reproduces the exact query its
         // visible list was fetched with; anything else goes back to page 0.

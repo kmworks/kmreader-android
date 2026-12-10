@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- On My Device (Local Mode). The shelf is a session of its own: these strings never appear
+         while a Komga instance owns the app. -->
+    <string name="local_title">On My Device</string>
+    <string name="local_import_action">Import books</string>
+    <string name="local_importing">Importing %1$s</string>
+    <string name="local_importing_generic">Importing…</string>
+    <string name="local_empty_title">No books yet</string>
+    <string name="local_empty_body">CBZ, ZIP and PDF files stay on this device. Nothing is uploaded anywhere.</string>
+    <string name="local_import_unsupported">That file type is not supported yet.</string>
+    <string name="local_login_entry">Use On My Device</string>
+    <string name="local_import_failed">Imports failed: %1$d</string>
+    <string name="local_instance_subtitle">Books stored on this device</string>
+</resources>

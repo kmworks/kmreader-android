@@ -1,10 +1,13 @@
 package com.kmworks.kmreader.ui.library
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
@@ -63,6 +67,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -160,6 +167,11 @@ fun LibraryScreen(
     // survives this screen leaving composition and can always be taken back -- both when the page is popped
     // and when the chip is cleared.
     var activeFilter by remember { mutableStateOf(initialFilter) }
+    // On My Device imports from the system picker. The MIME list is broad because providers disagree
+    // about a .cbz (often octet-stream); the importer validates the bytes instead of trusting it.
+    val importPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris -> viewModel.importLocal(uris) }
     LaunchedEffect(initialFilter?.route) {
         val request = initialFilter ?: return@LaunchedEffect
         contentType = request.contentType
@@ -575,9 +587,23 @@ fun LibraryScreen(
                 }
             },
             actions = {
+                if (state.isLocal) {
+                    GlassActionButton(
+                        onClick = { importPicker.launch(LOCAL_IMPORT_MIME_TYPES) },
+                        hazeState = hazeState,
+                        enabled = !batchState.isRunning,
+                    ) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.local_import_action),
+                        )
+                    }
+                }
+                // On My Device holds exactly one library, so there is nothing to scope: hide the switch instead of
+                // offering a menu whose every entry resolves to the same shelf. Only the import action belongs up here.
                 // The menu must live inside the same Box as its anchor button: a DropdownMenu placed directly in
                 // the actions Row anchors its popup to that full-width Row and opens against the screen's left edge.
-                Box {
+                if (!state.isLocal) Box {
                     LibraryScopeButton(
                         scope = state.scope,
                         pinnedIds = state.pinnedIds,
@@ -685,6 +711,73 @@ fun LibraryScreen(
                 }
             },
         )
+        // Local import is a queue, not a one-shot: the bar shows what is copying, and a failure stays
+        // visible with a retry instead of vanishing with the picker.
+        if (state.isLocal && (state.importing || state.failedImports > 0)) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .zIndex(1f)
+                    .padding(top = glassTopBarTopPadding() + 44.dp, start = 16.dp, end = 16.dp),
+            ) {
+                if (state.importing) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = state.importCurrent?.let { stringResource(R.string.local_importing, it) }
+                            ?: stringResource(R.string.local_importing_generic),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                if (state.failedImports > 0) {
+                    LocalImportFailureBanner(
+                        count = state.failedImports,
+                        onRetry = { viewModel.retryFailedImports() },
+                    )
+                }
+            }
+        }
+
+        // A device library starts empty: the only useful thing on that screen is the way to fill it.
+        val localShelfEmpty = state.isLocal && !state.loading && !state.importing &&
+            state.series.orEmpty().isEmpty() && state.books.orEmpty().isEmpty()
+        if (localShelfEmpty) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp, vertical = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MenuBook,
+                    contentDescription = null,
+                    modifier = Modifier.size(56.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = stringResource(R.string.local_empty_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.local_empty_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(24.dp))
+                TextButton(onClick = { importPicker.launch(LOCAL_IMPORT_MIME_TYPES) }) {
+                    Text(stringResource(R.string.local_import_action))
+                }
+            }
+        }
+
         selectedIds?.let { selection ->
             BatchSelectionToolbar(
                 selectedCount = selection.size,
@@ -1222,3 +1315,35 @@ private fun filterKindIcon(kind: String, notableKind: String?): ImageVector = wh
     FILTER_KIND_NOTABLE -> notableEntityIcon(notableKind.orEmpty())
     else -> Icons.Outlined.Sell
 }
+
+@Composable
+private fun LocalImportFailureBanner(count: Int, onRetry: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.errorContainer)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.local_import_failed, count),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onRetry) {
+            Text(stringResource(R.string.common_retry))
+        }
+    }
+}
+
+/** Everything the managed importer validates. CBR/RAR/EPUB are not part of this pass and are not offered. */
+private val LOCAL_IMPORT_MIME_TYPES = arrayOf(
+    "application/zip",
+    "application/x-cbz",
+    "application/vnd.comicbook+zip",
+    "application/pdf",
+    "application/octet-stream",
+)

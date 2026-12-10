@@ -262,7 +262,6 @@
     <string name="fonts_downloaded">已下載</string>
     <string name="fonts_server">伺服器字型</string>
     <string name="fonts_server_section">伺服器字型</string>
-    <string name="fonts_system_section">系統字型</string>
     <string name="fonts_empty_server">伺服器上沒有可用字型。</string>
     <string name="fonts_none_imported">尚未匯入本地字型。</string>
     <string name="fonts_import_button">匯入字型檔案（.ttf / .otf）</string>

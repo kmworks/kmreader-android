@@ -505,25 +505,28 @@ fun SeriesDetailScreen(
                             Icon(Icons.Filled.MoreHoriz, contentDescription = stringResource(R.string.common_more))
                         }
                         KmDropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
-                            AppMenuItem(
-                                text = stringResource(R.string.common_share),
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Share, contentDescription = null)
-                                },
-                                onClick = {
-                                    moreOpen = false
-                                    val url = viewModel.seriesWebUrl()
-                                    if (url != null) {
-                                        shareText(context, url)
-                                    } else {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                shareFailedMsg,
-                                            )
+                            // On My Device has no server page to point at, so sharing could only fail.
+                            if (!state.isLocal) {
+                                AppMenuItem(
+                                    text = stringResource(R.string.common_share),
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Share, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        moreOpen = false
+                                        val url = viewModel.seriesWebUrl()
+                                        if (url != null) {
+                                            shareText(context, url)
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    shareFailedMsg,
+                                                )
+                                            }
                                         }
-                                    }
-                                },
-                            )
+                                    },
+                                )
+                            }
                             // Edit/analyze/refresh/delete: admin-gated (mirrors iOS current.isAdmin)
                             if (state.isAdmin) {
                                 AppMenuItem(
@@ -718,6 +721,7 @@ fun SeriesDetailScreen(
                             downloaded = seriesDownloaded,
                             onRead = { continueBook?.let(onRead) },
                             onDownload = onDownloadSeries,
+                            showDownload = !state.isLocal,
                         )
                         DetailTimestamps(
                             created = state.created,
@@ -807,6 +811,7 @@ fun SeriesDetailScreen(
                             downloaded = seriesDownloaded,
                             onRead = { continueBook?.let(onRead) },
                             onDownload = onDownloadSeries,
+                            showDownload = !state.isLocal,
                             readButtonModifier = Modifier.onGloballyPositioned { ctaCoords ->
                                 val page = readPageCoords ?: return@onGloballyPositioned
                                 // Viewport coordinates: the page box does not scroll, so this is where
@@ -1375,6 +1380,8 @@ private fun DetailActionCard(
     onDownload: () -> Unit,
     /** Applied to the inline reading capsule; the narrow layout measures it to anchor the floating one. */
     readButtonModifier: Modifier = Modifier,
+    /** False on On My Device: the files on disk already are the series, so there is nothing to download. */
+    showDownload: Boolean = true,
 ) {
     Column(
         modifier = Modifier
@@ -1423,31 +1430,33 @@ private fun DetailActionCard(
             )
         }
         // Secondary button mirrors iOS optimizedControlSize(.mini): mini capsule (28 high, 13sp text, small icon)
-        FilledTonalButton(
-            onClick = onDownload,
-            enabled = !downloaded,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp),
-            shape = CircleShape,
-            colors = detailSecondaryButtonColors(),
-            contentPadding = PaddingValues(horizontal = 12.dp),
-        ) {
-            Icon(
-                if (downloaded) Icons.Outlined.CheckCircle else Icons.Filled.Download,
-                contentDescription = null,
-                modifier = Modifier.size(12.dp),
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = if (downloaded) {
-                    stringResource(R.string.book_downloaded)
-                } else {
-                    stringResource(R.string.series_download)
-                },
-                fontSize = 13.sp,
-                maxLines = 1,
-            )
+        if (showDownload) {
+            FilledTonalButton(
+                onClick = onDownload,
+                enabled = !downloaded,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp),
+                shape = CircleShape,
+                colors = detailSecondaryButtonColors(),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) {
+                Icon(
+                    if (downloaded) Icons.Outlined.CheckCircle else Icons.Filled.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (downloaded) {
+                        stringResource(R.string.book_downloaded)
+                    } else {
+                        stringResource(R.string.series_download)
+                    },
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

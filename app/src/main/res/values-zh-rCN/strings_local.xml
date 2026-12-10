@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 本机模式（On My Device）：独立的会话，服务器会话下不会出现这些文案。 -->
+    <string name="local_title">本机</string>
+    <string name="local_import_action">导入书籍</string>
+    <string name="local_importing">正在导入 %1$s</string>
+    <string name="local_importing_generic">正在导入…</string>
+    <string name="local_empty_title">还没有书籍</string>
+    <string name="local_empty_body">CBZ、ZIP 和 PDF 会保存在本机，不会上传到任何地方。</string>
+    <string name="local_import_unsupported">暂不支持该文件类型。</string>
+    <string name="local_login_entry">使用本机模式</string>
+    <string name="local_import_failed">导入失败：%1$d 个</string>
+    <string name="local_instance_subtitle">存储在本机的书籍</string>
+</resources>

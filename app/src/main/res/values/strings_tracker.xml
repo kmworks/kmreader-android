@@ -33,6 +33,7 @@
     <string name="tracker_unlink_tracker">Unlink Tracker</string>
     <string name="tracker_unlink_message">This removes the series binding but does not change the remote entry.</string>
     <string name="tracker_unsupported_server">This server does not support trackers (requires the trackers capability of a kmrs server).</string>
+    <string name="tracker_requires_server">Tracker accounts live on your Komga server. Connect to one to link AniList, MyAnimeList and the rest.</string>
     <string name="tracker_accounts">Connected Accounts</string>
     <string name="tracker_disconnect">Disconnect</string>
     <string name="tracker_connect_on_web">Connect on Web</string>
@@ -46,8 +47,6 @@
     <string name="tracker_recent_updates">Recent Manual Updates</string>
     <string name="tracker_ledger_subtitle">Records of manually triggered tracker updates</string>
     <string name="tracker_no_updates">No manual updates yet</string>
-    <string name="tracker_demo_no_ledger">No ledger data in demo mode</string>
-    <string name="tracker_demo_no_bindings">No bindings data in demo mode</string>
     <string name="tracker_disconnect_tracker">Disconnect Tracker</string>
     <string name="tracker_disconnect_message">Disconnecting %1$s removes its authorization from the server. You will need to connect again in the server web interface.</string>
     <string name="tracker_all_with_count">All (%1$d)</string>

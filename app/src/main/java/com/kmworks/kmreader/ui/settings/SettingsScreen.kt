@@ -55,6 +55,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.ui.RootViewModel
@@ -122,6 +123,10 @@ fun SettingsScreen(
     val trueBlack by prefsViewModel.trueBlackDark.collectAsStateWithLifecycle()
     val themeMode by prefsViewModel.themeMode.collectAsStateWithLifecycle()
     val serverConfig by rootViewModel.config.collectAsStateWithLifecycle()
+    // Which instance owns the session: the saved server config is kept while On My Device is active,
+    // so a non-null config alone would report the server as the instance in use.
+    val activeSession by rootViewModel.activeSession.collectAsStateWithLifecycle()
+    val localSession = activeSession is ActiveSession.Local
     // Live queue count (iOS badges its server row with `taskQueueStatus.count`); zero or "not announced yet" shows
     // nothing rather than a "0" the user would read as a broken counter.
     val taskQueue by rootViewModel.taskQueue.collectAsStateWithLifecycle()
@@ -151,10 +156,19 @@ fun SettingsScreen(
         selectedPage = selectedPage.takeIf { split },
         trackersSupported = trackersSupported,
         statsSupported = statsSupported,
-        currentInstance = serverConfig?.normalizedBaseUrl,
-        isAdmin = serverConfig?.isAdmin == true,
+        currentInstance = if (localSession) {
+            stringResource(R.string.local_title)
+        } else {
+            serverConfig?.normalizedBaseUrl
+        },
+        // Server administration is a Komga-instance capability: the preserved credentials do not make
+        // the user an admin of anything while On My Device owns the session.
+        isAdmin = !localSession && serverConfig?.isAdmin == true,
         taskQueueCount = taskQueue.count.takeIf { taskQueue.updatedAt != null && it > 0 },
+        localSession = localSession,
         account = when {
+            // The preserved server credentials are the way back, not an account in use.
+            localSession -> null
             serverConfig == null -> null
             serverConfig?.useApiKey == true -> "API Key"
             else -> serverConfig?.username.orEmpty()
@@ -266,7 +280,9 @@ private fun settingsGroups(
     account: String?,
     /** Live queued-task count from the SSE snapshot; null hides the trailing value (iOS shows it only when > 0). */
     taskQueueCount: Int?,
-): List<SettingsGroup> = listOf(
+    /** True while On My Device owns the session: 当前实例 reads 本机 and no server account is in use. */
+    localSession: Boolean,
+): List<SettingsGroup> = listOfNotNull(
     SettingsGroup(
         title = stringResource(R.string.appearance_title),
         rows = listOf(
@@ -328,7 +344,10 @@ private fun settingsGroups(
             ),
         ),
     ),
-    SettingsGroup(
+    // Tracker accounts need a server to hold them, and reading stats read the *server* catalog cache
+    // (LocalReadingStats is keyed on a Komga cache namespace), so neither can answer on On My Device.
+    // iOS keeps its stats section here because its stats read the on-device database instead.
+    if (localSession) null else SettingsGroup(
         title = stringResource(R.string.settings_section_tracking),
         rows = listOf(
             SettingsRow(
@@ -389,32 +408,43 @@ private fun settingsGroups(
     ),
     SettingsGroup(
         title = stringResource(R.string.settings_section_system),
-        rows = listOf(
-            SettingsRow(
-                title = stringResource(R.string.settings_network),
-                subtitle = stringResource(R.string.settings_network_subtitle),
-                icon = Icons.Outlined.Wifi,
-                accent = SettingsAccent.Teal,
-                selected = selectedPage == SettingsPage.Network,
-                onClick = { navigate(SettingsPage.Network) },
-            ),
-            SettingsRow(
-                title = stringResource(R.string.settings_sse),
-                subtitle = stringResource(R.string.settings_sse_subtitle),
-                icon = Icons.Outlined.Sensors,
-                accent = SettingsAccent.Orange,
-                selected = selectedPage == SettingsPage.Sse,
-                onClick = { navigate(SettingsPage.Sse) },
-            ),
-            SettingsRow(
-                title = stringResource(R.string.settings_logs),
-                subtitle = stringResource(R.string.settings_logs_subtitle),
-                icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                accent = SettingsAccent.Brown,
-                selected = selectedPage == SettingsPage.Logs,
-                onClick = { navigate(SettingsPage.Logs) },
-            ),
-        ),
+        rows = buildList {
+            add(
+                SettingsRow(
+                    title = stringResource(R.string.settings_network),
+                    subtitle = stringResource(R.string.settings_network_subtitle),
+                    icon = Icons.Outlined.Wifi,
+                    accent = SettingsAccent.Teal,
+                    selected = selectedPage == SettingsPage.Network,
+                    onClick = { navigate(SettingsPage.Network) },
+                ),
+            )
+            // The event stream belongs to a server. On My Device there is nothing to dial, so the page
+            // would sit at "未连接 / 最后事件：无" forever with a switch that changes nothing; iOS does
+            // not offer this row in local mode either.
+            if (!localSession) {
+                add(
+                    SettingsRow(
+                        title = stringResource(R.string.settings_sse),
+                        subtitle = stringResource(R.string.settings_sse_subtitle),
+                        icon = Icons.Outlined.Sensors,
+                        accent = SettingsAccent.Orange,
+                        selected = selectedPage == SettingsPage.Sse,
+                        onClick = { navigate(SettingsPage.Sse) },
+                    ),
+                )
+            }
+            add(
+                SettingsRow(
+                    title = stringResource(R.string.settings_logs),
+                    subtitle = stringResource(R.string.settings_logs_subtitle),
+                    icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                    accent = SettingsAccent.Brown,
+                    selected = selectedPage == SettingsPage.Logs,
+                    onClick = { navigate(SettingsPage.Logs) },
+                ),
+            )
+        },
     ),
     SettingsGroup(
         title = stringResource(R.string.settings_account),
@@ -445,6 +475,9 @@ private fun settingsGroups(
                     onClick = { navigate(SettingsPage.Account) },
                 ),
             )
+            // No On My Device row: this group is the account, and a local library is not one. The way in
+            // is the sign-in screen ("Use On My Device") and the card at the top of 服务器账户, which is
+            // the page where "which instance am I in" is answered. 服务器账户 is also the way back.
             // Server administration is admin-only (mirrors iOS SettingsView: the server-management
             // section is gated by current.isAdmin).
             if (isAdmin) {

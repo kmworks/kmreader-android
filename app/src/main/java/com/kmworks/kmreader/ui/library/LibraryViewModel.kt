@@ -65,6 +65,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import com.kmworks.kmreader.core.local.db.LocalImportState
+import com.kmworks.kmreader.core.local.importer.LocalImportManager
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -115,6 +118,12 @@ data class LibraryUiState(
     val isAdmin: Boolean = false,
     /** kmf capability: admin + server feature; when false the three komf menu items are not rendered. */
     val komfAvailable: Boolean = false,
+    /** On My Device: the shelf owns the import button, so it also owns the queue it shows. */
+    val isLocal: Boolean = false,
+    val importing: Boolean = false,
+    val importCurrent: String? = null,
+    /** Failed imports stay visible as a retry banner instead of disappearing with the picker. */
+    val failedImports: Int = 0,
 )
 
 /** Real library content (scope + filters drive paged POST list queries). */
@@ -141,6 +150,8 @@ class LibraryViewModel @Inject constructor(
     private val serverAdminRepository: ServerAdminRepository,
     private val serverProfileStore: ServerProfileStore,
     private val serverReachability: ServerReachability,
+    private val localImporter: LocalImportManager,
+    private val localCatalog: com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LibraryUiState())
@@ -167,6 +178,13 @@ class LibraryViewModel @Inject constructor(
         val pinned: Set<String>,
         val seriesOptions: BrowseOptions,
         val booksOptions: BrowseOptions,
+        /**
+         * The instance the rows belong to. Scope and filters can be identical on two instances (both on
+         * "all libraries", both unfiltered), so without this the switch looked like "same query", kept the
+         * pages the previous instance had loaded and left its rows on screen — and kept them for good when
+         * the new instance failed to answer.
+         */
+        val instanceKey: String? = null,
     )
 
     private var query: Query? = null
@@ -206,6 +224,21 @@ class LibraryViewModel @Inject constructor(
     private var loadingMoreSeries = false
     private var loadingMoreBooks = false
 
+    /**
+     * Serialises every writer of the two row lists: a load, a load-more, a settle re-read and a row patch.
+     * A load-more appends to the rows it read when it started, so without the lock a patch or a settle pass that
+     * finished in between would be overwritten by its older snapshot (the generation checks do not see those
+     * writers: they do not change the query).
+     *
+     * Declared above [init], like every other field the first load touches. `viewModelScope` runs on
+     * `Dispatchers.Main.immediate`, so the session/filter `combine` delivers its first value synchronously while
+     * the constructor is still running; on On My Device the seed read has no cache namespace to look up and
+     * returns without suspending, so `load` reaches this lock with the constructor barely started. A field
+     * initialised after [init] is still null at that moment, and `withLock` then throws
+     * "Mutex.lock ... on a null object reference" — the empty Library tab that produced.
+     */
+    private val rowsMutex = Mutex()
+
     /** [SystemClock.elapsedRealtime] of the last load start, used to skip a redundant settle re-read. */
     private var lastLoadAtMs = 0L
 
@@ -213,6 +246,21 @@ class LibraryViewModel @Inject constructor(
     private var filterInstanceKey: String? = null
 
     init {
+        // The import button and its queue only exist on the device shelf, so the state follows the
+        // session: a server instance never shows them, and switching back re-reads the queue.
+        viewModelScope.launch {
+            sessionManager.activeSession.collect { session ->
+                val local = session is ActiveSession.Local
+                _state.update { it.copy(isLocal = local) }
+                if (local) refreshLocalImportState()
+            }
+        }
+        viewModelScope.launch {
+            localImporter.progress.collect { progress ->
+                _state.update { it.copy(importing = progress.running, importCurrent = progress.current) }
+                if (!progress.running) refreshLocalImportState()
+            }
+        }
         viewModelScope.launch {
             // Back online after an outage (probe, SSE reconnect or any request): reload the cached screen,
             // mirroring the iOS recovery refresh. drop(1) skips the initial `false` (StateFlow conflates repeats).
@@ -237,15 +285,20 @@ class LibraryViewModel @Inject constructor(
         // scope/filters drive the query directly)
         viewModelScope.launch {
             combine(
-                sessionManager.clients,
+                // The session, not the client: On My Device is signed in without one, and keying this
+                // flow on `clients` made the whole tab render as "offline" with no session.
+                // `contentSession` is still the session — but one whose server client already exists. Querying
+                // on the plain session raced the client rebuild and read an empty page from a repository that
+                // answers with nothing while `clients.value` is null (On My Device → server left the tab blank).
+                sessionManager.contentSession,
                 appSettings.libraryBrowseScope,
                 appSettings.pinnedLibraryIds,
                 seriesBrowseOptionsFlow,
                 booksBrowseOptionsFlow,
-            ) { clients, scope, pinned, seriesOptions, booksOptions ->
+            ) { session, scope, pinned, seriesOptions, booksOptions ->
                 ScopeQuery(
-                    clients?.cacheNamespace,
-                    clients != null,
+                    session.cacheNamespace,
+                    session.isSignedIn,
                     scope,
                     pinned,
                     seriesOptions,
@@ -282,6 +335,16 @@ class LibraryViewModel @Inject constructor(
                                 loadingMore = false,
                                 series = null,
                                 books = null,
+                                seriesTotal = null,
+                                booksTotal = null,
+                                seriesHasMore = false,
+                                booksHasMore = false,
+                                hasMore = false,
+                                libraryCount = 0,
+                                collections = null,
+                                readLists = null,
+                                collectionMembers = emptyMap(),
+                                readListMembers = emptyMap(),
                                 libraries = emptyList(),
                                 scope = snapshot.scope,
                                 pinnedIds = snapshot.pinned,
@@ -344,6 +407,32 @@ class LibraryViewModel @Inject constructor(
      * may have just landed; reading again would be the same request twice. Skipping cannot lose the correction:
      * a load that recent has already read the post-write numbers.
      */
+    /** Queue every picked file. The picker's MIME filter is broad on purpose, so a reject is reported. */
+    fun importLocal(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            var accepted = 0
+            uris.forEach { uri -> if (localImporter.enqueue(uri) != null) accepted++ }
+            if (accepted == 0) _events.emit(context.getString(R.string.local_import_unsupported))
+            refreshLocalImportState()
+        }
+    }
+
+    fun retryFailedImports() {
+        viewModelScope.launch {
+            localCatalog.importJobs(limit = 50)
+                .filter { it.state == LocalImportState.FAILED }
+                .forEach { localImporter.retry(it.jobId) }
+            refreshLocalImportState()
+        }
+    }
+
+    private suspend fun refreshLocalImportState() {
+        if (!_state.value.isLocal) return
+        val failed = localCatalog.importJobs(limit = 50).count { it.state == LocalImportState.FAILED }
+        _state.update { it.copy(failedImports = failed) }
+    }
+
     private fun settleRefresh() {
         if (SystemClock.elapsedRealtime() - lastLoadAtMs < SETTLE_SUPPRESS_MILLIS) return
         val current = query ?: return
@@ -629,9 +718,17 @@ class LibraryViewModel @Inject constructor(
         seriesOptions: BrowseOptions,
         booksOptions: BrowseOptions,
     ) {
-        val nextQuery = Query(scope, pinned, seriesOptions, booksOptions)
-        // Same scope/pins/filters: keep the pages already on screen. Anything else is a new query and starts over.
+        val nextQuery = Query(
+            scope = scope,
+            pinned = pinned,
+            seriesOptions = seriesOptions,
+            booksOptions = booksOptions,
+            instanceKey = sessionManager.activeSession.value.cacheNamespace,
+        )
+        // Same scope/pins/filters on the same instance: keep the pages already on screen. Anything else is a new
+        // query and starts over — including the same filters on another instance, whose rows are not this shelf's.
         val sameQuery = query == nextQuery
+        val instanceChanged = query?.instanceKey != nextQuery.instanceKey
         val keepSeriesPages = if (sameQuery) seriesFeed.page else 0
         val keepBooksPages = if (sameQuery) booksFeed.page else 0
         val currentGeneration = ++generation
@@ -640,7 +737,33 @@ class LibraryViewModel @Inject constructor(
         loadingMoreBooks = false
         lastLoadAtMs = SystemClock.elapsedRealtime()
         _state.update {
-            it.copy(hasSession = true, loading = true, loadingMore = false, error = null)
+            if (instanceChanged) {
+                // Drop everything that belongs to the instance we just left, not only the rows: the header counts,
+                // the "load more" affordance, the library list behind the scope menu and the Lists strip are all
+                // its. They used to survive the switch (the counts stayed the previous server's until the new one
+                // answered, and stayed for good when it did not), because only the row lists were replaced.
+                it.copy(
+                    hasSession = true,
+                    loading = true,
+                    loadingMore = false,
+                    error = null,
+                    series = null,
+                    books = null,
+                    seriesTotal = null,
+                    booksTotal = null,
+                    seriesHasMore = false,
+                    booksHasMore = false,
+                    hasMore = false,
+                    libraries = emptyList(),
+                    libraryCount = 0,
+                    collections = null,
+                    readLists = null,
+                    collectionMembers = emptyMap(),
+                    readListMembers = emptyMap(),
+                )
+            } else {
+                it.copy(hasSession = true, loading = true, loadingMore = false, error = null)
+            }
         }
         // Data-cache parity: paint the cached first page for the same query before the network answers.
         // Only seeds an empty screen; the response below replaces it.
@@ -733,14 +856,6 @@ class LibraryViewModel @Inject constructor(
             drainPendingLoadMore()
         }
     }
-
-    /**
-     * Serialises every writer of the two row lists: a load, a load-more, a settle re-read and a row patch.
-     * A load-more appends to the rows it read when it started, so without the lock a patch or a settle pass that
-     * finished in between would be overwritten by its older snapshot (the generation checks do not see those
-     * writers: they do not change the query).
-     */
-    private val rowsMutex = Mutex()
 
     /**
      * A load-more that found the rows busy (a load/settle reading the network under [rowsMutex]) sets its

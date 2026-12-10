@@ -24,6 +24,7 @@ import com.kmworks.kmreader.core.data.toCreator
 import com.kmworks.kmreader.core.data.toListEntry
 import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.download.DownloadRepository
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.SessionManager
@@ -47,6 +48,8 @@ import kotlinx.serialization.json.JsonObject
 /** Book/one-shot detail state; the UI falls back to sample data when book/meta is null. */
 data class BookDetailUiState(
     val hasSession: Boolean = false,
+    /** On My Device: the file already is the book, so there is nothing to download and no web page to share. */
+    val isLocal: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
     val book: Book? = null,
@@ -190,10 +193,14 @@ class BookDetailViewModel @Inject constructor(
         if (loadedId == stableId) return
         loadedId = stableId
         val clients = sessionManager.clients.value
+        // On My Device is signed in without a client, so the page must not read "no session" there.
+        val session = sessionManager.activeSession.value
+        val signedIn = session.isSignedIn
+        val isLocal = session is ActiveSession.Local
         val dtoId = detailRepository.bookDtoId(stableId)
         loadJob?.cancel()
         if (contentId != stableId) {
-            _uiState.value = BookDetailUiState(hasSession = clients != null)
+            _uiState.value = BookDetailUiState(hasSession = signedIn, isLocal = isLocal)
             _readLists.value = null
             _downloaded.value = null
         }
@@ -202,13 +209,15 @@ class BookDetailViewModel @Inject constructor(
             // offline shell (and a book from another server) still has a cover to fall back to.
             val localCover = dtoId?.let { downloadRepository.coverFile(it) }
             if (localCover != null) _uiState.update { it.copy(localCoverFile = localCover) }
-            if (clients == null || dtoId == null) {
-                _uiState.update { it.copy(hasSession = clients != null, loading = false) }
+            if (!signedIn || dtoId == null) {
+                _uiState.update { it.copy(hasSession = signedIn, loading = false) }
                 return@launch
             }
-            _uiState.update { it.copy(hasSession = true, loading = true, error = null) }
+            _uiState.update {
+                it.copy(hasSession = true, isLocal = isLocal, loading = true, error = null)
+            }
             try {
-                val isAdmin = resolveIsAdmin(clients)
+                val isAdmin = clients?.let { resolveIsAdmin(it) } ?: false
                 val dto = detailRepository.bookDetail(dtoId)
                 if (dto == null) {
                     _uiState.update { it.copy(loading = false, isAdmin = isAdmin) }

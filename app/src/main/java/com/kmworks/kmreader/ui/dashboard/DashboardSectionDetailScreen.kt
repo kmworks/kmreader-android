@@ -304,8 +304,9 @@ fun DashboardSectionDetailScreen(
                     }
                 },
                 actions = {
-                    // library scope menu (aligned with LibraryScopeMenu)
-                    Box {
+                    // library scope menu (aligned with LibraryScopeMenu). On My Device there is one library, so
+                    // the switch is hidden rather than opening onto a single choice.
+                    if (!detail.isLocal) Box {
                         LibraryScopeButton(
                             scope = detailScope,
                             pinnedIds = detail.pinnedIds,

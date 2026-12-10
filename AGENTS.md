@@ -61,12 +61,58 @@ post-generation fixes in `core/api/build.gradle.kts`.
   not a non-null `ServerConfig` or `clients != null`. Local Mode has the fixed `LocalInstance.ID`
   and never builds `ApiClients`, so it cannot reach the saved Komga server. The Komga credentials
   stay in DataStore while Local is active: returning to the server must not need a new login.
+- **Two session flows, and which one a content load may use**: `activeSession` flips the moment
+  DataStore publishes a configuration; `SessionManager.clients` is rebuilt from that same write a
+  moment later, and a Local → server switch starts from *no* client at all. Every repository reads
+  `clients.value` when called and answers with **nothing** (empty list, null body) while that client
+  is missing, so a collector that reacts to `activeSession` and queries immediately can publish a
+  blank screen — or the previous instance's content — and never be corrected, because nothing
+  re-emits once the client exists. A screen that *loads data* must therefore collect
+  `SessionManager.contentSession`, which publishes a server only once its client is built (Local at
+  once, signed out as itself); `activeSession` stays the flow for what the UI draws (tab skeleton,
+  `isLocal` flags, server-only rows). A query key must also carry the instance: identical scope and
+  filters on two instances (both unfiltered, same search text) is not the same result set, so the
+  library `Query` and the browse reuse keys include `cacheNamespace`.
 - **Local Mode foundation**: `kmreader_local.db` is a durable user catalog, physically separate
   from the disposable `kmreader_cache.db`; it has no destructive fallback and exports schema.
   Managed originals live under `filesDir/local-library`, derived content under `noBackupFilesDir`,
   and all catalog/file mutations go through `LocalLibraryReconciler`. A local source file is never
   cache-owned: only an explicit delete may remove a managed original, and a linked SAF original is
   never modified or deleted.
+- **Local Mode is an instance, not a second app**: it uses the same tab skeleton and screens as a
+  server. Every repository that feeds a list (`LibraryRepository`, `SeriesRepository`,
+  `BookRepository`, `SearchRepository`) answers Local by dispatching to `LocalCatalogRepository`,
+  which projects rows into the Komga DTOs the screens already speak (`local-book-` /
+  `local-series-` prefixes, `LocalIds`). Discovery/ordering lives in `LocalBrowse` and runs over the
+  whole catalog before a page is cut, so filtering and sorting stay correct across pages. Never
+  branch on `clients == null` to detect Local Mode — test the session or the id; a screen that keys
+  its "has session" flag on `clients` reads Local as signed out.
+- **Local Mode content**: `ReaderRepository`, `DetailRepository` and `ActionRepository` dispatch
+  local ids too, so the detail pages and the reader are shared, not mirrored. Covers are *registered*
+  only when already derived (`LocalPageProvider.existingCoverFile`): rendering page 1 inside list
+  projection stalls a large shelf, so the one render happens on the import path instead.
+  Managed imports (CBZ/ZIP/PDF) stream into staging, hash while copying, and commit through the
+  reconciler under a WorkManager job whose row outlives the process; a committed import notifies
+  `ContentChangeBus` so open shelves re-read, and pages/covers are derived into the rebuildable
+  `local-derived` / cache directories on demand. The import button and its queue state live on the
+  library tab (`LibraryUiState.isLocal`).
+- **Entering and leaving Local Mode**: the ways in are the sign-in screen (`Use On My Device`) and the
+  On My Device card at the top of 服务器账户 — the page that answers "which instance am I in", and the
+  same page that lists the servers back. Settings has no local row: its account group lists accounts,
+  and a local library is not one. The way out is that saved-server list: its cards must stay tappable,
+  because the preserved Komga credentials are *not* an active session. Never derive "which instance is
+  active" from a non-null `ServerConfig` there — On My Device keeps the config on purpose, and marking
+  that row Active also disables its tap, which locks the user inside Local Mode.
+- **Server-only controls inside shared screens**: Local Mode reaches the same detail pages and
+  settings as a server, so every feature that needs one must hide its *entry*, not just fail. Three
+  shapes recur and each has bitten this codebase: a hard-coded sample list rendered when
+  `clients == null` (tracker accounts, custom fonts) puts fake data on screen as the user's own; a
+  download/share action whose state or URL cannot exist locally (a local book *is* the file, a page
+  link needs `/book/{id}/page/{n}`) becomes a dead control; and a capability page with nothing
+  behind it (SSE, collections/read-list scopes) opens onto a permanent empty state. iOS hides these
+  rows; so does `SettingsScreen`/`BrowseScreen`/both detail screens now. `ServerReachability.offline`
+  is likewise reset by `SessionManager` when no Komga config owns the app, so a saved server's last
+  outage cannot mark the local shelf offline.
 - **Images**: Coil 3, split into two authenticated loaders owned by `ImageCacheStore` — page
   images vs covers/thumbnails, each with its own disk cache namespaced per server instance.
   Cover URLs carry a `cv` stamp (`CoverCacheStamps`) that *is* the cache-busting key: the stamp
@@ -77,6 +123,11 @@ post-generation fixes in `core/api/build.gradle.kts`.
   (reset / append / reload-window). Do not reintroduce ad-hoc paging in screens. Row writers are
   serialized per screen (one `Mutex`; the dashboard uses one per section feed) — a load-more that
   finds the rows busy must set a pending flag and be drained by the writer, not queue on the lock.
+  In a ViewModel, declare every field the first load touches **above** `init`: `viewModelScope` runs
+  on `Dispatchers.Main.immediate`, and a `combine` of `StateFlow`s can deliver its first value
+  synchronously inside the constructor. On On My Device the `CatalogCache` seed returns without
+  suspending (no cache namespace), so the load runs unbroken and a lock declared after `init` is
+  still null (`Mutex.lock ... on a null object reference`, empty Library tab).
 - **Change propagation**: `ContentChangeBus` merges local writes and SSE events; an open reader
   holds list refreshes and replays them on close. New event kinds need the section-mapping
   treatment (see `SseChangeParser` / `SseContentSync`) rather than a blanket reload.

@@ -81,6 +81,8 @@ class ReaderViewModel @Inject constructor(
     private val appScope: CoroutineScope,
     /** Holds list refreshes while a reader is open, then posts one reload on close (mirrors iOS). */
     private val contentChangeBus: ContentChangeBus,
+    /** Page extraction for On My Device books (archive entry / rasterized PDF page). */
+    private val localPageProvider: com.kmworks.kmreader.core.local.content.LocalPageProvider,
 ) : ViewModel() {
 
     init {
@@ -104,6 +106,13 @@ class ReaderViewModel @Inject constructor(
 
     /** Archive pages extracted on demand ([DownloadKind.Archive]), keyed by page number. */
     private val archivePages = ConcurrentHashMap<Int, File>()
+
+    /**
+     * Pages of an On My Device book, extracted from the managed file on demand. Kept apart from
+     * [archivePages] because those belong to a downloaded copy of a server book: the two sources can
+     * both exist for different books, and mixing them would let a local page answer for a download.
+     */
+    private val localPages = ConcurrentHashMap<Int, File>()
 
     /** PDF pages rasterized on demand ([DownloadKind.Pdf] read by the comic reader). */
     private val pdfPages = ConcurrentHashMap<Int, File>()
@@ -156,6 +165,7 @@ class ReaderViewModel @Inject constructor(
         localPageFiles.clear()
         archivePages.clear()
         pdfPages.clear()
+        localPages.clear()
         localArchiveEntries = emptyMap()
         localKind = null
         extractingPages.clear()
@@ -367,6 +377,13 @@ class ReaderViewModel @Inject constructor(
         localPageFiles[pageNumber]?.let { return it.toURI().toString() }
         archivePages[pageNumber]?.let { return it.toURI().toString() }
         pdfPages[pageNumber]?.let { return it.toURI().toString() }
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
+            localPages[pageNumber]?.let { return it.toURI().toString() }
+            requestLocalPage(dtoId, pageNumber)
+            // No server stands behind a local page: until the extraction lands the cell shows its
+            // placeholder, and the version bump recomposes it onto the file.
+            return null
+        }
         if (localArchiveEntries.containsKey(pageNumber)) {
             requestArchivePage(dtoId, pageNumber)
             // While the entry is being extracted, keep the page visible online; offline the
@@ -423,6 +440,23 @@ class ReaderViewModel @Inject constructor(
             extractingPages.remove(pageNumber)
             if (file != null && _uiState.value.bookDtoId == dtoId) {
                 pdfPages[pageNumber] = file
+                localPageVersion.intValue++
+            }
+        }
+    }
+
+    /**
+     * Extracts one page of an On My Device book in the background (archive entry or rasterized PDF
+     * page). Extraction is keyed by page so a fast flip never starts the same page twice, and a page
+     * that finishes after another book was opened is dropped instead of landing in the new session.
+     */
+    private fun requestLocalPage(dtoId: String, pageNumber: Int) {
+        if (!extractingPages.add(pageNumber)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = runCatching { localPageProvider.pageFile(dtoId, pageNumber) }.getOrNull()
+            extractingPages.remove(pageNumber)
+            if (file != null && _uiState.value.bookDtoId == dtoId) {
+                localPages[pageNumber] = file
                 localPageVersion.intValue++
             }
         }
