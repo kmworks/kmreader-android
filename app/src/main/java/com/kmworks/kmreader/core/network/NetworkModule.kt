@@ -83,6 +83,10 @@ class SessionManager @Inject constructor(
         // Session tokens are host scoped: bind the store to the session that is signing in. A token
         // captured by a late response from an address the app already left is dropped (putNow).
         sessionTokens.setActive(active?.sessionIdentity.orEmpty())
+        // No server owns the app (On My Device / signed out): the saved server's last outage is not
+        // this session's state, and its retired client's late failures must not leak in. activate()
+        // clears `offline` and bumps the generation, so both of those are already handled.
+        if (active == null) reachability.activate()
         active?.let { ApiClients(it, timeoutSeconds, reachability, sessionTokens) }
     }.stateIn(scope, SharingStarted.Eagerly, null)
 

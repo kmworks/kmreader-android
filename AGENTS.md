@@ -91,6 +91,16 @@ post-generation fixes in `core/api/build.gradle.kts`.
   because the preserved Komga credentials are *not* an active session. Never derive "which instance is
   active" from a non-null `ServerConfig` there — On My Device keeps the config on purpose, and marking
   that row Active also disables its tap, which locks the user inside Local Mode.
+- **Server-only controls inside shared screens**: Local Mode reaches the same detail pages and
+  settings as a server, so every feature that needs one must hide its *entry*, not just fail. Three
+  shapes recur and each has bitten this codebase: a hard-coded sample list rendered when
+  `clients == null` (tracker accounts, custom fonts) puts fake data on screen as the user's own; a
+  download/share action whose state or URL cannot exist locally (a local book *is* the file, a page
+  link needs `/book/{id}/page/{n}`) becomes a dead control; and a capability page with nothing
+  behind it (SSE, collections/read-list scopes) opens onto a permanent empty state. iOS hides these
+  rows; so does `SettingsScreen`/`BrowseScreen`/both detail screens now. `ServerReachability.offline`
+  is likewise reset by `SessionManager` when no Komga config owns the app, so a saved server's last
+  outage cannot mark the local shelf offline.
 - **Images**: Coil 3, split into two authenticated loaders owned by `ImageCacheStore` — page
   images vs covers/thumbnails, each with its own disk cache namespaced per server instance.
   Cover URLs carry a `cv` stamp (`CoverCacheStamps`) that *is* the cache-busting key: the stamp

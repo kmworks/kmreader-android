@@ -103,7 +103,7 @@ import kotlinx.coroutines.launch
  * Settings · Tracker accounts (aligned with TrackerAccountsView):
  * provider account rows (connected shows the username / not connected offers an authorization entry) + default tracker + library scope + bindings management/update ledger.
  * Account authorization is completed in the server web interface at /account/trackers; the app never holds tokens.
- * With a session and kmrs Trackers support this uses real data; without a session it falls back to demo data; without support it shows a capability notice.
+ * Real data only: without a session (On My Device) or without kmrs Trackers support the page says so.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -129,24 +129,14 @@ fun TrackerSettingsScreen(
     var pendingDisconnect by remember { mutableStateOf<TrackerProvider?>(null) }
     var pendingUnlink by remember { mutableStateOf<TrackerLinkDto?>(null) }
 
-    // Local state for demo mode (no session)
-    val realMode = hasSession && supported
-    var demoDefaultTracker by remember { mutableStateOf(TrackerProvider.AniList) }
-    val demoLibraries = remember { listOf("Comics", "Manga", "Manhua") }
-    var demoSelectedLibraries by remember { mutableStateOf(setOf<String>()) }
-
-    val accounts: List<TrackerAccount> = if (realMode) {
-        TrackerProvider.entries.map { provider ->
-            accountMap[provider] ?: TrackerAccount(provider, connectedUser = null)
-        }
-    } else {
-        SampleTrackerAccounts
+    // Tracker accounts live on the Komga server, so without one there is nothing to show. This used
+    // to fall back to sample accounts, which was harmless while "no session" was unreachable -- but
+    // On My Device is a real session, and it would have presented those samples as the user's own.
+    val accounts: List<TrackerAccount> = TrackerProvider.entries.map { provider ->
+        accountMap[provider] ?: TrackerAccount(provider, connectedUser = null)
     }
-    val defaultTracker: TrackerProvider = if (realMode) {
-        preferences?.defaultTracker?.let(::trackerProviderFromApi) ?: TrackerProvider.AniList
-    } else {
-        demoDefaultTracker
-    }
+    val defaultTracker: TrackerProvider = preferences?.defaultTracker
+        ?.let(::trackerProviderFromApi) ?: TrackerProvider.AniList
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
 
     SettingsScaffold(
@@ -161,9 +151,17 @@ fun TrackerSettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            if (hasSession && !supported) {
+            // Accounts are the server's: without a session (On My Device) or without kmrs Trackers
+            // support there is nothing to configure, and the page says so instead of drawing rows.
+            if (!hasSession || !supported) {
                 Text(
-                    stringResource(R.string.tracker_unsupported_server),
+                    stringResource(
+                        if (hasSession) {
+                            R.string.tracker_unsupported_server
+                        } else {
+                            R.string.tracker_requires_server
+                        },
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 24.dp),
@@ -220,14 +218,14 @@ fun TrackerSettingsScreen(
                             }
                             AppTextAction(
                                 text = stringResource(R.string.tracker_disconnect),
-                                onClick = { if (realMode) pendingDisconnect = account.provider },
+                                onClick = { pendingDisconnect = account.provider },
                                 destructive = true,
                             )
                         } else {
                             AppTextAction(
                                 text = stringResource(R.string.tracker_connect_on_web),
                                 onClick = { authorizationUrl?.let(uriHandler::openUri) },
-                                enabled = realMode && authorizationUrl != null,
+                                enabled = authorizationUrl != null,
                             )
                         }
                     }
@@ -239,10 +237,7 @@ fun TrackerSettingsScreen(
                     title = stringResource(R.string.tracker_default_tracker),
                     selectedLabel = defaultTracker.displayName,
                     options = TrackerProvider.entries.map { it to it.displayName },
-                    onSelect = { provider ->
-                        if (realMode) viewModel.setDefaultTracker(provider)
-                        else demoDefaultTracker = provider
-                    },
+                    onSelect = { provider -> viewModel.setDefaultTracker(provider) },
                     icon = Icons.Outlined.Sync,
                 )
                 SettingsRowDivider()
@@ -259,29 +254,12 @@ fun TrackerSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(top = 4.dp),
                     ) {
-                        if (realMode) {
-                            libraries.forEach { (libraryId, name) ->
-                                AppChoiceChip(
-                                    selected = libraryId in preferences?.libraries.orEmpty(),
-                                    onClick = { viewModel.toggleLibrary(libraryId) },
-                                    label = name,
-                                )
-                            }
-                        } else {
-                            demoLibraries.forEach { library ->
-                                AppChoiceChip(
-                                    selected = library in demoSelectedLibraries,
-                                    onClick = {
-                                        demoSelectedLibraries =
-                                            if (library in demoSelectedLibraries) {
-                                                demoSelectedLibraries - library
-                                            } else {
-                                                demoSelectedLibraries + library
-                                            }
-                                    },
-                                    label = library,
-                                )
-                            }
+                        libraries.forEach { (libraryId, name) ->
+                            AppChoiceChip(
+                                selected = libraryId in preferences?.libraries.orEmpty(),
+                                onClick = { viewModel.toggleLibrary(libraryId) },
+                                label = name,
+                            )
                         }
                     }
                     if (miuix) {
@@ -309,7 +287,7 @@ fun TrackerSettingsScreen(
                     icon = Icons.Outlined.Link,
                     onClick = {
                         showBindings = true
-                        if (realMode) viewModel.loadBindings(refresh = true)
+                        viewModel.loadBindings(refresh = true)
                     },
                 )
                 SettingsRowDivider()
@@ -319,20 +297,16 @@ fun TrackerSettingsScreen(
                     icon = Icons.Outlined.History,
                     onClick = {
                         showLedger = !showLedger
-                        if (showLedger && realMode) viewModel.loadLedger()
+                        if (showLedger) viewModel.loadLedger()
                     },
                 )
                 if (showLedger) {
                     SettingsRowDivider()
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        val items = if (realMode) ledger.orEmpty() else emptyList()
+                        val items = ledger.orEmpty()
                         if (items.isEmpty()) {
                             Text(
-                                if (realMode) {
-                                    stringResource(R.string.tracker_no_updates)
-                                } else {
-                                    stringResource(R.string.tracker_demo_no_ledger)
-                                },
+                                stringResource(R.string.tracker_no_updates),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 8.dp),
@@ -367,7 +341,6 @@ fun TrackerSettingsScreen(
             provider = bindingProvider,
             loading = bindingsLoading,
             hasMore = bindingsHasMore,
-            realMode = realMode,
             onProviderSelected = viewModel::setBindingProvider,
             onLoadMore = viewModel::loadMoreBindings,
             onOpenLink = { link ->
@@ -446,7 +419,6 @@ private fun TrackerBindingsDialog(
     provider: TrackerProvider?,
     loading: Boolean,
     hasMore: Boolean,
-    realMode: Boolean,
     onProviderSelected: (TrackerProvider?) -> Unit,
     onLoadMore: () -> Unit,
     onOpenLink: (TrackerLinkDto) -> Unit,
@@ -484,13 +456,7 @@ private fun TrackerBindingsDialog(
                         )
                     }
                 }
-                if (!realMode) {
-                    Text(
-                        stringResource(R.string.tracker_demo_no_bindings),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else if (groups.isEmpty() && !loading) {
+                if (groups.isEmpty() && !loading) {
                     Text(
                         stringResource(R.string.tracker_no_bindings),
                         style = MaterialTheme.typography.bodySmall,

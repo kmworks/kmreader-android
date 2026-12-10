@@ -234,7 +234,21 @@ fun BrowseScreen(
                     activeFilters = filterCount,
                     loading = queryLoading.isLoading(QueryLoadingAction.Filter, state.loading),
                 )
-                SearchScope.entries.forEach { s ->
+                // Collections and read lists are server objects: On My Device has neither, so their
+                // chips would only lead to a permanently empty result page.
+                val scopes = remember(state.isLocal) {
+                    if (state.isLocal) {
+                        SearchScope.entries.filter { it != SearchScope.Collections && it != SearchScope.ReadLists }
+                    } else {
+                        SearchScope.entries.toList()
+                    }
+                }
+                // A scope restored by rememberSaveable from a server session must not leave the tab
+                // filtering on a chip that is no longer offered.
+                LaunchedEffect(state.isLocal) {
+                    if (state.isLocal && scope !in scopes) scope = SearchScope.All
+                }
+                scopes.forEach { s ->
                     FilterChip(
                         selected = s == scope,
                         onClick = {

@@ -9,6 +9,7 @@ import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.LibraryRepository
 import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.libraryChanges
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.data.Book
@@ -48,6 +49,8 @@ enum class SearchScope(@param:StringRes val labelRes: Int) {
 /** Browse (search) tab state; series/books/readLists/collections are accumulated result pages. */
 data class BrowseUiState(
     val hasSession: Boolean = false,
+    /** On My Device: collections and read lists are server objects, so their scopes are not offered. */
+    val isLocal: Boolean = false,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val error: String? = null,
@@ -138,7 +141,9 @@ class BrowseViewModel @Inject constructor(
         viewModelScope.launch {
             sessionManager.activeSession.collectLatest { session ->
                 if (!session.isSignedIn) {
-                    _state.update { it.copy(hasSession = false, libraries = emptyList()) }
+                    _state.update {
+                        it.copy(hasSession = false, isLocal = false, libraries = emptyList())
+                    }
                 } else {
                     val libraries = try {
                         libraryRepository.libraries()
@@ -147,7 +152,13 @@ class BrowseViewModel @Inject constructor(
                     } catch (e: Exception) {
                         emptyList()
                     }
-                    _state.update { it.copy(hasSession = true, libraries = libraries) }
+                    _state.update {
+                        it.copy(
+                            hasSession = true,
+                            isLocal = session is ActiveSession.Local,
+                            libraries = libraries,
+                        )
+                    }
                 }
             }
         }

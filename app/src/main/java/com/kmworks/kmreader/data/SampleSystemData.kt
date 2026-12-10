@@ -23,13 +23,3 @@ data class ReadingStatsSummary(
 
 /** Single heatmap day (mirrors ReadingStatsTimePoint). */
 data class HeatmapDay(val date: String, val pages: Int)
-
-/** Fake data for fonts / servers / stats. */
-object SampleSystemData {
-
-    val customFonts: List<CustomFont> = listOf(
-        CustomFont(1, "LXGW WenKai", "LXGWWenKai-Regular.ttf", "18.2 MB"),
-        CustomFont(2, "Source Han Serif SC", "SourceHanSerifSC-Regular.otf", "24.7 MB"),
-        CustomFont(3, "Smiley Sans", "SmileySans-Oblique.ttf", "6.3 MB"),
-    )
-}

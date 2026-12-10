@@ -33,6 +33,7 @@
     <string name="tracker_unlink_tracker">解綁 Tracker</string>
     <string name="tracker_unlink_message">這會移除該系列的 Tracker 繫結，但不會修改遠端條目。</string>
     <string name="tracker_unsupported_server">當前伺服器不支援 Tracker（需要 kmrs 伺服器的 trackers 能力）。</string>
+    <string name="tracker_requires_server">Tracker 帳號保存在 Komga 伺服器上。連線伺服器後才能關聯 AniList、MyAnimeList 等站點。</string>
     <string name="tracker_accounts">帳號</string>
     <string name="tracker_disconnect">斷開</string>
     <string name="tracker_connect_on_web">去授權</string>
@@ -46,8 +47,6 @@
     <string name="tracker_recent_updates">更新臺賬</string>
     <string name="tracker_ledger_subtitle">手動觸發的 tracker 更新記錄</string>
     <string name="tracker_no_updates">暫無更新記錄</string>
-    <string name="tracker_demo_no_ledger">演示模式無臺賬資料</string>
-    <string name="tracker_demo_no_bindings">演示模式無繫結資料</string>
     <string name="tracker_disconnect_tracker">斷開 Tracker</string>
     <string name="tracker_disconnect_message">斷開 %1$s 會移除伺服器上的授權；之後需要在伺服器網頁端重新連線。</string>
     <string name="tracker_all_with_count">全部 (%1$d)</string>

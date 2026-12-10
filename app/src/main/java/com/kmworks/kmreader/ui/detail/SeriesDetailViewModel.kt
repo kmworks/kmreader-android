@@ -77,6 +77,8 @@ import kotlinx.serialization.json.JsonObject
 /** Series detail state; when series/books are null the UI falls back to the sample data passed in. */
 data class SeriesDetailUiState(
     val hasSession: Boolean = false,
+    /** On My Device: the files already are the series, so there is nothing to download and nothing to share. */
+    val isLocal: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
     val series: Series? = null,
@@ -211,7 +213,9 @@ class SeriesDetailViewModel @Inject constructor(
         if (loadedId == stableId) return
         loadedId = stableId
         val clients = sessionManager.clients.value
-        val signedIn = sessionManager.activeSession.value.isSignedIn
+        val session = sessionManager.activeSession.value
+        val signedIn = session.isSignedIn
+        val isLocal = session is ActiveSession.Local
         val dtoId = detailRepository.seriesDtoId(stableId)
         this.dtoId = dtoId
         // When the entry changes, clear the previous entry's content and its satellite state so stale data
@@ -219,7 +223,7 @@ class SeriesDetailViewModel @Inject constructor(
         // cleared loadedId) keeps the content and refreshes silently.
         loadJob?.cancel()
         if (contentId != stableId) {
-            _uiState.value = SeriesDetailUiState(hasSession = signedIn)
+            _uiState.value = SeriesDetailUiState(hasSession = signedIn, isLocal = isLocal)
             _readLists.value = null
             _readListMembers.value = emptyMap()
             _collections.value = null
@@ -236,7 +240,9 @@ class SeriesDetailViewModel @Inject constructor(
             }
             return
         }
-        _uiState.update { it.copy(hasSession = true, loading = true, error = null) }
+        _uiState.update {
+            it.copy(hasSession = true, isLocal = isLocal, loading = true, error = null)
+        }
         loadJob = viewModelScope.launch {
             lastReloadAtMs = SystemClock.elapsedRealtime()
             try {

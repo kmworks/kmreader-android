@@ -304,26 +304,29 @@ internal fun BookDetailBody(
                 expanded = menuOpen,
                 onDismissRequest = { menuOpen = false },
             ) {
-                AppMenuItem(
-                    text = stringResource(R.string.common_share),
-                    leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
-                    onClick = {
-                        menuOpen = false
-                        viewModel.bookWebUrl()?.let { url ->
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, url)
+                // On My Device has no server page to point at: the item would only swallow the tap.
+                if (!state.isLocal) {
+                    AppMenuItem(
+                        text = stringResource(R.string.common_share),
+                        leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            viewModel.bookWebUrl()?.let { url ->
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, url)
+                                }
+                                context.startActivity(
+                                    Intent.createChooser(
+                                        send,
+                                        shareChooserTitle,
+                                    ),
+                                )
                             }
-                            context.startActivity(
-                                Intent.createChooser(
-                                    send,
-                                    shareChooserTitle,
-                                ),
-                            )
-                        }
-                        onMenuAction(BookMenuAction.Share)
-                    },
-                )
+                            onMenuAction(BookMenuAction.Share)
+                        },
+                    )
+                }
                 if (state.isAdmin) {
                     AppMenuItem(
                         text = stringResource(R.string.menu_edit_metadata),
@@ -518,6 +521,7 @@ internal fun BookDetailBody(
                             book = displayed,
                             downloaded = downloaded,
                             showNumber = seriesTitle != null,
+                            showDownload = !state.isLocal,
                             onRead = onRead,
                             onDownloadToggle = {
                                 // Real data enqueues a download; demo data toggles locally
@@ -603,6 +607,7 @@ internal fun BookDetailBody(
                             book = displayed,
                             downloaded = downloaded,
                             showNumber = seriesTitle != null,
+                            showDownload = !state.isLocal,
                             onRead = onRead,
                             onDownloadToggle = {
                                 // Real data enqueues a download; demo data toggles locally
@@ -896,6 +901,8 @@ internal fun BookActionCard(
     showNumber: Boolean,
     onRead: (Book) -> Unit,
     onDownloadToggle: () -> Unit,
+    /** False on On My Device: the file on disk *is* the book, so there is nothing to download. */
+    showDownload: Boolean = true,
     onReadIncognito: () -> Unit = {},
     // Inside a modal dialog the page `surface` would sit BELOW the dialog's surfaceContainerHigh
     // (inverted hierarchy); step up one tonal level to keep the card lighter than its backdrop.
@@ -973,7 +980,7 @@ internal fun BookActionCard(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                if (downloaded) {
+                if (showDownload && downloaded) {
                     Spacer(Modifier.weight(1f))
                     Icon(
                         Icons.Outlined.Download,
@@ -1091,29 +1098,31 @@ internal fun BookActionCard(
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.book_peek), fontSize = 13.sp, maxLines = 1)
                 }
-                FilledTonalButton(
-                    onClick = onDownloadToggle,
-                    enabled = !downloaded,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(28.dp),
-                    shape = CircleShape,
-                    colors = detailSecondaryButtonColors(),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                ) {
-                    Icon(
-                        if (downloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(
-                            if (downloaded) R.string.book_downloaded else R.string.common_download,
-                        ),
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                    )
+                if (showDownload) {
+                    FilledTonalButton(
+                        onClick = onDownloadToggle,
+                        enabled = !downloaded,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(28.dp),
+                        shape = CircleShape,
+                        colors = detailSecondaryButtonColors(),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                        Icon(
+                            if (downloaded) Icons.Outlined.CheckCircle else Icons.Outlined.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(
+                                if (downloaded) R.string.book_downloaded else R.string.common_download,
+                            ),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))

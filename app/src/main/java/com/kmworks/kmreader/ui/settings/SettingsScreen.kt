@@ -282,7 +282,7 @@ private fun settingsGroups(
     taskQueueCount: Int?,
     /** True while On My Device owns the session: 当前实例 reads 本机 and no server account is in use. */
     localSession: Boolean,
-): List<SettingsGroup> = listOf(
+): List<SettingsGroup> = listOfNotNull(
     SettingsGroup(
         title = stringResource(R.string.appearance_title),
         rows = listOf(
@@ -344,7 +344,10 @@ private fun settingsGroups(
             ),
         ),
     ),
-    SettingsGroup(
+    // Tracker accounts need a server to hold them, and reading stats read the *server* catalog cache
+    // (LocalReadingStats is keyed on a Komga cache namespace), so neither can answer on On My Device.
+    // iOS keeps its stats section here because its stats read the on-device database instead.
+    if (localSession) null else SettingsGroup(
         title = stringResource(R.string.settings_section_tracking),
         rows = listOf(
             SettingsRow(
@@ -405,32 +408,43 @@ private fun settingsGroups(
     ),
     SettingsGroup(
         title = stringResource(R.string.settings_section_system),
-        rows = listOf(
-            SettingsRow(
-                title = stringResource(R.string.settings_network),
-                subtitle = stringResource(R.string.settings_network_subtitle),
-                icon = Icons.Outlined.Wifi,
-                accent = SettingsAccent.Teal,
-                selected = selectedPage == SettingsPage.Network,
-                onClick = { navigate(SettingsPage.Network) },
-            ),
-            SettingsRow(
-                title = stringResource(R.string.settings_sse),
-                subtitle = stringResource(R.string.settings_sse_subtitle),
-                icon = Icons.Outlined.Sensors,
-                accent = SettingsAccent.Orange,
-                selected = selectedPage == SettingsPage.Sse,
-                onClick = { navigate(SettingsPage.Sse) },
-            ),
-            SettingsRow(
-                title = stringResource(R.string.settings_logs),
-                subtitle = stringResource(R.string.settings_logs_subtitle),
-                icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                accent = SettingsAccent.Brown,
-                selected = selectedPage == SettingsPage.Logs,
-                onClick = { navigate(SettingsPage.Logs) },
-            ),
-        ),
+        rows = buildList {
+            add(
+                SettingsRow(
+                    title = stringResource(R.string.settings_network),
+                    subtitle = stringResource(R.string.settings_network_subtitle),
+                    icon = Icons.Outlined.Wifi,
+                    accent = SettingsAccent.Teal,
+                    selected = selectedPage == SettingsPage.Network,
+                    onClick = { navigate(SettingsPage.Network) },
+                ),
+            )
+            // The event stream belongs to a server. On My Device there is nothing to dial, so the page
+            // would sit at "未连接 / 最后事件：无" forever with a switch that changes nothing; iOS does
+            // not offer this row in local mode either.
+            if (!localSession) {
+                add(
+                    SettingsRow(
+                        title = stringResource(R.string.settings_sse),
+                        subtitle = stringResource(R.string.settings_sse_subtitle),
+                        icon = Icons.Outlined.Sensors,
+                        accent = SettingsAccent.Orange,
+                        selected = selectedPage == SettingsPage.Sse,
+                        onClick = { navigate(SettingsPage.Sse) },
+                    ),
+                )
+            }
+            add(
+                SettingsRow(
+                    title = stringResource(R.string.settings_logs),
+                    subtitle = stringResource(R.string.settings_logs_subtitle),
+                    icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                    accent = SettingsAccent.Brown,
+                    selected = selectedPage == SettingsPage.Logs,
+                    onClick = { navigate(SettingsPage.Logs) },
+                ),
+            )
+        },
     ),
     SettingsGroup(
         title = stringResource(R.string.settings_account),

@@ -72,13 +72,6 @@ data class TrackerAccount(
     val connectedUser: String?,
 )
 
-val SampleTrackerAccounts = listOf(
-    TrackerAccount(TrackerProvider.AniList, connectedUser = "kmuser"),
-    TrackerAccount(TrackerProvider.MyAnimeList, connectedUser = null),
-    TrackerAccount(TrackerProvider.Bangumi, connectedUser = "kmuser"),
-    TrackerAccount(TrackerProvider.MangaBaka, connectedUser = null),
-)
-
 /** API raw value → provider (unknown values fall back to AniList to avoid dropping links). */
 fun trackerProviderFromApi(raw: String): TrackerProvider =
     TrackerProvider.entries.firstOrNull { it.apiName == raw } ?: TrackerProvider.AniList

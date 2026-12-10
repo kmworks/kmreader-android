@@ -31,7 +31,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,8 +44,6 @@ import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.fonts.FontRepository
 import com.kmworks.kmreader.core.network.SessionManager
-import com.kmworks.kmreader.data.CustomFont
-import com.kmworks.kmreader.data.SampleSystemData
 import com.kmworks.kmreader.ui.settings.settingsBackIcon
 import com.kmworks.kmreader.ui.settings.SettingsMenuRow
 import com.kmworks.kmreader.ui.settings.SettingsRowDivider
@@ -157,7 +154,7 @@ fun CustomFontsScreen(
                 modifier = Modifier.padding(padding),
             )
         } else {
-            DemoFontList(
+            LocalFontList(
                 viewModel = viewModel,
                 onImport = launchImport,
                 modifier = Modifier.padding(padding),
@@ -272,15 +269,18 @@ private fun ServerFontRow(
     )
 }
 
-/** Demo fallback list (no session): sample fonts plus locally imported fonts. */
+/**
+ * On My Device (no server) font list: only the fonts actually installed in this app, plus the import
+ * entry. It used to append a hard-coded list of three plausible-looking families and show them as
+ * if the user had installed them -- the same fabrication the tracker page fell into.
+ */
 @Composable
-private fun DemoFontList(
+private fun LocalFontList(
     viewModel: CustomFontsViewModel,
     onImport: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val fonts = remember { SampleSystemData.customFonts.toMutableStateList() }
-    // Imported local fonts persist in FontRepository (works without a session too)
+    // Installed families persist in FontRepository (imports work without a session too).
     val imported by viewModel.downloaded.collectAsStateWithLifecycle()
 
     LazyColumn(
@@ -300,7 +300,7 @@ private fun DemoFontList(
         item {
             SettingsSection(
                 title = stringResource(R.string.fonts_imported_installed),
-                footer = stringResource(R.string.fonts_installed_total, imported.size + fonts.size),
+                footer = stringResource(R.string.fonts_installed_total, imported.size),
             ) {
                 if (imported.isEmpty()) {
                     Text(
@@ -317,32 +317,15 @@ private fun DemoFontList(
                 }
             }
         }
-        item {
-            SettingsSection(title = stringResource(R.string.fonts_system_section)) {
-                fonts.forEachIndexed { index, font ->
-                    if (index > 0) SettingsRowDivider()
-                    DemoFontRow(font = font, onDelete = { fonts.remove(font) })
-                }
-            }
-        }
     }
 }
 
-/** Row for a locally imported font (deletable inside the demo list without a session). */
+/** Row for a font installed in this app (imported from the device or downloaded from a server). */
 @Composable
 private fun ImportedFontRow(family: String, onDelete: () -> Unit) {
     FontRow(
         name = family,
         status = stringResource(R.string.fonts_imported_installed),
-        onDelete = onDelete,
-    )
-}
-
-@Composable
-private fun DemoFontRow(font: CustomFont, onDelete: () -> Unit) {
-    FontRow(
-        name = font.name,
-        status = "${font.fileName} · ${font.sizeLabel}",
         onDelete = onDelete,
     )
 }
