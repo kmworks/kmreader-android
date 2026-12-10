@@ -1,33 +1,40 @@
 package com.kmworks.kmreader.core.local.content
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.kmworks.kmreader.core.api.model.PageDto
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
 import com.kmworks.kmreader.core.local.storage.LocalStorageLayout
-import com.kmworks.kmreader.core.api.model.PageDto
+import com.kmworks.kmreader.core.logging.AppLog
 import dagger.hilt.android.qualifiers.ApplicationContext
-import android.content.Context
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Page and cover access for managed local books.
+ * Page and cover access for local books.
  *
- * Everything the readers need is derived on demand from the original file into
- * `local-derived/<bookId>/`, never next to the original: derived content is rebuildable, so a cache
- * wipe or a failed extraction can never damage a book. The provider is the only place that maps a
- * catalog row to bytes.
+ * Everything the readers need is derived on demand from the source into `local-derived/<bookId>/`,
+ * never next to the original: derived content is rebuildable, so a cache wipe or a failed extraction
+ * can never damage a book. The provider is the only place that maps a catalog row to bytes, and it
+ * goes through [LocalBinarySource] so a managed file and a linked SAF document behave the same.
  */
 @Singleton
 class LocalPageProvider @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dao: LocalCatalogDao,
     private val layout: LocalStorageLayout,
+    private val sources: LocalSourceResolver,
 ) {
+
+    /** Spine image hrefs of a comic EPUB, keyed by source identity (parsing the package is not free). */
+    private val comicPageCache = ConcurrentHashMap<String, List<String>>()
 
     suspend fun book(bookId: String): LocalBookEntity? = dao.book(bookId)
 
@@ -37,6 +44,11 @@ class LocalPageProvider @Inject constructor(
         file.displayPath
             ?.let(layout::originalFileFromRelativePath)
             ?.takeIf { it.isFile }
+    }
+
+    /** The bytes of a book, managed or linked; null when the source cannot be opened. */
+    suspend fun source(bookId: String): LocalBinarySource? = withContext(Dispatchers.IO) {
+        dao.fileForBook(bookId)?.let(sources::resolve)
     }
 
     /** Page list of a local book. Dimensions are unknown until a page is decoded (null = portrait). */
@@ -49,34 +61,55 @@ class LocalPageProvider @Inject constructor(
     }
 
     /**
-     * Extract (archive) or rasterize (PDF) one page into the derived directory. Repeated calls reuse
-     * the file already there, so a page is only produced once per install.
+     * Extract (archive), rasterize (PDF) or pull from the spine (comic EPUB) one page into the
+     * derived directory. Repeated calls reuse the file already there, so a page is produced once per
+     * install; the file name carries no identity stamp because derived content is dropped whenever
+     * the source row is re-recorded.
      */
     suspend fun pageFile(bookId: String, pageNumber: Int): File? = withContext(Dispatchers.IO) {
         val book = dao.book(bookId) ?: return@withContext null
         if (pageNumber <= 0) return@withContext null
         val target = File(layout.derivedDirectory(bookId, PAGES_DIR), pageFileName(pageNumber))
         if (target.isFile && target.length() > 0) return@withContext target
-        val source = sourceFile(bookId) ?: return@withContext null
+        val source = source(bookId) ?: return@withContext null
         val ok = when {
             LocalBookFormat.isArchive(book.mediaType) ->
-                LocalArchive.open(source)?.use { it.extract(pageNumber, target) } ?: false
+                source.randomAccessFile()?.let { file ->
+                    LocalArchive.open(file)?.use { it.extract(pageNumber, target) } ?: false
+                } ?: false
+
             LocalBookFormat.isPdf(book.mediaType) ->
-                LocalPdf.renderPage(source, pageNumber, target)
+                renderPdfPage(source, pageNumber, target)
+
+            LocalBookFormat.isEpub(book.mediaType) ->
+                extractComicEpubPage(bookId, source, pageNumber, target)
+
             else -> false
         }
         target.takeIf { ok && it.length() > 0 }
     }
 
+    /** The EPUB file a WebPub reader can open (a materialized copy for a linked document). */
+    suspend fun epubFile(bookId: String): File? = withContext(Dispatchers.IO) {
+        val book = dao.book(bookId) ?: return@withContext null
+        if (!LocalBookFormat.isEpub(book.mediaType)) return@withContext null
+        source(bookId)?.randomAccessFile()?.takeIf { it.isFile && it.length() > 0 }
+    }
+
     /**
-     * Cover of a local book: page 1, downscaled to a thumbnail. Stored in the local cache directory
-     * (rebuildable), so a cleared cache only costs one re-render and never the book.
+     * Cover of a local book: the declared EPUB cover, else page 1, downscaled to a thumbnail. Stored
+     * in the local cache directory (rebuildable), so a cleared cache only costs one re-render and
+     * never the book.
      */
     suspend fun coverFile(bookId: String): File? = withContext(Dispatchers.IO) {
         val target = File(coverDirectory(), "$bookId.jpg")
         if (target.isFile && target.length() > 0) return@withContext target
-        val page = pageFile(bookId, 1) ?: return@withContext null
-        val bitmap = decodeScaled(page, COVER_WIDTH) ?: return@withContext null
+        val book = dao.book(bookId) ?: return@withContext null
+        val bitmap = if (LocalBookFormat.isEpub(book.mediaType)) {
+            epubCoverBitmap(bookId) ?: pageFile(bookId, 1)?.let { decodeScaled(it, COVER_WIDTH) }
+        } else {
+            pageFile(bookId, 1)?.let { decodeScaled(it, COVER_WIDTH) }
+        } ?: return@withContext null
         runCatching {
             target.parentFile?.mkdirs()
             target.outputStream().use { output ->
@@ -113,7 +146,84 @@ class LocalPageProvider @Inject constructor(
     suspend fun deleteDerived(bookId: String) = withContext(Dispatchers.IO) {
         runCatching { layout.derivedBookDirectory(bookId).deleteRecursively() }
         runCatching { File(coverDirectory(), "$bookId.jpg").delete() }
+        comicPageCache.keys.removeAll { it.startsWith("$bookId@") }
         Unit
+    }
+
+    // ---- Format-specific reads ----
+
+    private suspend fun renderPdfPage(source: LocalBinarySource, pageNumber: Int, target: File): Boolean =
+        runCatching {
+            val holder = source.openPdf() ?: return@runCatching false
+            holder.use {
+                val bitmap = it.renderPage(pageNumber - 1, PDF_RENDER_WIDTH) ?: return@runCatching false
+                try {
+                    target.parentFile?.mkdirs()
+                    target.outputStream().use { output ->
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 88, output)
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+                target.length() > 0
+            }
+        }.getOrElse { error ->
+            AppLog.w(TAG, "render pdf page $pageNumber of ${source.bookId} failed: ${error.message}")
+            target.delete()
+            false
+        }
+
+    /**
+     * One page of a comic EPUB: the image its spine document points at, copied out of the archive.
+     * The spine list is cached by source identity, so opening a 200-page book parses the package once.
+     */
+    private suspend fun extractComicEpubPage(
+        bookId: String,
+        source: LocalBinarySource,
+        pageNumber: Int,
+        target: File,
+    ): Boolean = runCatching {
+        val file = source.randomAccessFile() ?: return@runCatching false
+        val key = "$bookId@${source.identity}"
+        val pages = comicPageCache.getOrPut(key) { LocalEpub.comicPageHrefs(file) }
+        val href = pages.getOrNull(pageNumber - 1) ?: return@runCatching false
+        ZipFile(file).use { zip ->
+            val entry = zip.getEntry(href) ?: zip.entries().asSequence().firstOrNull { candidate ->
+                !candidate.isDirectory && candidate.name.equals(href, ignoreCase = true)
+            } ?: return@runCatching false
+            target.parentFile?.mkdirs()
+            zip.getInputStream(entry).use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        target.length() > 0
+    }.getOrElse { error ->
+        AppLog.w(TAG, "extract epub page $pageNumber of $bookId failed: ${error.message}")
+        target.delete()
+        false
+    }
+
+    /** Declared EPUB cover, else the first image in the archive (many EPUBs ship one either way). */
+    private suspend fun epubCoverBitmap(bookId: String): Bitmap? {
+        val row = dao.fileForBook(bookId) ?: return null
+        val file = sources.resolve(row)?.randomAccessFile() ?: return null
+        val pkg = LocalEpub.parse(file) ?: return null
+        LocalEpub.coverBytes(file, pkg)?.let { bytes -> decodeScaled(bytes, COVER_WIDTH)?.let { return it } }
+        val firstImage = runCatching {
+            ZipFile(file).use { zip ->
+                zip.entries().asSequence()
+                    .filter { !it.isDirectory && LocalBookFormat.isImageEntry(it.name) }
+                    .minWithOrNull(compareBy(NaturalOrder) { it.name })?.name
+            }
+        }.getOrNull() ?: return null
+        val bytes = runCatching {
+            ZipFile(file).use { zip ->
+                val entry = zip.getEntry(firstImage) ?: return@use null
+                if (entry.size > MAX_COVER_BYTES) return@use null
+                zip.getInputStream(entry).use { it.readBytes() }
+            }
+        }.getOrNull() ?: return null
+        return decodeScaled(bytes, COVER_WIDTH)
     }
 
     private fun coverDirectory(): File = File(layout.localCacheRoot, COVERS_DIR)
@@ -124,18 +234,33 @@ class LocalPageProvider @Inject constructor(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        BitmapFactory.decodeFile(file.path, sampleOptions(bounds.outWidth, targetWidth))
+    }.getOrNull()
+
+    private fun decodeScaled(bytes: ByteArray, targetWidth: Int): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sampleOptions(bounds.outWidth, targetWidth))
+    }.getOrNull()
+
+    private fun sampleOptions(width: Int, targetWidth: Int): BitmapFactory.Options {
         var sample = 1
-        while (bounds.outWidth / (sample * 2) >= targetWidth) sample *= 2
-        val options = BitmapFactory.Options().apply {
+        while (width / (sample * 2) >= targetWidth) sample *= 2
+        return BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        BitmapFactory.decodeFile(file.path, options)
-    }.getOrNull()
+    }
 
     private companion object {
+        const val TAG = "LocalPages"
         const val PAGES_DIR = "pages"
         const val COVERS_DIR = "covers"
         const val COVER_WIDTH = 480
+        const val PDF_RENDER_WIDTH = 1600
+
+        /** A cover is a thumbnail; a bigger declared "cover" is not worth decoding into memory. */
+        const val MAX_COVER_BYTES = 24 * 1024 * 1024
     }
 }

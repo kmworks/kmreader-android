@@ -52,6 +52,14 @@ object ComicInfoParser {
         return readFromArchive(file)
     }
 
+    /**
+     * Parses `ComicInfo.xml` bytes already pulled out of an archive. A linked CBZ is indexed with a
+     * single sequential pass, so it never has to be copied to disk just to read its metadata.
+     */
+    fun parse(bytes: ByteArray): LocalBookMetadata? = runCatching {
+        parseStream(bytes.inputStream())
+    }.getOrNull()
+
     private fun readFromArchive(file: File): LocalBookMetadata? = runCatching {
         java.util.zip.ZipFile(file).use { zip ->
             val entry = zip.entries().asSequence().firstOrNull { entry ->

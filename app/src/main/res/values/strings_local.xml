@@ -7,9 +7,40 @@
     <string name="local_importing">Importing %1$s</string>
     <string name="local_importing_generic">Importing…</string>
     <string name="local_empty_title">No books yet</string>
-    <string name="local_empty_body">CBZ, ZIP and PDF files stay on this device. Nothing is uploaded anywhere.</string>
+    <string name="local_empty_body">CBZ, ZIP, PDF and EPUB files stay on this device. Nothing is uploaded anywhere.</string>
     <string name="local_import_unsupported">That file type is not supported yet.</string>
+    <string name="local_import_queued">Importing to On My Device…</string>
     <string name="local_login_entry">Use On My Device</string>
     <string name="local_import_failed">Imports failed: %1$d</string>
     <string name="local_instance_subtitle">Books stored on this device</string>
+
+    <!-- Local libraries: the managed shelf plus every linked folder -->
+    <string name="settings_local_libraries_title">Local libraries</string>
+    <string name="settings_local_libraries_subtitle">Folders on this device</string>
+    <string name="local_libraries_intro">Books stay in the folder you choose. Removing a folder here only forgets it — its files are never deleted.</string>
+    <string name="local_libraries_add">Add folder</string>
+    <string name="local_libraries_rescan">Rescan</string>
+    <string name="local_libraries_remove">Remove</string>
+    <string name="local_libraries_remove_title">Remove “%1$s”?</string>
+    <string name="local_libraries_remove_body">Its books are removed from KMReader. The folder and its files are left untouched.</string>
+    <string name="local_libraries_scanning">Scanning…</string>
+    <string name="local_libraries_failed">Scan failed: %1$s</string>
+    <string name="local_libraries_grant_lost">Grant access to this folder again, then rescan.</string>
+    <string name="local_libraries_books">%1$d books</string>
+    <string name="local_libraries_last_scan">Last scan: %1$s</string>
+    <string name="local_libraries_empty">No folders linked yet. Add one to read books where they are.</string>
+    <string name="local_libraries_scan_result">%1$d added, %2$d removed</string>
+    <string name="local_libraries_managed">Imported books</string>
+    <string name="local_libraries_managed_subtitle">Copies in app storage</string>
+
+    <!-- Open-In -->
+    <string name="local_import_confirm_title">Import to On My Device?</string>
+    <string name="local_import_confirm_body">The book is copied into KMReader. The server you are connected to is not changed.</string>
+    <string name="local_import_confirm_action">Import</string>
+    <string name="local_import_duplicate">Already in On My Device</string>
+    <string name="local_import_drm">This EPUB is protected by DRM</string>
+    <string name="local_import_open_failed">That file could not be opened.</string>
+
+    <!-- Reading stats read from the local catalog -->
+    <string name="stats_local_catalog_note">Aggregated from the books on this device</string>
 </resources>

@@ -35,7 +35,7 @@ class BookRepository @Inject constructor(
         libraryIds: List<String>? = null,
         readDateAfter: java.time.Instant? = null,
     ): List<BookDto> {
-        if (isLocal()) return localCatalog.keepReadingPage(size = size).items
+        if (isLocal()) return localCatalog.keepReadingPage(size = size, libraryIds = libraryIds).items
         val api = listSearchApi() ?: return emptyList()
         val condition = combinedCondition(
             listOfNotNull(
@@ -55,7 +55,7 @@ class BookRepository @Inject constructor(
      *  (POST api/v1/books/list, condition readStatus is READ; aligned with iOS
      *  DashboardSection.recentlyReadBooks). */
     suspend fun recentlyRead(size: Int = 12, libraryIds: List<String>? = null): List<BookDto> {
-        if (isLocal()) return localCatalog.recentlyReadPage(size = size).items
+        if (isLocal()) return localCatalog.recentlyReadPage(size = size, libraryIds = libraryIds).items
         val api = listSearchApi() ?: return emptyList()
         val condition = combinedCondition(
             listOfNotNull(
@@ -97,7 +97,7 @@ class BookRepository @Inject constructor(
 
     /** First unread book of series with at least one book read (GET api/v1/books/ondeck). */
     suspend fun onDeck(size: Int = 12, libraryIds: List<String>? = null): List<BookDto> {
-        if (isLocal()) return localCatalog.onDeckPage(size = size).items
+        if (isLocal()) return localCatalog.onDeckPage(size = size, libraryIds = libraryIds).items
         val api = api ?: return emptyList()
         return api.getBooksOnDeck(
             libraryId = libraryIds?.takeIf { it.isNotEmpty() },
@@ -107,7 +107,7 @@ class BookRepository @Inject constructor(
 
     /** Newly added books. Scoped mode follows iOS DashboardSection: POST books/list sorted by createdDate. */
     suspend fun latest(size: Int = 12, libraryIds: List<String>? = null): List<BookDto> {
-        if (isLocal()) return localCatalog.recentlyAddedPage(size = size).items
+        if (isLocal()) return localCatalog.recentlyAddedPage(size = size, libraryIds = libraryIds).items
         if (libraryIds.isNullOrEmpty()) {
             val api = api ?: return emptyList()
             return api.getBooksLatest(size = size).awaitBody()?.content.orEmpty()

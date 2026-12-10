@@ -91,11 +91,46 @@ post-generation fixes in `core/api/build.gradle.kts`.
   local ids too, so the detail pages and the reader are shared, not mirrored. Covers are *registered*
   only when already derived (`LocalPageProvider.existingCoverFile`): rendering page 1 inside list
   projection stalls a large shelf, so the one render happens on the import path instead.
-  Managed imports (CBZ/ZIP/PDF) stream into staging, hash while copying, and commit through the
+  Managed imports (CBZ/ZIP/PDF/EPUB) stream into staging, hash while copying, and commit through the
   reconciler under a WorkManager job whose row outlives the process; a committed import notifies
   `ContentChangeBus` so open shelves re-read, and pages/covers are derived into the rebuildable
   `local-derived` / cache directories on demand. The import button and its queue state live on the
   library tab (`LibraryUiState.isLocal`).
+- **One binary source for local bytes**: `LocalBinarySource` (`ManagedLocalSource` /
+  `LinkedLocalSource`) is the only way pages, PDFs and EPUBs reach a local file. A linked SAF
+  document that cannot be seeked is materialized into `local-derived/<bookId>/materialized` — derived,
+  rebuildable, never the original. `PdfDocumentHolder` opens a `ParcelFileDescriptor` so a linked PDF
+  is read in place when the provider allows it.
+- **Linked folders are libraries**: a SAF tree picked with `ACTION_OPEN_DOCUMENT_TREE` becomes
+  `local-linked-<hash>` in `local_sources`, so `LocalCatalogRepository.libraries()` returns the managed
+  shelf plus every folder and the scope pickers keep working (`LocalBrowse`/`LocalCatalogRepository`
+  filter by `libraryIds`). The scan walks the root and one level down — a first-level sub-directory is
+  a series, files at the root are one-shots unless their EPUB metadata names a series — and it
+  **never prunes on failure**: a revoked grant or one unreadable directory marks the source `FAILED`
+  and leaves every row alone. A moved/renamed file is adopted by `fullHash`, keeping its `bookId` and
+  progress. Removing a folder deletes rows only; the files are never touched.
+- **Local EPUB**: `LocalEpub` parses the OPF for metadata (Calibre `calibre:series`, EPUB 3
+  `belongs-to-collection` + `collection-type=series`, cover), refuses DRM fail-closed, and decides
+  whether the file is really a comic (≤15 characters of text and exactly one image per spine page).
+  A comic EPUB is DIVINA content (`epubDivinaCompatible`) and opens in the comic reader; a text EPUB
+  opens in the EPUB reader, whose data channel is `LocalEpubContent` behind the same `EpubRepository`
+  calls a server book uses (`manifest` / `positions` / `savedProgression` / `reportProgression`).
+  Positions are local (`local_epub_positions`), bookmarks use the session namespace, and a missing
+  resource must never fall back to the server.
+- **Local books all belong to a series**: a one-shot is a one-book series keyed by its `bookId`, for
+  linked and managed rows alike, so the library tab's default series browse shows it. A real series is
+  keyed by its title (managed) or its folder / EPUB metadata (linked); `rebuildSeries` recomputes the
+  aggregates and drops a series whose last volume left.
+- **Open-In is an import, not an upload**: `ExternalImportActivity` (exported, translucent) receives
+  `VIEW` / `SEND` / `SEND_MULTIPLE` for the formats the readers open and queues the files through
+  `LocalImportManager.enqueueAll` (deduplicated against jobs still copying). While a Komga session is
+  active it asks first — KMReader has no write API, so the file becomes a local book and the server is
+  not touched. Never auto-switch instance after an import.
+- **Local reading stats are their own source**: `LocalCatalogReadingStats` reads `kmreader_local.db`
+  only (zero network), keeps the library filter, and reports minutes read from
+  `local_reading_progress.readingTimeSeconds` — which a server cannot. `LocalReadingStats` stays the
+  Komga-offline cache fallback; the two must not be merged, or one instance reads the other's books.
+  `ReadingStatsViewModel` picks between them from `activeSession`.
 - **Entering and leaving Local Mode**: the ways in are the sign-in screen (`Use On My Device`) and the
   On My Device card at the top of 服务器账户 — the page that answers "which instance am I in", and the
   same page that lists the servers back. Settings has no local row: its account group lists accounts,

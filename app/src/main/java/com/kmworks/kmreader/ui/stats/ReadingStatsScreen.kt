@@ -168,8 +168,9 @@ fun ReadingStatsScreen(
                         .padding(top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // The local aggregation has no library dimension, so the picker is hidden there.
-                    if (!state.local) {
+                    // The cache fallback has no library dimension; On My Device has one library per
+                    // linked folder, so the picker stays where it is meaningful.
+                    if (!state.local || state.localCatalog) {
                         LibraryPicker(
                             state = state,
                             onSelect = { viewModel.setLibrary(it) },
@@ -207,10 +208,17 @@ fun ReadingStatsScreen(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
-                // Local-aggregation notice (offline / stock Komga without the readingStats feature)
+                // Local-aggregation notice: On My Device's own catalog, or the cached catalog of a
+                // server that is offline or lacks the readingStats capability.
                 if (state.local) {
                     Text(
-                        text = stringResource(R.string.stats_local_note),
+                        text = stringResource(
+                            if (state.localCatalog) {
+                                R.string.stats_local_catalog_note
+                            } else {
+                                R.string.stats_local_note
+                            },
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp),

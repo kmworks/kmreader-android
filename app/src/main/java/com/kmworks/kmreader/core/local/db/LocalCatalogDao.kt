@@ -20,6 +20,10 @@ abstract class LocalCatalogDao {
     @Query("SELECT * FROM local_series WHERE libraryId = :libraryId ORDER BY title")
     abstract suspend fun seriesForLibrary(libraryId: String): List<LocalSeriesEntity>
 
+    /** Every series row, across the managed library and each linked folder. */
+    @Query("SELECT * FROM local_series ORDER BY title")
+    abstract suspend fun allSeries(): List<LocalSeriesEntity>
+
     @Query("SELECT * FROM local_series WHERE seriesId = :seriesId")
     abstract suspend fun series(seriesId: String): LocalSeriesEntity?
 
@@ -46,12 +50,19 @@ abstract class LocalCatalogDao {
     @Query("SELECT * FROM local_books WHERE seriesId = :seriesId ORDER BY numberSort, title")
     abstract suspend fun booksForSeries(seriesId: String): List<LocalBookEntity>
 
+    @Query("SELECT * FROM local_books WHERE libraryId = :libraryId ORDER BY numberSort, title")
+    abstract suspend fun booksForLibrary(libraryId: String): List<LocalBookEntity>
+
     /** Whole catalog in reading order; the shelf groups it in memory (the catalog is one device's library). */
     @Query("SELECT * FROM local_books ORDER BY numberSort, title")
     abstract suspend fun allBooks(): List<LocalBookEntity>
 
     @Query("SELECT COUNT(*) FROM local_books")
     abstract suspend fun bookCount(): Int
+
+    /** Size of one library (managed shelf or a linked folder), for the local-libraries page. */
+    @Query("SELECT COUNT(*) FROM local_books WHERE libraryId = :libraryId")
+    abstract suspend fun bookCountForLibrary(libraryId: String): Int
 
     /** Next/previous volume inside a series, used by the reader's end page. */
     @Query(
@@ -83,11 +94,19 @@ abstract class LocalCatalogDao {
     @Query("SELECT * FROM local_book_files WHERE bookId = :bookId LIMIT 1")
     abstract suspend fun fileForBook(bookId: String): LocalBookFileEntity?
 
+    /** Every source row of one library, used by a scan to decide what is still there. */
+    @Query("SELECT * FROM local_book_files WHERE libraryId = :libraryId")
+    abstract suspend fun filesForLibrary(libraryId: String): List<LocalBookFileEntity>
+
     @Query("SELECT * FROM local_book_files WHERE libraryId = :libraryId AND fullHash = :fullHash LIMIT 1")
     abstract suspend fun fileByFullHash(libraryId: String, fullHash: String): LocalBookFileEntity?
 
     @Upsert
     abstract suspend fun upsertFile(file: LocalBookFileEntity)
+
+    /** Drops one source row without touching the book; used when a moved file adopts its old row. */
+    @Query("DELETE FROM local_book_files WHERE libraryId = :libraryId AND locationKey = :locationKey")
+    abstract suspend fun deleteFileRow(libraryId: String, locationKey: String)
 
     @Upsert
     abstract suspend fun upsertSeriesSource(source: LocalSeriesSourceEntity)
@@ -106,6 +125,9 @@ abstract class LocalCatalogDao {
 
     @Upsert
     abstract suspend fun upsertEpubPosition(position: LocalEpubPositionEntity)
+
+    @Query("SELECT * FROM local_epub_positions WHERE bookId = :bookId")
+    abstract suspend fun epubPosition(bookId: String): LocalEpubPositionEntity?
 
     @Upsert
     abstract suspend fun upsertEpubBookmark(bookmark: LocalEpubBookmarkEntity)
@@ -136,6 +158,18 @@ abstract class LocalCatalogDao {
 
     @Query("DELETE FROM local_epub_bookmarks WHERE bookId = :bookId")
     abstract suspend fun deleteBookBookmarks(bookId: String)
+
+    @Query("DELETE FROM local_series WHERE seriesId = :seriesId")
+    abstract suspend fun deleteSeriesRow(seriesId: String)
+
+    @Query("DELETE FROM local_series_sources WHERE libraryId = :libraryId")
+    abstract suspend fun deleteSeriesSourcesForLibrary(libraryId: String)
+
+    @Query("DELETE FROM local_series WHERE libraryId = :libraryId")
+    abstract suspend fun deleteSeriesForLibrary(libraryId: String)
+
+    @Query("DELETE FROM local_sources WHERE libraryId = :libraryId")
+    abstract suspend fun deleteSourceRow(libraryId: String)
 
     /**
      * Remove every row owned by one book in a single transaction. The caller deletes the original

@@ -17,13 +17,18 @@ import kotlin.math.roundToInt
  * `PdfRenderer` is not thread-safe, so every access is serialized on a lock; after [close] rendering
  * returns null. Rendering paints a white background because PDF content areas are transparent and
  * would otherwise show through as black.
+ *
+ * The holder can be built from a [File] (a managed local book, a download) or from a
+ * [ParcelFileDescriptor] (a linked SAF document read in place). A descriptor-backed holder owns the
+ * descriptor and closes it with the renderer.
  */
-class PdfDocumentHolder(file: File) : Closeable {
+class PdfDocumentHolder private constructor(descriptor: ParcelFileDescriptor) : Closeable {
 
     private val lock = ReentrantLock()
-    private var fd: ParcelFileDescriptor? =
-        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-    private var renderer: PdfRenderer? = PdfRenderer(fd!!)
+    private var fd: ParcelFileDescriptor? = descriptor
+    private var renderer: PdfRenderer? = PdfRenderer(descriptor)
+
+    constructor(file: File) : this(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
 
     val pageCount: Int
         get() = lock.withLock { renderer?.pageCount ?: 0 }
@@ -55,5 +60,19 @@ class PdfDocumentHolder(file: File) : Closeable {
         runCatching { fd?.close() }
         renderer = null
         fd = null
+    }
+
+    companion object {
+        /**
+         * Holder over a caller-provided descriptor (SAF). The descriptor is owned from this call on;
+         * a throw from `PdfRenderer` closes it before propagating, so a provider that only hands out
+         * a pipe cannot leak one FD per attempt.
+         */
+        fun open(descriptor: ParcelFileDescriptor): PdfDocumentHolder = try {
+            PdfDocumentHolder(descriptor)
+        } catch (error: Throwable) {
+            runCatching { descriptor.close() }
+            throw error
+        }
     }
 }

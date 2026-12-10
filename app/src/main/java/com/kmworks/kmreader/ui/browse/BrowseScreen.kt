@@ -331,10 +331,10 @@ fun BrowseScreen(
                 ) {
                     Icon(resultsLayout.icon, contentDescription = stringResource(resultsLayout.labelRes))
                 }
-                // On My Device has a single library: the scope switch would list "All libraries" and that one shelf,
-                // so it stays hidden there (same rule as the library tab). Search itself is unaffected.
+                // A single shelf has nothing to scope, so the switch is hidden — and On My Device now
+                // holds one library per linked folder, so "one shelf" is a count, not a mode.
                 // Same visibility-scope switch as the library/list pages: text button + dropdown
-                if (!state.isLocal) Box {
+                if (!state.isLocal || state.libraries.size > 1) Box {
                     LibraryScopeButton(
                         scope = state.libraryScope,
                         pinnedIds = state.pinnedIds,

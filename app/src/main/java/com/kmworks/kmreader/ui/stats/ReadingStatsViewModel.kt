@@ -9,9 +9,11 @@ import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.LibraryRepository
 import com.kmworks.kmreader.core.data.libraryChanges
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
+import com.kmworks.kmreader.core.stats.LocalCatalogReadingStats
 import com.kmworks.kmreader.core.stats.LocalReadingStats
 import com.kmworks.kmreader.core.stats.ReadingStatsCacheStore
 import com.kmworks.kmreader.core.stats.ReadingStatsItemDto
@@ -53,6 +55,12 @@ data class ReadingStatsUiState(
     val unavailable: Boolean = false,
     /** True when the numbers were aggregated from the local cache (offline / no server stats). */
     val local: Boolean = false,
+    /**
+     * True when the numbers describe On My Device's own catalog rather than a server (or a cache of
+     * one). Only this mode knows a library dimension and reading time, so the picker stays available
+     * and the "minutes" card is real instead of the server's missing estimate.
+     */
+    val localCatalog: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
     /** Showing a cached snapshot (stale cache refreshing in background, or fell back after a failed refresh; aligned with iOS "Showing cached data"). */
@@ -89,6 +97,7 @@ data class ReadingStatsUiState(
 class ReadingStatsViewModel @Inject constructor(
     private val repository: ReadingStatsRepository,
     private val localStats: LocalReadingStats,
+    private val catalogStats: LocalCatalogReadingStats,
     private val cacheStore: ReadingStatsCacheStore,
     private val libraryRepository: LibraryRepository,
     private val serverProfileStore: ServerProfileStore,
@@ -104,13 +113,17 @@ class ReadingStatsViewModel @Inject constructor(
         // Both the session and the capability probe can change: load once both are ready
         viewModelScope.launch {
             kotlinx.coroutines.flow.combine(
+                sessionManager.activeSession,
                 sessionManager.clients,
                 serverProfileStore.profile,
-            ) { clients, _ -> clients != null }.collect { hasSession ->
+            ) { session, clients, _ -> session to (clients != null) }.collect { (session, hasClients) ->
                 when {
+                    // On My Device answers from its own catalog: it is a session, so the page must not
+                    // read as signed out, and it knows a library dimension the cache rows do not.
+                    session is ActiveSession.Local -> loadLocalCatalog()
                     // Offline and capability-less servers both fall back to the local cache
                     // (mirrors iOS ReadingStatsService: local payload when offline / unsupported).
-                    !hasSession -> loadLocal()
+                    !hasClients -> loadLocal()
                     !serverProfileStore.hasFeature(ServerFeature.ReadingStats) -> loadLocal()
                     else -> {
                         if (_uiState.value.libraries.isEmpty()) {
@@ -134,18 +147,24 @@ class ReadingStatsViewModel @Inject constructor(
 
     /** Manual refresh (toolbar refresh button, aligned with iOS toolbar refresh; ignores cache freshness and force-refetches). */
     fun refresh() {
-        if (_uiState.value.local) {
-            loadLocal()
-        } else {
-            load(forceNetwork = true)
+        when {
+            _uiState.value.localCatalog -> loadLocalCatalog()
+            _uiState.value.local -> loadLocal()
+            else -> load(forceNetwork = true)
         }
     }
 
     /** Switches the library filter (null = all) and refetches the three endpoints (aligned with the in-page library Picker on iOS). */
     fun setLibrary(libraryId: String?) {
-        // Local aggregation has no library dimension (cached rows carry no libraryId).
-        if (_uiState.value.local) return
-        if (_uiState.value.libraryId == libraryId) return
+        val state = _uiState.value
+        if (state.libraryId == libraryId) return
+        // On My Device filters its own catalog; the cache fallback has no library dimension at all.
+        if (state.localCatalog) {
+            _uiState.update { it.copy(libraryId = libraryId) }
+            loadLocalCatalog()
+            return
+        }
+        if (state.local) return
         _uiState.update { it.copy(libraryId = libraryId) }
         load()
     }
@@ -179,6 +198,7 @@ class ReadingStatsViewModel @Inject constructor(
             it.copy(
                 hasSession = hasSession,
                 local = true,
+                localCatalog = false,
                 unavailable = false,
                 loading = true,
                 error = null,
@@ -196,6 +216,56 @@ class ReadingStatsViewModel @Inject constructor(
                     ReadingStatsUiState()
                 }
             }
+        }
+    }
+
+    /**
+     * On My Device: the durable catalog is the only source, so there is no cache to fall back to and
+     * no capability to probe. The library picker stays available — a local instance has one library
+     * per linked folder — and the reading time is real, because the reader accumulates it locally.
+     */
+    private fun loadLocalCatalog() {
+        val libraryId = _uiState.value.libraryId
+        _uiState.update {
+            it.copy(
+                hasSession = true,
+                local = true,
+                localCatalog = true,
+                unavailable = false,
+                loading = true,
+                error = null,
+                showingCachedData = false,
+            )
+        }
+        viewModelScope.launch {
+            val libraries = runCatching { libraryRepository.libraries() }.getOrDefault(emptyList())
+            val payload = runCatching {
+                catalogStats.payload(libraryId?.let { id -> listOf(id) })
+            }.getOrNull()
+            if (payload == null) {
+                // An empty catalog is not an error: the page shows its "nothing read yet" state.
+                _uiState.update {
+                    it.copy(
+                        libraries = libraries,
+                        loading = false,
+                        summary = null,
+                        heatmapWeeks = null,
+                        pagesByDate = emptyMap(),
+                    )
+                }
+                return@launch
+            }
+            _uiState.update { it.copy(libraries = libraries) }
+            apply(
+                summaryRes = payload.summary,
+                activityRes = payload.activity,
+                topsRes = payload.tops,
+                showingCachedData = false,
+                loading = false,
+                local = true,
+                localCatalog = true,
+                readingMinutes = payload.readingMinutes,
+            )
         }
     }
 
@@ -231,7 +301,15 @@ class ReadingStatsViewModel @Inject constructor(
     private fun load(forceNetwork: Boolean = false) {
         val libraryId = _uiState.value.libraryId
         _uiState.update {
-            it.copy(hasSession = true, unavailable = false, loading = true, error = null, showingCachedData = false)
+            it.copy(
+                hasSession = true,
+                local = false,
+                localCatalog = false,
+                unavailable = false,
+                loading = true,
+                error = null,
+                showingCachedData = false,
+            )
         }
         viewModelScope.launch {
             val cached = cacheStore.read(libraryId)
@@ -285,6 +363,8 @@ class ReadingStatsViewModel @Inject constructor(
         showingCachedData: Boolean,
         loading: Boolean,
         local: Boolean = false,
+        localCatalog: Boolean = false,
+        readingMinutes: Int = 0,
     ) {
         val series = activityRes?.readingTimeSeries.orEmpty()
         val pagesByDate = series.mapNotNull { point ->
@@ -294,8 +374,9 @@ class ReadingStatsViewModel @Inject constructor(
         val lastReadDate = summaryRes?.lastReadAt?.take(10)
         val summary = ReadingStatsSummary(
             totalPages = summaryRes?.pagesRead ?: 0,
-            // The server provides no reading-time estimate (aligned with kmrs ReadingSummaryDto, no estimatedReadingHours)
-            totalMinutes = 0,
+            // A server provides no reading-time estimate (aligned with kmrs ReadingSummaryDto);
+            // On My Device accumulates it in the reader, so that path passes the real total.
+            totalMinutes = readingMinutes,
             booksCompleted = summaryRes?.booksCompleted ?: 0,
             // Prefer the server streak values (computed from historical events), falling back to a client-side computation from heatmap data
             currentStreakDays = summaryRes?.currentStreakDays ?: currentStreak(pagesByDate),
@@ -312,6 +393,7 @@ class ReadingStatsViewModel @Inject constructor(
             it.copy(
                 loading = loading,
                 local = local,
+                localCatalog = localCatalog,
                 showingCachedData = showingCachedData,
                 summary = summary,
                 heatmapWeeks = weeks,

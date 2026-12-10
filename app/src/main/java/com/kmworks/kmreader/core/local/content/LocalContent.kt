@@ -17,6 +17,7 @@ object LocalBookFormat {
     const val MEDIA_TYPE_CBZ = "application/vnd.comicbook+zip"
     const val MEDIA_TYPE_ZIP = "application/zip"
     const val MEDIA_TYPE_PDF = "application/pdf"
+    const val MEDIA_TYPE_EPUB = "application/epub+zip"
 
     private val imageExtensions = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "jxl")
 
@@ -26,8 +27,9 @@ object LocalBookFormat {
         return when (extension) {
             "cbz", "zip" -> if (extension == "cbz") MEDIA_TYPE_CBZ else MEDIA_TYPE_ZIP
             "pdf" -> MEDIA_TYPE_PDF
+            "epub" -> MEDIA_TYPE_EPUB
             else -> when (fallbackMime) {
-                MEDIA_TYPE_CBZ, MEDIA_TYPE_ZIP, MEDIA_TYPE_PDF -> fallbackMime
+                MEDIA_TYPE_CBZ, MEDIA_TYPE_ZIP, MEDIA_TYPE_PDF, MEDIA_TYPE_EPUB -> fallbackMime
                 else -> null
             }
         }
@@ -37,6 +39,8 @@ object LocalBookFormat {
         mediaType == MEDIA_TYPE_CBZ || mediaType == MEDIA_TYPE_ZIP
 
     fun isPdf(mediaType: String): Boolean = mediaType == MEDIA_TYPE_PDF
+
+    fun isEpub(mediaType: String): Boolean = mediaType == MEDIA_TYPE_EPUB
 
     fun isImageEntry(name: String): Boolean =
         name.substringAfterLast('.', "").lowercase() in imageExtensions
@@ -173,10 +177,11 @@ internal fun imageSize(file: File): Pair<Int, Int>? = runCatching {
     if (options.outWidth > 0 && options.outHeight > 0) options.outWidth to options.outHeight else null
 }.getOrNull()
 
-/** Page count of a managed book file; 0 when the file is unreadable (the caller fails closed). */
+/** Page count of a local book file; 0 when the file is unreadable (the caller fails closed). */
 fun pageCountOf(file: File, mediaType: String): Int = when {
     LocalBookFormat.isArchive(mediaType) -> LocalArchive.open(file)?.use { it.pageCount } ?: 0
     LocalBookFormat.isPdf(mediaType) -> LocalPdf.pageCount(file)
+    LocalBookFormat.isEpub(mediaType) -> LocalEpub.parse(file)?.pageCount ?: 0
     else -> 0
 }
 

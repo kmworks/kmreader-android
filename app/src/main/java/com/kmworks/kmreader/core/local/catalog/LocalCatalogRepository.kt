@@ -60,6 +60,17 @@ class LocalCatalogRepository @Inject constructor(
         LibraryDto(id = LocalInstance.DEFAULT_LIBRARY_ID, name = MANAGED_LIBRARY_NAME)
     }
 
+    /**
+     * Every library of this instance: the managed one plus each linked folder. The scope picker and
+     * every `libraryIds` filter speak this list, so a linked folder is a first-class library instead
+     * of a hidden second shelf.
+     */
+    suspend fun libraries(): List<LibraryDto> = withContext(Dispatchers.IO) {
+        val sources = dao.sources()
+        if (sources.isEmpty()) return@withContext listOf(library())
+        sources.map { source -> LibraryDto(id = source.libraryId, name = source.displayName) }
+    }
+
     suspend fun books(): List<BookDto> = withContext(Dispatchers.IO) {
         rows().map { bookDto(it) }
     }
@@ -85,8 +96,9 @@ class LocalCatalogRepository @Inject constructor(
         options: BrowseOptions? = null,
         term: String? = null,
         seriesId: String? = null,
+        libraryIds: Collection<String>? = null,
     ): Paged<BookDto> = withContext(Dispatchers.IO) {
-        LocalBrowse.books(rows(seriesId), options, term).pageOf(page, size) { bookDto(it) }
+        LocalBrowse.books(rows(seriesId), options, term, libraryIds = libraryIds).pageOf(page, size) { bookDto(it) }
     }
 
     suspend fun seriesPage(
@@ -95,8 +107,9 @@ class LocalCatalogRepository @Inject constructor(
         options: BrowseOptions? = null,
         term: String? = null,
         excludeOneshot: Boolean = false,
+        libraryIds: Collection<String>? = null,
     ): Paged<SeriesDto> = withContext(Dispatchers.IO) {
-        LocalBrowse.series(seriesRows(), options, term, excludeOneshot)
+        LocalBrowse.series(seriesRows(), options, term, excludeOneshot, libraryIds)
             .pageOf(page, size) { seriesDto(it) }
     }
 
@@ -107,23 +120,39 @@ class LocalCatalogRepository @Inject constructor(
 
     // ---- Home tab feeds (the same section names the server dashboard uses) ----
 
-    suspend fun keepReadingPage(page: Int = 0, size: Int = 50): Paged<BookDto> =
-        readStatePage(page, size, ReadStatus.InProgress)
+    suspend fun keepReadingPage(
+        page: Int = 0,
+        size: Int = 50,
+        libraryIds: Collection<String>? = null,
+    ): Paged<BookDto> = readStatePage(page, size, ReadStatus.InProgress, libraryIds)
 
-    suspend fun recentlyReadPage(page: Int = 0, size: Int = 50): Paged<BookDto> =
-        readStatePage(page, size, ReadStatus.Read)
+    suspend fun recentlyReadPage(
+        page: Int = 0,
+        size: Int = 50,
+        libraryIds: Collection<String>? = null,
+    ): Paged<BookDto> = readStatePage(page, size, ReadStatus.Read, libraryIds)
 
-    private suspend fun readStatePage(page: Int, size: Int, state: ReadStatus): Paged<BookDto> =
+    private suspend fun readStatePage(
+        page: Int,
+        size: Int,
+        state: ReadStatus,
+        libraryIds: Collection<String>? = null,
+    ): Paged<BookDto> =
         withContext(Dispatchers.IO) {
             rows().filter { it.readState == state }
+                .filterLibraries(libraryIds)
                 .sortedWith(compareByDescending<LocalBrowse.Row> { it.lastReadAtMs ?: 0L }.thenBy { it.book.bookId })
                 .pageOf(page, size) { bookDto(it) }
         }
 
     /** Newly imported books, newest first. */
-    suspend fun recentlyAddedPage(page: Int = 0, size: Int = 50): Paged<BookDto> =
+    suspend fun recentlyAddedPage(
+        page: Int = 0,
+        size: Int = 50,
+        libraryIds: Collection<String>? = null,
+    ): Paged<BookDto> =
         withContext(Dispatchers.IO) {
-            rows().sortedWith(
+            rows().filterLibraries(libraryIds).sortedWith(
                 compareByDescending<LocalBrowse.Row> { it.book.createdAtMs }.thenBy { it.book.bookId },
             ).pageOf(page, size) { bookDto(it) }
         }
@@ -133,8 +162,13 @@ class LocalCatalogRepository @Inject constructor(
      * (Komga `/books/ondeck`). A series nobody has started is not "on deck": that is what the newly
      * added shelf is for.
      */
-    suspend fun onDeckPage(page: Int = 0, size: Int = 50): Paged<BookDto> = withContext(Dispatchers.IO) {
+    suspend fun onDeckPage(
+        page: Int = 0,
+        size: Int = 50,
+        libraryIds: Collection<String>? = null,
+    ): Paged<BookDto> = withContext(Dispatchers.IO) {
         val picks = rows()
+            .filterLibraries(libraryIds)
             .groupBy { it.book.seriesId ?: it.book.bookId }
             .values
             .mapNotNull { books ->
@@ -148,20 +182,30 @@ class LocalCatalogRepository @Inject constructor(
         picks.pageOf(page, size) { bookDto(it) }
     }
 
-    suspend fun newlyAddedSeries(page: Int = 0, size: Int = 50): Paged<SeriesDto> =
+    suspend fun newlyAddedSeries(
+        page: Int = 0,
+        size: Int = 50,
+        libraryIds: Collection<String>? = null,
+    ): Paged<SeriesDto> =
         seriesPage(
             page = page,
             size = size,
             options = BrowseOptions(sortField = "createdDate", sortAscending = false),
             excludeOneshot = true,
+            libraryIds = libraryIds,
         )
 
-    suspend fun recentlyUpdatedSeries(page: Int = 0, size: Int = 50): Paged<SeriesDto> =
+    suspend fun recentlyUpdatedSeries(
+        page: Int = 0,
+        size: Int = 50,
+        libraryIds: Collection<String>? = null,
+    ): Paged<SeriesDto> =
         seriesPage(
             page = page,
             size = size,
             options = BrowseOptions(sortField = "lastModifiedDate", sortAscending = false),
             excludeOneshot = true,
+            libraryIds = libraryIds,
         )
 
     suspend fun bookCount(): Int = withContext(Dispatchers.IO) { dao.bookCount() }
@@ -192,13 +236,14 @@ class LocalCatalogRepository @Inject constructor(
         val books = if (seriesId == null) dao.allBooks() else dao.booksForSeries(seriesId)
         if (books.isEmpty()) return@withContext emptyList()
         val progress = dao.allProgress().associateBy { it.bookId }
-        val series = dao.seriesForLibrary(LocalInstance.DEFAULT_LIBRARY_ID).associateBy { it.seriesId }
+        // Every library, not just the managed one: a linked folder's series are series too.
+        val series = dao.allSeries().associateBy { it.seriesId }
         books.map { book -> row(book, progress[book.bookId], series[book.seriesId]) }
     }
 
     private suspend fun seriesRows(): List<LocalBrowse.SeriesRow> = withContext(Dispatchers.IO) {
         val bySeries = rows().groupBy { it.book.seriesId }
-        dao.seriesForLibrary(LocalInstance.DEFAULT_LIBRARY_ID).map { series ->
+        dao.allSeries().map { series ->
             LocalBrowse.SeriesRow(series, bySeries[series.seriesId].orEmpty())
         }
     }
@@ -229,20 +274,33 @@ class LocalCatalogRepository @Inject constructor(
         return Paged(subList(from, to).map(map), hasMore = to < this.size, totalElements = this.size.toLong())
     }
 
+    /** null/empty scope means every library; a chosen scope narrows to those ids. */
+    private fun List<LocalBrowse.Row>.filterLibraries(libraryIds: Collection<String>?): List<LocalBrowse.Row> =
+        if (libraryIds.isNullOrEmpty()) this else filter { it.book.libraryId in libraryIds }
+
     // ---- Writes ----
 
     /** Reading progress from the reader; the same rows the shelf shows as read/unread. */
     suspend fun updateProgress(bookId: String, page: Int, completed: Boolean): Boolean =
         withContext(Dispatchers.IO) {
             val book = dao.book(bookId) ?: return@withContext false
+            val existing = dao.progress(bookId)
+            val now = System.currentTimeMillis()
             val safePage = page.coerceIn(0, book.pageCount.coerceAtLeast(0))
+            // Reading time: the gap since the previous report, capped at the reader's own reporting
+            // cadence. An app left open for an hour must not count as an hour of reading, and the
+            // accumulated seconds are what the local reading stats report as minutes.
+            val elapsedSeconds = existing?.lastReadAtMs
+                ?.let { last -> ((now - last) / 1000).coerceIn(0, MAX_PROGRESS_GAP_SECONDS) }
+                ?: 0
             dao.upsertProgress(
                 LocalReadingProgressEntity(
                     bookId = bookId,
                     page = safePage,
                     completed = completed || (book.pageCount > 0 && safePage >= book.pageCount),
-                    lastReadAtMs = System.currentTimeMillis(),
-                    updatedAtMs = System.currentTimeMillis(),
+                    readingTimeSeconds = (existing?.readingTimeSeconds ?: 0) + elapsedSeconds,
+                    lastReadAtMs = now,
+                    updatedAtMs = now,
                 ),
             )
             true
@@ -327,7 +385,14 @@ class LocalCatalogRepository @Inject constructor(
                 mediaType = book.mediaType,
                 pagesCount = book.pageCount,
                 status = book.mediaStatus,
-                mediaProfile = if (LocalBookFormat.isPdf(book.mediaType)) "PDF" else "DIVINA",
+                // A comic EPUB is DIVINA content, so the reader route (Book.readerFormat) sends it to
+                // the comic reader; a text EPUB stays on the WebPub path.
+                epubDivinaCompatible = book.epubDivinaCompatible == true,
+                mediaProfile = when {
+                    LocalBookFormat.isPdf(book.mediaType) -> "PDF"
+                    LocalBookFormat.isEpub(book.mediaType) && book.epubDivinaCompatible != true -> "EPUB"
+                    else -> "DIVINA"
+                },
             ),
             metadata = metadata.toBookMetadataDto(),
             readProgress = row.toReadProgressDto(),
@@ -408,6 +473,13 @@ class LocalCatalogRepository @Inject constructor(
 
     private companion object {
         const val MANAGED_LIBRARY_NAME = "On My Device"
+
+        /**
+         * Longest gap a single progress report may count as reading. The readers report on page
+         * turns, so a two-minute cap keeps an idle app from inflating the reading-time total while
+         * still crediting a reader who spends a while on one page.
+         */
+        const val MAX_PROGRESS_GAP_SECONDS = 120L
     }
 }
 
