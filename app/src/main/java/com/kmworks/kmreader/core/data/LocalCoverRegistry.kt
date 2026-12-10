@@ -19,11 +19,14 @@ object LocalCoverRegistry {
 
     fun put(dtoId: String, file: File?) {
         if (dtoId.isBlank()) return
-        if (file == null) {
-            paths.remove(dtoId)
+        val changed = if (file == null) {
+            paths.remove(dtoId) != null
         } else {
-            paths[dtoId] = file.path
+            paths.put(dtoId, file.path) != file.path
         }
+        // A cover that was not resolvable at composition time must wake the cards that gave up on it
+        // (see [CoverUrlRegistry.version]); re-registering the same path is not a change.
+        if (changed) CoverUrlRegistry.bumpVersion()
     }
 
     /** `file://` URI of the cover, or null when unknown or already evicted from the cache. */
@@ -38,10 +41,12 @@ object LocalCoverRegistry {
     }
 
     fun remove(dtoId: String) {
-        paths.remove(dtoId)
+        if (paths.remove(dtoId) != null) CoverUrlRegistry.bumpVersion()
     }
 
     fun clear() {
+        if (paths.isEmpty()) return
         paths.clear()
+        CoverUrlRegistry.bumpVersion()
     }
 }

@@ -292,8 +292,14 @@ fun CoverArt(
         val sessionLoader by imageCaches.coverLoader.collectAsState()
         val externalLoader = remember(session) { session.externalImageLoader }
         val serverBaseUrl = clients?.baseUrl
+        // The registries are plain maps filled by the DTO -> UI mappers: a card can compose before the
+        // row it shows was registered (the Home tab paints a cached first page, the live projection
+        // registers covers one load later, On My Device settles its cover files asynchronously). Without
+        // this version the URL lookup below was never re-run, so the placeholder stayed until the card
+        // left composition — the "switch tab and back" workaround. Read it into the lookup's keys.
+        val coverRegistryVersion by CoverUrlRegistry.version.collectAsState()
         // Absolute cover URL without cache-key parameters.
-        val primaryBaseUrl = remember(stableId, imageUrl, serverBaseUrl) {
+        val primaryBaseUrl = remember(stableId, imageUrl, serverBaseUrl, coverRegistryVersion) {
             if (stableId != null) CoverUrlRegistry.url(stableId, clients) else imageUrl?.takeIf { it.isNotBlank() }
         }
         val primaryResolvedUrl = remember(primaryBaseUrl, serverBaseUrl) {

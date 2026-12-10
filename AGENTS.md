@@ -61,6 +61,18 @@ post-generation fixes in `core/api/build.gradle.kts`.
   not a non-null `ServerConfig` or `clients != null`. Local Mode has the fixed `LocalInstance.ID`
   and never builds `ApiClients`, so it cannot reach the saved Komga server. The Komga credentials
   stay in DataStore while Local is active: returning to the server must not need a new login.
+- **Two session flows, and which one a content load may use**: `activeSession` flips the moment
+  DataStore publishes a configuration; `SessionManager.clients` is rebuilt from that same write a
+  moment later, and a Local → server switch starts from *no* client at all. Every repository reads
+  `clients.value` when called and answers with **nothing** (empty list, null body) while that client
+  is missing, so a collector that reacts to `activeSession` and queries immediately can publish a
+  blank screen — or the previous instance's content — and never be corrected, because nothing
+  re-emits once the client exists. A screen that *loads data* must therefore collect
+  `SessionManager.contentSession`, which publishes a server only once its client is built (Local at
+  once, signed out as itself); `activeSession` stays the flow for what the UI draws (tab skeleton,
+  `isLocal` flags, server-only rows). A query key must also carry the instance: identical scope and
+  filters on two instances (both unfiltered, same search text) is not the same result set, so the
+  library `Query` and the browse reuse keys include `cacheNamespace`.
 - **Local Mode foundation**: `kmreader_local.db` is a durable user catalog, physically separate
   from the disposable `kmreader_cache.db`; it has no destructive fallback and exports schema.
   Managed originals live under `filesDir/local-library`, derived content under `noBackupFilesDir`,
@@ -111,6 +123,11 @@ post-generation fixes in `core/api/build.gradle.kts`.
   (reset / append / reload-window). Do not reintroduce ad-hoc paging in screens. Row writers are
   serialized per screen (one `Mutex`; the dashboard uses one per section feed) — a load-more that
   finds the rows busy must set a pending flag and be drained by the writer, not queue on the lock.
+  In a ViewModel, declare every field the first load touches **above** `init`: `viewModelScope` runs
+  on `Dispatchers.Main.immediate`, and a `combine` of `StateFlow`s can deliver its first value
+  synchronously inside the constructor. On On My Device the `CatalogCache` seed returns without
+  suspending (no cache namespace), so the load runs unbroken and a lock declared after `init` is
+  still null (`Mutex.lock ... on a null object reference`, empty Library tab).
 - **Change propagation**: `ContentChangeBus` merges local writes and SSE events; an open reader
   holds list refreshes and replays them on close. New event kinds need the section-mapping
   treatment (see `SseChangeParser` / `SseContentSync`) rather than a blanket reload.

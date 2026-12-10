@@ -178,6 +178,13 @@ class LibraryViewModel @Inject constructor(
         val pinned: Set<String>,
         val seriesOptions: BrowseOptions,
         val booksOptions: BrowseOptions,
+        /**
+         * The instance the rows belong to. Scope and filters can be identical on two instances (both on
+         * "all libraries", both unfiltered), so without this the switch looked like "same query", kept the
+         * pages the previous instance had loaded and left its rows on screen — and kept them for good when
+         * the new instance failed to answer.
+         */
+        val instanceKey: String? = null,
     )
 
     private var query: Query? = null
@@ -216,6 +223,21 @@ class LibraryViewModel @Inject constructor(
     )
     private var loadingMoreSeries = false
     private var loadingMoreBooks = false
+
+    /**
+     * Serialises every writer of the two row lists: a load, a load-more, a settle re-read and a row patch.
+     * A load-more appends to the rows it read when it started, so without the lock a patch or a settle pass that
+     * finished in between would be overwritten by its older snapshot (the generation checks do not see those
+     * writers: they do not change the query).
+     *
+     * Declared above [init], like every other field the first load touches. `viewModelScope` runs on
+     * `Dispatchers.Main.immediate`, so the session/filter `combine` delivers its first value synchronously while
+     * the constructor is still running; on On My Device the seed read has no cache namespace to look up and
+     * returns without suspending, so `load` reaches this lock with the constructor barely started. A field
+     * initialised after [init] is still null at that moment, and `withLock` then throws
+     * "Mutex.lock ... on a null object reference" — the empty Library tab that produced.
+     */
+    private val rowsMutex = Mutex()
 
     /** [SystemClock.elapsedRealtime] of the last load start, used to skip a redundant settle re-read. */
     private var lastLoadAtMs = 0L
@@ -265,7 +287,10 @@ class LibraryViewModel @Inject constructor(
             combine(
                 // The session, not the client: On My Device is signed in without one, and keying this
                 // flow on `clients` made the whole tab render as "offline" with no session.
-                sessionManager.activeSession,
+                // `contentSession` is still the session — but one whose server client already exists. Querying
+                // on the plain session raced the client rebuild and read an empty page from a repository that
+                // answers with nothing while `clients.value` is null (On My Device → server left the tab blank).
+                sessionManager.contentSession,
                 appSettings.libraryBrowseScope,
                 appSettings.pinnedLibraryIds,
                 seriesBrowseOptionsFlow,
@@ -683,9 +708,17 @@ class LibraryViewModel @Inject constructor(
         seriesOptions: BrowseOptions,
         booksOptions: BrowseOptions,
     ) {
-        val nextQuery = Query(scope, pinned, seriesOptions, booksOptions)
-        // Same scope/pins/filters: keep the pages already on screen. Anything else is a new query and starts over.
+        val nextQuery = Query(
+            scope = scope,
+            pinned = pinned,
+            seriesOptions = seriesOptions,
+            booksOptions = booksOptions,
+            instanceKey = sessionManager.activeSession.value.cacheNamespace,
+        )
+        // Same scope/pins/filters on the same instance: keep the pages already on screen. Anything else is a new
+        // query and starts over — including the same filters on another instance, whose rows are not this shelf's.
         val sameQuery = query == nextQuery
+        val instanceChanged = query?.instanceKey != nextQuery.instanceKey
         val keepSeriesPages = if (sameQuery) seriesFeed.page else 0
         val keepBooksPages = if (sameQuery) booksFeed.page else 0
         val currentGeneration = ++generation
@@ -694,7 +727,16 @@ class LibraryViewModel @Inject constructor(
         loadingMoreBooks = false
         lastLoadAtMs = SystemClock.elapsedRealtime()
         _state.update {
-            it.copy(hasSession = true, loading = true, loadingMore = false, error = null)
+            it.copy(
+                hasSession = true,
+                loading = true,
+                loadingMore = false,
+                error = null,
+                // Drop the previous instance's rows now rather than when the answer lands: the remembered
+                // server may be unreachable, and those rows would stay on screen labelled as its own.
+                series = if (instanceChanged) null else it.series,
+                books = if (instanceChanged) null else it.books,
+            )
         }
         // Data-cache parity: paint the cached first page for the same query before the network answers.
         // Only seeds an empty screen; the response below replaces it.
@@ -787,14 +829,6 @@ class LibraryViewModel @Inject constructor(
             drainPendingLoadMore()
         }
     }
-
-    /**
-     * Serialises every writer of the two row lists: a load, a load-more, a settle re-read and a row patch.
-     * A load-more appends to the rows it read when it started, so without the lock a patch or a settle pass that
-     * finished in between would be overwritten by its older snapshot (the generation checks do not see those
-     * writers: they do not change the query).
-     */
-    private val rowsMutex = Mutex()
 
     /**
      * A load-more that found the rows busy (a load/settle reading the network under [rowsMutex]) sets its

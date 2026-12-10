@@ -85,6 +85,12 @@ private data class SearchRequest(
     val libraryIds: List<String>?,
     val hasSession: Boolean,
     /**
+     * Which instance the results belong to. The request must carry it: `hasSession` alone is unchanged by a
+     * switch (both instances are signed in), so `distinctUntilChanged` below would keep the previous
+     * instance's hits on screen — local series after leaving On My Device, for instance.
+     */
+    val instanceKey: String? = null,
+    /**
      * Search filters (session-scoped, not persisted; mirrors the search tab's own browseOptions on
      * iOS). Series and books keep separate sets like the library tabs do: the series set carries the
      * publisher/genre/series-status dimensions a book query cannot express, and each group sorts by
@@ -139,7 +145,10 @@ class BrowseViewModel @Inject constructor(
     init {
         // library list for the scope menu (on failure fall back to an empty list, no error state)
         viewModelScope.launch {
-            sessionManager.activeSession.collectLatest { session ->
+            // `contentSession`: `LibraryRepository.libraries()` answers with an empty list while a server's client
+            // is still being built, and this collector never ran again once it arrived — the scope menu stayed
+            // empty after leaving On My Device.
+            sessionManager.contentSession.collectLatest { session ->
                 if (!session.isSignedIn) {
                     _state.update {
                         it.copy(hasSession = false, isLocal = false, libraries = emptyList())
@@ -177,9 +186,18 @@ class BrowseViewModel @Inject constructor(
                     scope,
                     appSettings.searchBrowseScope,
                     appSettings.pinnedLibraryIds,
-                    sessionManager.activeSession,
+                    // `contentSession`: querying this repository while the client of a freshly chosen server
+                    // is still being built answers with nothing, and `distinctUntilChanged` would then keep
+                    // that empty (or the previous instance's) answer until the query text changed.
+                    sessionManager.contentSession,
                 ) { q, s, libraryScope, pinned, session ->
-                    SearchRequest(q.trim(), s, resolveLibraryScopeIds(libraryScope, pinned), session.isSignedIn)
+                    SearchRequest(
+                        query = q.trim(),
+                        scope = s,
+                        libraryIds = resolveLibraryScopeIds(libraryScope, pinned),
+                        hasSession = session.isSignedIn,
+                        instanceKey = session.cacheNamespace,
+                    )
                 },
                 seriesBrowseOptions,
                 booksBrowseOptions,
@@ -378,20 +396,28 @@ class BrowseViewModel @Inject constructor(
 
     // Default options run the same query as no options (library condition + the type's default
     // sort), so they do not distinguish a kind's signature: untouched filters reuse, real filters refetch.
+    /**
+     * Identity of a kind's visible list: the query, the scope's library ids and its filters — plus the instance,
+     * because every one of those can be identical on two instances (both unfiltered, same text). Without it a
+     * switch "reproduced the exact query", the kind was reused and the previous instance's hits stayed on screen
+     * while the search never ran against the new one.
+     */
     private fun seriesKey(request: SearchRequest): String = listOf(
+        request.instanceKey,
         request.query,
         request.libraryIds?.joinToString(","),
         request.seriesFilters?.takeIf { it != defaultSearchOptions(BrowseContentType.Series) },
     ).joinToString("|")
 
     private fun booksKey(request: SearchRequest): String = listOf(
+        request.instanceKey,
         request.query,
         request.libraryIds?.joinToString(","),
         request.bookFilters?.takeIf { it != defaultSearchOptions(BrowseContentType.Books) },
     ).joinToString("|")
 
     private fun listsKey(request: SearchRequest): String =
-        listOf(request.query, request.libraryIds?.joinToString(",")).joinToString("|")
+        listOf(request.instanceKey, request.query, request.libraryIds?.joinToString(",")).joinToString("|")
 
     private fun resetKind(kind: SearchScope) {
         kindSignatures.remove(kind)

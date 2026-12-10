@@ -129,6 +129,8 @@ private data class SectionReloadSnapshot(
 /** Dashboard sections state; sections == null keeps the sample demo UI. */
 data class DashboardUiState(
     val hasSession: Boolean = false,
+    /** On My Device: one library, so the library-scope switch has nothing to choose and stays hidden. */
+    val isLocal: Boolean = false,
     /** Active instance/cache identity: unlike hasSession, this changes on a direct server A → server B switch. */
     val contentKey: String? = null,
     val loading: Boolean = false,
@@ -315,6 +317,7 @@ class DashboardViewModel @Inject constructor(
         _state.update {
             it.copy(
                 hasSession = clients != null || isLocal,
+                isLocal = isLocal,
                 contentKey = contentNamespace,
                 loading = false,
                 error = null,
@@ -582,7 +585,12 @@ class DashboardViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
-            sessionManager.activeSession.collect { session ->
+            // `contentSession`, not `activeSession`: the session flips before its client is rebuilt (leaving On My
+            // Device starts from no client at all), and reading `clients.value` here saw null and skipped the load —
+            // so the dashboard kept the local sections and `isLocal` until a pull-to-refresh resolved the pair.
+            // `contentSession` publishes a server only once its client exists, and dedupes by value, so a client
+            // rebuilt for a settings change does not wipe the sections it already owns.
+            sessionManager.contentSession.collect { session ->
                 when (session) {
                     is ActiveSession.Local -> load(null, isLocal = true)
                     is ActiveSession.Komga -> sessionManager.clients.value?.let(::load)

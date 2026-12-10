@@ -599,9 +599,11 @@ fun LibraryScreen(
                         )
                     }
                 }
+                // On My Device holds exactly one library, so there is nothing to scope: hide the switch instead of
+                // offering a menu whose every entry resolves to the same shelf. Only the import action belongs up here.
                 // The menu must live inside the same Box as its anchor button: a DropdownMenu placed directly in
                 // the actions Row anchors its popup to that full-width Row and opens against the screen's left edge.
-                Box {
+                if (!state.isLocal) Box {
                     LibraryScopeButton(
                         scope = state.scope,
                         pinnedIds = state.pinnedIds,

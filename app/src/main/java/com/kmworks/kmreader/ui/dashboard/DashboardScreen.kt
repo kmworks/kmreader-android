@@ -152,8 +152,10 @@ fun DashboardScreen(
             largeTitle = true,
             titleVisible = !pageListState.hasScrolled(),
             actions = {
+                // On My Device is a single library: the scope switch has one meaningful entry, so it is hidden
+                // (the same rule the library and browse tabs apply).
                 // Visibility-scope switch matching the library/list pages: text button + dropdown
-                Box {
+                if (!state.isLocal) Box {
                     LibraryScopeButton(
                         scope = state.libraryScope,
                         pinnedIds = state.pinnedIds,
