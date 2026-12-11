@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -62,6 +63,24 @@ internal class MemberReorderState(
     var dragOffsetY by mutableFloatStateOf(0f)
         private set
 
+    /**
+     * -1 when the finger is close enough to the top edge to scroll up, +1 for the bottom edge, else 0.
+     * The screen scrolls while this is non-zero, so a long list can be reordered end to end.
+     */
+    var edgeDirection by mutableIntStateOf(0)
+        private set
+
+    /** True between release and the end of the settle animation (the row is still elevated). */
+    var settling by mutableStateOf(false)
+        private set
+
+    /** Viewport of the scrolling member list, in window coordinates; the screen keeps it current. */
+    private var viewportTop = 0f
+    private var viewportBottom = 0f
+
+    /** Distance from an edge that starts auto-scrolling; set from the screen's density. */
+    var edgeThresholdPx = 200f
+
     private var initial: List<Int> = emptyList()
     private var current: List<Int> = emptyList()
     private var dragIndex = 0
@@ -76,7 +95,28 @@ internal class MemberReorderState(
         draggingId = ids.getOrNull(index)
         accumulatedPx = 0f
         dragOffsetY = 0f
+        edgeDirection = 0
+        settling = false
         dragging = true
+    }
+
+    /** The scrollable member area in window coordinates; drives [updateEdge]. */
+    fun updateViewport(top: Float, bottom: Float) {
+        viewportTop = top
+        viewportBottom = bottom
+    }
+
+    /** Whether the finger is close enough to an edge to keep scrolling in that direction. */
+    fun updateEdge(fingerWindowY: Float) {
+        if (!dragging || viewportBottom <= viewportTop) {
+            edgeDirection = 0
+            return
+        }
+        edgeDirection = when {
+            fingerWindowY < viewportTop + edgeThresholdPx -> -1
+            fingerWindowY > viewportBottom - edgeThresholdPx -> 1
+            else -> 0
+        }
     }
 
     /**
@@ -110,13 +150,33 @@ internal class MemberReorderState(
         order = reordered
     }
 
-    /** Release: commit the order if it moved, and hand the display back to the real rows. */
+    /**
+     * Release: commit the order if it moved, then settle the row back into its slot instead of
+     * snapping. [order] and the elevation survive until [finishSettle], so nothing jumps on release.
+     */
     fun end() {
         if (dragging && current != initial) onCommit(current)
+        settling = dragging
         dragging = false
+        edgeDirection = 0
+        accumulatedPx = 0f
+        if (!settling) {
+            draggingId = null
+            dragOffsetY = 0f
+            order = null
+        }
+    }
+
+    /** Frame of the settle animation: the row is on its way back to its slot. */
+    fun settle(offsetY: Float) {
+        dragOffsetY = offsetY
+    }
+
+    /** Settle finished: hand the display back to the real rows (already reordered by the commit). */
+    fun finishSettle() {
+        settling = false
         draggingId = null
         dragOffsetY = 0f
         order = null
-        accumulatedPx = 0f
     }
 }

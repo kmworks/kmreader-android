@@ -20,6 +20,12 @@ class MemberReorderStateTest {
         state.end()
 
         assertEquals(listOf(2, 1, 3), committed)
+        // The release settles instead of snapping: the dragged order stays on screen meanwhile.
+        assertTrue(state.settling)
+        assertEquals(listOf(2, 1, 3), state.order)
+
+        state.finishSettle()
+
         assertNull(state.order)
     }
 
@@ -65,9 +71,29 @@ class MemberReorderStateTest {
         assertEquals(listOf(2, 1, 3), state.order)
 
         state.end()
+        state.finishSettle()
 
         assertEquals(0f, state.dragOffsetY)
         assertNull(state.draggingId)
+    }
+
+    @Test
+    fun `holding the finger near an edge asks for auto scroll`() {
+        val state = MemberReorderState { }
+        state.updateViewport(top = 100f, bottom = 900f)
+        state.edgeThresholdPx = 100f
+
+        state.begin(index = 0, ids = listOf(1, 2, 3))
+        state.updateEdge(fingerWindowY = 120f)
+        assertEquals(-1, state.edgeDirection)
+        state.updateEdge(fingerWindowY = 880f)
+        assertEquals(1, state.edgeDirection)
+        state.updateEdge(fingerWindowY = 500f)
+        assertEquals(0, state.edgeDirection)
+
+        state.end()
+
+        assertEquals(0, state.edgeDirection)
     }
 
     @Test
