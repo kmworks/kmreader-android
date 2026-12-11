@@ -4,9 +4,10 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
-import com.kmworks.kmreader.data.isListOrder
 import com.kmworks.kmreader.data.SortListOrder
 import com.kmworks.kmreader.data.sortFieldsFor
+import com.kmworks.kmreader.data.defaultListOrderOptions
+import com.kmworks.kmreader.data.listOrderSortFields
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.data.ActionRepository
@@ -312,6 +313,14 @@ class ReadListDetailViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             try {
                 val readList = detailRepository.readListDetail(dtoId)
+                if (readList != null && contentId != stableId) {
+                    // An ordered list opens in list order, exactly like the search tab opens in relevance.
+                    _options.value = if (readList.ordered) {
+                        defaultListOrderOptions(BrowseContentType.Books)
+                    } else {
+                        defaultBrowseOptions(BrowseContentType.Books)
+                    }
+                }
                 if (readList == null) {
                     _uiState.update { it.copy(loading = false) }
                     return@launch
@@ -328,7 +337,7 @@ class ReadListDetailViewModel @Inject constructor(
                 registerMembers(memberIds)
                 // An ordered list is shown in its own order, not in the browse query's default sort:
                 // after a drag the DTO is the sequence the user just committed.
-                val orderedBooks = if (readList.ordered && _options.value.isListOrder(BrowseContentType.Books)) {
+                val orderedBooks = if (_options.value.sortField == SortListOrder) {
                     books.inListOrder(memberIds, { it.id }, StableIds::book)
                 } else {
                     books
@@ -894,4 +903,4 @@ class ReadListDetailViewModel @Inject constructor(
 
 /** Empty means no sort query at all (preserve manual read-list order); null means use the selected book sort. */
 internal fun readListSortOverride(options: BrowseOptions): List<String>? =
-    if (options.isListOrder(BrowseContentType.Books)) emptyList() else null
+    if (options.sortField == SortListOrder) emptyList() else null

@@ -3,7 +3,9 @@ package com.kmworks.kmreader.ui.lists
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.SortListOrder
 import com.kmworks.kmreader.data.defaultBrowseOptions
-import com.kmworks.kmreader.data.isListOrder
+import com.kmworks.kmreader.data.defaultListOrderOptions
+import com.kmworks.kmreader.data.listOrderSortFields
+import com.kmworks.kmreader.data.normalizeSortField
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,13 +36,28 @@ class ListMemberOrderTest {
     }
 
     @Test
-    fun `default options mean list order on a list detail page`() {
-        assertTrue(defaultBrowseOptions(BrowseContentType.Books).isListOrder(BrowseContentType.Books))
-        assertTrue(defaultBrowseOptions(BrowseContentType.Books).copy(sortField = SortListOrder)
-            .isListOrder(BrowseContentType.Books))
-        assertFalse(
-            defaultBrowseOptions(BrowseContentType.Books).copy(sortField = "random")
-                .isListOrder(BrowseContentType.Books),
+    fun `an ordered list defaults to list order, like search defaults to relevance`() {
+        assertEquals(
+            SortListOrder,
+            defaultListOrderOptions(BrowseContentType.Books).sortField,
+        )
+        assertEquals(
+            SortListOrder,
+            listOrderSortFields(BrowseContentType.Series).first(),
+        )
+        assertEquals(emptyList<String>(), readListSortOverride(defaultListOrderOptions(BrowseContentType.Books)))
+        assertEquals(null, readListSortOverride(defaultBrowseOptions(BrowseContentType.Books)))
+    }
+
+    @Test
+    fun `the token is kept only by panels that offer it`() {
+        assertEquals(
+            SortListOrder,
+            normalizeSortField(SortListOrder, BrowseContentType.Books, allowListOrder = true),
+        )
+        assertEquals(
+            defaultBrowseOptions(BrowseContentType.Books).sortField,
+            normalizeSortField(SortListOrder, BrowseContentType.Books),
         )
     }
 }
