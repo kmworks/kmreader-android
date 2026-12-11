@@ -9,6 +9,8 @@ import com.kmworks.kmreader.core.download.DownloadedIndex
 import com.kmworks.kmreader.core.local.linked.LocalLinkedLibraryManager
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.local.session.InstanceCapabilities
+import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
@@ -26,6 +28,8 @@ import com.kmworks.kmreader.core.sse.TaskQueueStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +38,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -105,6 +110,9 @@ class RootViewModel @Inject constructor(
     /** Part of the SSE gate: a client rebuild while backgrounded must not reopen the socket. */
     private val foreground = MutableStateFlow(false)
 
+    /** When the health guard first noticed "eligible but not connected"; 0 while the stream is fine or idle. */
+    private var notConnectedSince = 0L
+
     /**
      * Tap-to-retry on the offline indicator: fire one lightweight authenticated request. The OkHttp
      * interceptor does the bookkeeping (a response of any status clears the offline flag, another
@@ -135,7 +143,7 @@ class RootViewModel @Inject constructor(
             // Still unreachable: the interceptor already counted the failure.
         }
         if (!serverReachability.offline.value && foreground.value && sseEnabled.value) {
-            sessionManager.clients.value?.let { sseService.restart(it) }
+            sessionManager.clients.value?.let { sseService.restart(it, reason = "probe succeeded") }
         }
     }
 
@@ -156,14 +164,25 @@ class RootViewModel @Inject constructor(
     fun onForeground() {
         // The collector below opens a fresh stream after the ON_STOP disconnect. When the server was
         // unreachable, probe independently of that stream so disabling SSE does not disable recovery.
+        val alreadyForeground = foreground.value
         foreground.value = true
+        // On My Device refreshes its own content on the same trip, independently of SSE: linked folders
+        // are rescanned here (30 s throttled, see LocalLinkedLibraryManager.scanOnForeground).
         viewModelScope.launch(Dispatchers.IO) {
             if (configStore.activeSession.first() is ActiveSession.Local) {
                 localLibraries.scanOnForeground()
             }
         }
-        if (!serverReachability.offline.value) return
-        viewModelScope.launch(Dispatchers.IO) { recoverConnection() }
+        if (serverReachability.offline.value) {
+            viewModelScope.launch(Dispatchers.IO) { recoverConnection() }
+            return
+        }
+        // The collector only acts on a *change* of its triple, so a trip that arrives while it is already
+        // "foreground" — the ON_STOP was missed, the ViewModel outlived the activity that reported it, a
+        // stream was stopped by something nobody undoes — leaves nobody to dial. On every such trip, prove
+        // the link here the way iOS re-enters `connect()` on `scenePhase == .active`. When the flip did go
+        // through, the collector is already dialling and this is a no-op.
+        if (alreadyForeground) healLiveStream()
     }
 
     /**
@@ -171,8 +190,60 @@ class RootViewModel @Inject constructor(
      * iOS disconnect in `scenePhase == .background`). The cursor is kept, so the return trip resumes the stream.
      */
     fun onBackground() {
+        // Stop first, so the log names the lifecycle trip ("background") instead of the collector's echo of it.
+        sseService.stop("background")
         foreground.value = false
-        sseService.stop()
+    }
+
+    /**
+     * Re-dial a stream that should be live and is not.
+     *
+     * The invariant this enforces is the one nothing else owns: *eligible* (a client, the switch on, the app in the
+     * foreground) has to mean *connected*. Everything else in the app reacts to events — the gate to a change of its
+     * triple, the loop to its own failures, the content watchdog to silence on a socket it believes is open — so a
+     * stop whose cause has since vanished (a missed ON_START, a client rebuild that landed between two emissions, a
+     * socket that gave up) used to leave the stream dead for the rest of the session, with a log that only said
+     * "SSE loop stopped from RootViewModel$1$2.emit".
+     */
+    private fun healLiveStream(now: Long = System.currentTimeMillis()) {
+        // Nothing to prove off-screen, switched off, signed out — or while the server is known to be down, where
+        // the loop's own exponential backoff already owns the stretch and an extra dial every half minute would
+        // only add noise to a real outage.
+        if (!foreground.value || !sseEnabled.value || serverReachability.offline.value) {
+            notConnectedSince = 0L
+            return
+        }
+        // Signed in to a *server*: On My Device has no stream, and a logout in flight (config cleared a moment
+        // later) must not be undone by a dial of its own.
+        if (sessionManager.activeSession.value !is ActiveSession.Komga) {
+            notConnectedSince = 0L
+            return
+        }
+        val clients = sessionManager.clients.value ?: run {
+            notConnectedSince = 0L
+            return
+        }
+        // Refused credentials are the one state retrying cannot improve: leave it to a re-login or a foreground
+        // restart, exactly like the loop does (mirrors iOS, which stops reconnecting on 401 as well).
+        if (sseService.credentialsRejected) return
+        when (sseService.connectionState.value) {
+            is SseConnectionState.Connected -> notConnectedSince = 0L
+            // Nothing is scheduled at all in this state (stopped, or the loop gave up): dial at once.
+            SseConnectionState.Disconnected -> reDial(clients)
+            // Connecting / Retrying are in-progress: give the loop its backoff before stepping on it, and only
+            // step in once the stretch is long enough that the loop itself is the problem.
+            else -> {
+                if (notConnectedSince == 0L) notConnectedSince = now
+                if (now - notConnectedSince < STUCK_STREAM_MS) return
+                reDial(clients)
+            }
+        }
+    }
+
+    private fun reDial(clients: ApiClients) {
+        notConnectedSince = 0L
+        AppLog.d(TAG, "SSE guard: eligible but not connected; re-dialling")
+        sseService.restart(clients, reason = "stream guard")
     }
 
     /**
@@ -211,12 +282,32 @@ class RootViewModel @Inject constructor(
                     if (clients != null && enabled && isForeground) {
                         sseService.start(clients)
                     } else {
-                        sseService.stop()
+                        // Named: this collector is the only thing that ever dials, so which input failed is
+                        // what decides whether anything will dial again — a 2 s hole or a stream that stays
+                        // dead until the next foreground trip. Without it the log only said "stopped".
+                        sseService.stop(
+                            when {
+                                clients == null -> "no active client"
+                                !enabled -> "updates switched off"
+                                else -> "not foreground"
+                            },
+                        )
                     }
                     // Bookmarks queued while offline outlive the reader that made them, so they are
                     // drained whenever a session becomes active — even with the live stream off.
                     if (clients != null && isForeground) replayPendingBookmarks()
                 }
+        }
+        // The last resort for the one failure nothing else can see: eligible (session, switch on, foreground) but
+        // not connected. The collector above only reacts to *changes* of its triple, `runLoop` never re-arms
+        // itself, the content watchdog only re-reads data while Connected, and the offline pill's retry needs
+        // the pill on screen — so a stream stopped by a condition that has since gone away used to stay dead for
+        // the rest of the session.
+        viewModelScope.launch {
+            while (currentCoroutineContext().isActive) {
+                delay(STREAM_GUARD_INTERVAL_MS)
+                healLiveStream()
+            }
         }
         // Turn the events on that connection into row-level changes for the screens that show those rows
         sseContentSync.start()
@@ -277,7 +368,7 @@ class RootViewModel @Inject constructor(
         }
         // The session ends here: drop the resume cursor too, so the next sign-in starts from a live stream instead of
         // replaying events addressed to the account that just left (iOS resets it on explicit logout the same way).
-        sseService.stop(preserveCursor = false)
+        sseService.stop(reason = "logout", preserveCursor = false)
     }
 
     // The long connection outlives this ViewModel on purpose. SseService is application-scoped, while this
@@ -285,4 +376,18 @@ class RootViewModel @Inject constructor(
     // used to cancel the socket with nothing left to restart it, so the next foreground trip found a dead stream
     // until the whole activity was rebuilt. "Nothing is on screen" is already handled by onBackground() (ON_STOP),
     // which keeps the cursor; nothing here has to undo the connection.
+
+    private companion object {
+        const val TAG = "RootViewModel"
+
+        /** How often the health guard re-checks the "eligible must mean connected" invariant. */
+        const val STREAM_GUARD_INTERVAL_MS = 30_000L
+
+        /**
+         * How long Connecting/Retrying may run before the guard stops trusting the loop. Generous on purpose: a
+         * dial has the configured read timeout, and the backoff tops out at 60 s, so anything beyond this really is
+         * stuck rather than slow.
+         */
+        const val STUCK_STREAM_MS = 120_000L
+    }
 }

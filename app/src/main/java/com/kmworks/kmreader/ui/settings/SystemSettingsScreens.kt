@@ -454,7 +454,10 @@ fun NetworkSettingsScreen(
 @Composable
 fun SseSettingsScreen(
     onBack: () -> Unit,
-    rootViewModel: RootViewModel = hiltViewModel(),
+    // Handed down by the settings host instead of resolved here: this is a pushed page with its own
+    // view-model store, and a second RootViewModel would stop the app-wide SSE stream on creation — the very
+    // stream this screen reports on.
+    rootViewModel: RootViewModel,
     prefsViewModel: SettingsPrefsViewModel = hiltViewModel(),
 ) {
     val connectionState by rootViewModel.sseConnectionState.collectAsStateWithLifecycle()

@@ -73,6 +73,16 @@ class SseService @Inject constructor(
     private var lastEventId: String? = null
 
     /**
+     * The server refused the credentials of the current attempt (401/403). Retrying cannot fix that, so [runLoop]
+     * gives up instead of hammering the endpoint — and the self-heal in RootViewModel reads this so its
+     * "eligible but not connected" guard does not spend every tick re-dialling a request that always answers 401.
+     * Cleared by the next [start], i.e. by a re-login, an instance switch, or a foreground restart.
+     */
+    @Volatile
+    var credentialsRejected: Boolean = false
+        private set
+
+    /**
      * Instance the cursor belongs to (mirrors the iOS `cursorInstanceId`): switching server or account clears the
      * resume point, because an event id from one stream means nothing to another.
      *
@@ -121,8 +131,9 @@ class SseService @Inject constructor(
             if (connectJob != null && activeClients === clients) return
             // Invalidate the retired attempt before cancel() can invoke its listener synchronously.
             val generation = ++connectionGeneration
-            cancelLoop()
+            cancelLoop("rebuilt client")
             activeClients = clients
+            credentialsRejected = false
             val job = scope.launch { runLoop(clients, generation) }
             connectJob = job
             // The loop can also end on its own (rejected credentials); forget the job so a later start() is not a no-op
@@ -137,16 +148,21 @@ class SseService @Inject constructor(
     /**
      * Disconnect and stop reconnecting (logout, toggle off, or the app leaving the foreground).
      *
+     * [reason] is carried into the log. The gate in RootViewModel is the only thing that ever dials, so
+     * "the stream stopped" on its own answers nothing: which of its inputs failed decides whether anything
+     * will dial again — that is the difference between a 2 s hole and a stream that stays dead for the rest
+     * of the session.
+     *
      * [preserveCursor] keeps the `Last-Event-ID` resume point. Only an explicit logout or an instance change drops it
      * (mirrors iOS `disconnect(resettingCursor:)`); a plain disconnect, including the background trip iOS performs in
      * `scenePhase == .background`, must keep it or the server has nothing to replay on the way back.
      */
-    fun stop(preserveCursor: Boolean = true) {
+    fun stop(reason: String = "unspecified", preserveCursor: Boolean = true) {
         synchronized(connectionLock) {
             // Invalidate callbacks before cancelling the socket: OkHttp may report that cancellation
             // from another thread, and none of those late callbacks belongs to the next connection.
             connectionGeneration++
-            cancelLoop()
+            cancelLoop(reason)
             activeClients = null
             gapPending = true
             if (!preserveCursor) {
@@ -166,23 +182,30 @@ class SseService @Inject constructor(
      * after a background trip or a network switch the app can be back on screen long before that. Re-entering
      * `connect()` on foreground is what the iOS app does, and reusing the cursor makes the gap free.
      */
-    fun restart(clients: ApiClients) {
-        stop()
+    fun restart(clients: ApiClients, reason: String = "restart") {
+        stop(reason)
         start(clients)
     }
 
-    private fun cancelLoop() {
+    private fun cancelLoop(reason: String) {
         val hadLoop = connectJob != null
         connectJob?.cancel()
         connectJob = null
         eventSource?.cancel()
         eventSource = null
         // Named so the log answers "what tore the stream down" instead of leaving it to guesswork: the lifecycle
-        // trip, the logout, or a start() that really did switch instance.
-        if (hadLoop) AppLog.d(TAG, "SSE loop stopped from ${callerTag()}")
+        // trip, the logout, a start() that really did switch instance — and now which input the gate rejected.
+        if (hadLoop) AppLog.d(TAG, "SSE loop stopped ($reason) from ${callerTag()}")
     }
 
     private suspend fun runLoop(clients: ApiClients, generation: Long) {
+        // A loop superseded before its first dial used to disappear without a single line: the "SSE connecting" below
+        // sits inside the generation guard, so the log read as "loop stopped" followed by silence — indistinguishable
+        // from a stop that nothing undid. Say it out loud instead.
+        if (!currentCoroutineContext().isActive || !isCurrent(generation)) {
+            AppLog.d(TAG, "SSE loop #$generation superseded before dialling")
+            return
+        }
         var backoffMs = INITIAL_BACKOFF_MS
         while (currentCoroutineContext().isActive && isCurrent(generation)) {
             AppLog.d(TAG, "SSE connecting to ${clients.baseUrl}/sse/v1/events")
@@ -196,6 +219,7 @@ class SseService @Inject constructor(
                 ifCurrent(generation) {
                     _connectionState.value = SseConnectionState.Disconnected
                     activeClients = null
+                    credentialsRejected = true
                 }
                 return
             }
