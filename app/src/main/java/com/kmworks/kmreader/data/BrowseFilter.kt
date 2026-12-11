@@ -92,7 +92,8 @@ data class BrowseOptions(
 
 /**
  * Book sort tokens, in the order the filter sheet lists them (mirrors BookSortField of the original
- * app: 卷号 is the default so that books of one series stay in reading order).
+ * app: 卷号 is the default so that books of one series stay in reading order). Books keep their
+ * plain 标题 field (metadata.title); only the series vocabulary drops it in favour of the sort key.
  */
 val BookSortFields = listOf(
     "series",
@@ -109,13 +110,12 @@ val BookSortFields = listOf(
 /**
  * Series sort tokens, in the order the filter sheet lists them. The keys are the ones Komga's own
  * web UI sends (next-ui/src/types/sort.ts, sortSeries), so the server sorts by exactly what the
- * picker says. The title-ish tokens are distinct: metadata.titleSort is the custom sort key,
- * metadata.title is the (possibly customised) title, and name is the directory name on disk
+ * picker says. Only this series vocabulary drops the plain 标题 field: metadata.titleSort is its
+ * sole title-ish entry (shown as 标题 in the sheet), and name is the directory name on disk
  * ("Directory name" in the web UI).
  */
 val SeriesSortFields = listOf(
     "metadata.titleSort",
-    "metadata.title",
     "name",
     "createdDate",
     "lastModifiedDate",
@@ -191,6 +191,8 @@ private val LegacySeriesSortFields = mapOf(
     "number" to "metadata.titleSort",
     "title" to "metadata.titleSort",
     "titleSort" to "metadata.titleSort",
+    // The removed 标题 entry (metadata.title) now sorts by the sort key it was folded into.
+    "metadata.title" to "metadata.titleSort",
     "releaseDate" to "booksMetadata.releaseDate",
     "metadata.releaseDate" to "booksMetadata.releaseDate",
     "release_date" to "booksMetadata.releaseDate",

@@ -592,6 +592,7 @@ fun AppRoot(
                         onOpenBook = openBook,
                         onOpenReadList = { push(ReadListDetailRoute(it)) },
                         onOpenCollection = { push(CollectionDetailRoute(it)) },
+                        onVisitSeries = visitSeriesOfBook,
                         onReadBook = openReader,
                     )
                 }

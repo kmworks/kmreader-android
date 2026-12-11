@@ -150,6 +150,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions {
+        // AppLog writes to android.util.Log as well as its own file; JVM unit tests exercise the
+        // reorder state and view models that emit those diagnostics.
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 kotlin {

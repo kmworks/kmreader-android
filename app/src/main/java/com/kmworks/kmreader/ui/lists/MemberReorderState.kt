@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.kmworks.kmreader.core.logging.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -29,8 +30,9 @@ import kotlinx.coroutines.launch
 internal fun Modifier.memberDragged(dragging: Boolean, offsetY: Float, displacementY: Float = 0f): Modifier = this
     .zIndex(if (dragging) 1f else 0f)
     .graphicsLayer {
-        // The dragged row follows the finger; its neighbours slide into their new slots.
-        translationY = (if (dragging) offsetY else 0f) + displacementY
+        // The dragged row follows the finger (offsetY already compensates for its slot changes);
+        // its neighbours slide from their old slot into the vacated one.
+        translationY = if (dragging) offsetY else displacementY
         val scale = if (dragging) 1.03f else 1f
         scaleX = scale
         scaleY = scale
@@ -58,8 +60,11 @@ internal class MemberReorderState(
     /** [initial] is the visible order before the drag, [current] the order to commit. */
     private val onCommit: (initial: List<Int>, current: List<Int>) -> Unit,
     private val scope: CoroutineScope? = null,
-    /** Scroll the member list by this many pixels while a drag is held at an edge. */
-    private val onAutoScroll: (Float) -> Unit = {},
+    /**
+     * Scroll the member list while a drag is held at an edge; returns the delta actually consumed.
+     * ScrollState clamps at the ends, and an unconsumed delta must not advance the order.
+     */
+    private val onAutoScroll: (Float) -> Float = { 0f },
 ) {
     /** Member stable ids in display order, or null while nothing is being dragged. */
     var order by mutableStateOf<List<Int>?>(null)
@@ -112,14 +117,16 @@ internal class MemberReorderState(
     private var accumulatedPx by mutableFloatStateOf(0f)
     private var autoScrollJob: Job? = null
 
-    /** Start a drag of the row at [index] over [ids] (the visible members, in their current order). */
-    fun begin(index: Int, ids: List<Int>) {
+    /** Start a drag of the row at [index] over [ids] (the visible members, in their current order).
+     *  [rowHeightPx] is the height of the dragged row: auto-scroll can start before the first gesture
+     *  delta arrives, so the swap threshold must be known up front. */
+    fun begin(index: Int, ids: List<Int>, rowHeightPx: Float = 0f) {
         initial = ids
         current = ids
         order = ids
         dragIndex = index
         startIndex = index
-        rowHeightPx = 0f
+        this.rowHeightPx = rowHeightPx
         draggingId = ids.getOrNull(index)
         accumulatedPx = 0f
         dragOffsetY = 0f
@@ -132,13 +139,7 @@ internal class MemberReorderState(
         autoScrollJob = scope?.launch {
             while (isActive) {
                 val direction = edgeDirection
-                if (direction != 0) {
-                    val delta = direction * AUTO_SCROLL_PX_PER_TICK
-                    onAutoScroll(delta)
-                    // The list scrolls under the finger, so the row has to travel the same distance
-                    // the other way to stay under it.
-                    dragOffsetY += delta
-                }
+                if (direction != 0) autoScroll(direction * AUTO_SCROLL_PX_PER_TICK)
                 delay(AUTO_SCROLL_TICK_MS)
             }
         }
@@ -200,13 +201,31 @@ internal class MemberReorderState(
     }
 
     /**
+     * A frame of edge auto-scroll is a drag like any other: it scrolls the list under the finger and
+     * must also advance [order], [dragIndex] and [displayOffsetY] through [drag]. Doing only the
+     * scroll (plus a bare offset bump) leaves the empty slot at the position where the scroll began,
+     * so a drag that crossed the first screen filled the gap at the first screen's end instead of
+     * under the finger — and releasing there committed nothing, snapping the row back.
+     */
+    fun autoScroll(requested: Float) {
+        if (!dragging || rowHeightPx <= 0f) return
+        val consumed = onAutoScroll(requested)
+        if (consumed != 0f) drag(consumed, rowHeightPx)
+    }
+
+    /**
      * Release: commit the order if it moved, then settle the row back into its slot instead of
      * snapping. [order] and the elevation survive until [finishSettle], so nothing jumps on release.
      */
     fun end() {
         autoScrollJob?.cancel()
         autoScrollJob = null
-        if (dragging && current != initial) onCommit(initial, current)
+        val changed = dragging && current != initial
+        AppLog.i(
+            "Lists",
+            "reorder end changed=$changed from=$startIndex to=$dragIndex members=${current.size}",
+        )
+        if (changed) onCommit(initial, current)
         settling = dragging
         dragging = false
         edgeDirection = 0

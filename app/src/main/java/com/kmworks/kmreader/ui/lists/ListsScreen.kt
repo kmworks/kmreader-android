@@ -68,24 +68,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.compose.ui.graphics.Brush
 import com.kmworks.kmreader.ui.components.LocalCardDisplay
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.data.SampleData.ListEntry
+import com.kmworks.kmreader.ui.components.CardTextOverlay
 import com.kmworks.kmreader.ui.components.CoverArt
+import com.kmworks.kmreader.ui.components.cardOverlayEdge
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.EmptyState
-import com.kmworks.kmreader.ui.components.ContextMenuItem
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
-import com.kmworks.kmreader.ui.components.collectionContextMenuItems
+import com.kmworks.kmreader.ui.components.CardMenuCapabilities
+import com.kmworks.kmreader.ui.components.ListEntryMenuActions
+import com.kmworks.kmreader.ui.components.ListEntryMenuKind
+import com.kmworks.kmreader.ui.components.listEntryCardMenuItems
 import com.kmworks.kmreader.ui.components.LibraryPinSheet
 import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
 import com.kmworks.kmreader.ui.components.PullRefreshBox
-import com.kmworks.kmreader.ui.components.readListContextMenuItems
-import com.kmworks.kmreader.ui.components.smartListContextMenuItems
 import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.LibraryScopeButton
@@ -229,48 +230,47 @@ fun ListsScreen(
     }
 
     menuTarget?.let { (groupTitle, entry) ->
-        val items: List<ContextMenuItem> = when (groupTitle) {
-            groupCollectionsLabel -> collectionContextMenuItems(
-                pinned = entry.pinned,
-                onTogglePin = { viewModel.toggleCollectionPinned(entry) },
-                onEdit = { editTarget = groupTitle to entry },
-                onRefreshCover = {
-                    if (!viewModel.refreshCover(entry.id)) {
-                        coroutineScope.launch { notifyActionFailure(refreshCoverLabel) }
-                    }
-                },
-                onDelete = { deleteTarget = groupTitle to entry },
-            )
-            groupReadListsLabel -> readListContextMenuItems(
-                pinned = entry.pinned,
-                onTogglePin = { viewModel.toggleReadListPinned(entry) },
-                onEdit = { editTarget = groupTitle to entry },
-                onRefreshCover = {
-                    if (!viewModel.refreshCover(entry.id)) {
-                        coroutineScope.launch { notifyActionFailure(refreshCoverLabel) }
-                    }
-                },
-                onShare = {
-                    val url = viewModel.readListWebUrl(entry.id)
-                    if (url != null) {
-                        shareText(context, url)
-                    } else {
-                        coroutineScope.launch { notifyActionFailure(readListShareLabel) }
-                    }
-                },
-                onDelete = { deleteTarget = groupTitle to entry },
-            )
-            else -> smartListContextMenuItems(
-                pinned = entry.pinned,
-                onEdit = { editTarget = groupTitle to entry },
-                onRefreshCover = {
-                    if (!viewModel.refreshCover(entry.id)) {
-                        coroutineScope.launch { notifyActionFailure(refreshCoverLabel) }
-                    }
-                },
-                onDelete = { deleteTarget = groupTitle to entry },
-            )
+        val kind = when (groupTitle) {
+            groupCollectionsLabel -> ListEntryMenuKind.Collection
+            groupReadListsLabel -> ListEntryMenuKind.ReadList
+            else -> ListEntryMenuKind.SmartList
         }
+        // The shared builder owns the capability gating; this page only wires its own actions.
+        val capabilities = CardMenuCapabilities(
+            isLocal = state.isLocal,
+            isAdmin = state.isAdmin && !state.isLocal,
+        )
+        val items = listEntryCardMenuItems(
+            kind = kind,
+            capabilities = capabilities,
+            pinned = entry.pinned,
+            actions = ListEntryMenuActions(
+                onTogglePin = when (kind) {
+                    ListEntryMenuKind.Collection -> ({ viewModel.toggleCollectionPinned(entry) })
+                    ListEntryMenuKind.ReadList -> ({ viewModel.toggleReadListPinned(entry) })
+                    ListEntryMenuKind.SmartList -> null
+                },
+                onEdit = { editTarget = groupTitle to entry },
+                onRefreshCover = {
+                    if (!viewModel.refreshCover(entry.id)) {
+                        coroutineScope.launch { notifyActionFailure(refreshCoverLabel) }
+                    }
+                },
+                onShare = if (kind == ListEntryMenuKind.ReadList) {
+                    {
+                        val url = viewModel.readListWebUrl(entry.id)
+                        if (url != null) {
+                            shareText(context, url)
+                        } else {
+                            coroutineScope.launch { notifyActionFailure(readListShareLabel) }
+                        }
+                    }
+                } else {
+                    null
+                },
+                onDelete = { deleteTarget = groupTitle to entry },
+            ),
+        )
         ContextMenuSheet(items = items, onDismiss = { menuTarget = null })
     }
 
@@ -622,8 +622,10 @@ private fun ListStrip(
 }
 
 /**
- * List entry card: cover + title + count, sharing the grid cards' display options — when the user
- * overlays text on covers, a list entry draws its title on the cover too, never a special layout.
+ * List entry card: cover + title + count. It is the grid card skeleton (see SeriesGridCard) with a
+ * list's own cover and subtitle: the same CoverArt slot, the same CardTextOverlay scrim/typography,
+ * the same titleSmall + bodySmall caption pair and the same cover edge ring. There is no separate
+ * "list card" text design, so text overlay, caption-only and cover-only settings all behave alike.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -636,45 +638,34 @@ internal fun ListEntryCard(
 ) {
     val display = LocalCardDisplay.current
     val textOnCover = !display.coverOnly && display.textOverlay
+    // A smart list is a saved query, not a container: the server never reports how many entries it
+    // holds, so a "%d items" line here would read "0 items" forever. Show what it groups by instead.
+    val secondary = if (entry.smartListTarget != null) {
+        entry.targetLabel.orEmpty()
+    } else {
+        stringResource(R.string.lists_item_count, entry.count)
+    }
     Column(
         modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(CoverAspectRatio),
-        ) {
+        Box {
             CoverArt(
                 title = entry.title,
                 hue = entry.hue,
                 stableId = entry.id,
-                modifier = Modifier.matchParentSize(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(CoverAspectRatio),
                 followThumbnailPreference = true,
+                edge = !textOnCover,
             )
             if (textOnCover) {
-                // Same overlay treatment as SeriesGridCard: scrim, then the text on top of the cover.
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
-                            ),
-                        ),
+                CardTextOverlay(
+                    title = entry.title,
+                    subtitle = secondary.ifEmpty { null },
+                    modifier = Modifier.matchParentSize(),
                 )
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp),
-                ) {
-                    Text(
-                        text = entry.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Box(Modifier.matchParentSize().cardOverlayEdge())
             }
             if (entry.pinned) {
                 Icon(
@@ -688,31 +679,23 @@ internal fun ListEntryCard(
                 )
             }
         }
-        if (!textOnCover && !display.coverOnly) {
-            Spacer(Modifier.height(6.dp))
+        if (!display.coverOnly && !display.textOverlay) {
             Text(
                 text = entry.title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp),
             )
-        }
-        // A smart list is a saved query, not a container: the server never reports how many
-        // entries it holds, so a "%d items" line here would read "0 items" forever. Show what
-        // the list groups by instead; its own page carries the item counts and timestamps.
-        val secondary = if (entry.smartListTarget != null) {
-            entry.targetLabel.orEmpty()
-        } else {
-            stringResource(R.string.lists_item_count, entry.count)
-        }
-        if (secondary.isNotEmpty()) {
-            Text(
-                text = secondary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (secondary.isNotEmpty()) {
+                Text(
+                    text = secondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

@@ -35,9 +35,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.filled.Checklist
 import com.kmworks.kmreader.ui.components.rememberBrowseFilterSuggestions
 import com.kmworks.kmreader.ui.components.resolveLibraryScopeIds
 import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
@@ -46,11 +43,8 @@ import com.kmworks.kmreader.ui.components.browseChipShape
 import com.kmworks.kmreader.ui.components.browseFilterChipColors
 import com.kmworks.kmreader.ui.components.BrowseSortChip
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -80,7 +74,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -90,17 +83,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.combinedClickable
 import com.kmworks.kmreader.ui.components.CoverArt
-import com.kmworks.kmreader.ui.components.collectionContextMenuItems
-import com.kmworks.kmreader.ui.components.readListContextMenuItems
 import com.kmworks.kmreader.ui.lists.CollectionEditSheet
 import com.kmworks.kmreader.ui.lists.ReadListEditSheet
 import com.kmworks.kmreader.ui.lists.ListEntryCard
 import com.kmworks.kmreader.ui.lists.ListSelection
-import com.kmworks.kmreader.ui.components.seriesContextMenuItems
 import com.kmworks.kmreader.ui.lists.AddToListSheet
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.RadioButtonUnchecked
-import androidx.compose.material.icons.outlined.PlaylistAdd
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.data.BrowseContentType
@@ -115,7 +102,6 @@ import com.kmworks.kmreader.ui.components.activeFilterLabels
 import com.kmworks.kmreader.ui.components.ActiveFilterChipsRow
 import com.kmworks.kmreader.ui.components.BookListRow
 import com.kmworks.kmreader.ui.components.BrowseLayout
-import com.kmworks.kmreader.ui.components.ContextMenuItem
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
 import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
@@ -135,6 +121,19 @@ import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.libraryScopeLabel
 import com.kmworks.kmreader.ui.components.deviceBrowseLayoutDefault
 import com.kmworks.kmreader.ui.components.rememberPersistentBrowseLayout
+import com.kmworks.kmreader.ui.components.BookCardMenuActions
+import com.kmworks.kmreader.ui.components.CardMenuCapabilities
+import com.kmworks.kmreader.ui.components.SeriesCardMenuActions
+import com.kmworks.kmreader.ui.components.bookCardMenuItems
+import com.kmworks.kmreader.ui.components.seriesCardMenuItems
+import com.kmworks.kmreader.ui.components.ListEntryMenuActions
+import com.kmworks.kmreader.ui.components.ListEntryMenuKind
+import com.kmworks.kmreader.ui.components.listEntryCardMenuItems
+import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
+import com.kmworks.kmreader.ui.detail.BookEditSheet
+import com.kmworks.kmreader.ui.detail.SeriesEditSheet
+import com.kmworks.kmreader.ui.util.shareText
+import androidx.compose.ui.platform.LocalContext
 
 /** Search tab: search field + scope chips + grouped results. Mirrors the KMReader browse (search role) tab. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -144,13 +143,20 @@ fun BrowseScreen(
     onOpenBook: (Book) -> Unit = {},
     onOpenReadList: (Int) -> Unit = {},
     onOpenCollection: (Int) -> Unit = {},
+    onVisitSeries: (Book) -> Unit = {},
     onReadBook: (Book, incognito: Boolean) -> Unit = { _, _ -> },
     viewModel: BrowseViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // One capability set for every card menu on this page; the shared builders own the gating.
+    val cardCapabilities = CardMenuCapabilities(
+        isLocal = state.isLocal,
+        isAdmin = state.isAdmin && !state.isLocal,
+    )
     DisposableEffect(viewModel) {
         onDispose { viewModel.resetBrowseOptions() }
     }
+    val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     // rememberSaveable so the scope chip survives leaving the tab (see LibraryScreen's contentType).
     var scope by rememberSaveable { mutableStateOf(SearchScope.All) }
@@ -160,10 +166,16 @@ fun BrowseScreen(
     var showPinSheet by remember { mutableStateOf(false) }
     var menuBook by remember { mutableStateOf<Book?>(null) }
     var menuSeries by remember { mutableStateOf<Series?>(null) }
+    var editSeriesTarget by remember { mutableStateOf<Series?>(null) }
+    var editBookTarget by remember { mutableStateOf<Book?>(null) }
+    var deleteSeriesTarget by remember { mutableStateOf<Series?>(null) }
+    var deleteBookTarget by remember { mutableStateOf<Book?>(null) }
     var addTarget by remember { mutableStateOf<Series?>(null) }
     var addBookTarget by remember { mutableStateOf<Book?>(null) }
+    var addSeriesReadListTarget by remember { mutableStateOf<Series?>(null) }
     var menuEntry by remember { mutableStateOf<Pair<SearchScope, SampleData.ListEntry>?>(null) }
     var editEntry by remember { mutableStateOf<Pair<SearchScope, SampleData.ListEntry>?>(null) }
+    var deleteEntry by remember { mutableStateOf<Pair<SearchScope, SampleData.ListEntry>?>(null) }
     // Results grid layout (list/grid/large grid, persisted per page, mirroring iOS per-page layout memory):
     // large grid on tablets, the normal grid on phones
     val (resultsLayout, setResultsLayout) = rememberPersistentBrowseLayout(
@@ -305,6 +317,8 @@ fun BrowseScreen(
                 onLoadMoreKind = viewModel::loadMoreKind,
                 onReadBook = { book -> onReadBook(book, false) },
                 onBookLongClick = { menuBook = it },
+                onSeriesLongClick = { menuSeries = it },
+                onEntryLongClick = { entryScope, entry -> menuEntry = entryScope to entry },
             )
 
             if (showFilterSheet && filtersEnabled) {
@@ -405,76 +419,54 @@ fun BrowseScreen(
             },
         )
     }
-    // Book long-press menu (mirrors the read group of iOS BookContextMenu: Read/Peek/View Details)
+    // Book and series cards use exactly the same capability-gated menu specification as the
+    // dashboard, library and detail pages: no per-tab copy of the action list.
     menuBook?.let { book ->
         ContextMenuSheet(
-            items = listOf(
-                ContextMenuItem(
-                    stringResource(R.string.book_read),
-                    Icons.AutoMirrored.Outlined.MenuBook,
-                    onClick = { onReadBook(book, false) },
-                ),
-                ContextMenuItem(
-                    stringResource(R.string.book_peek),
-                    Icons.Outlined.Visibility,
-                    onClick = { onReadBook(book, true) },
-                ),
-                ContextMenuItem(
-                    stringResource(R.string.book_view_details),
-                    Icons.Outlined.Info,
-                    onClick = { onOpenBook(book) },
-                ),
-                if (book.progress != 1f) {
-                    ContextMenuItem(
-                        stringResource(R.string.menu_mark_read),
-                        Icons.Outlined.CheckCircle,
-                        onClick = {
-                            viewModel.markBookRead(book, true)
-                            menuBook = null
-                        },
-                    )
-                } else {
-                    ContextMenuItem(
-                        stringResource(R.string.menu_mark_unread),
-                        Icons.Outlined.RadioButtonUnchecked,
-                        onClick = {
-                            viewModel.markBookRead(book, false)
-                            menuBook = null
-                        },
-                    )
-                },
-                ContextMenuItem(
-                    stringResource(R.string.menu_add_to_read_list),
-                    Icons.Outlined.PlaylistAdd,
-                    onClick = {
-                        addBookTarget = book
-                        menuBook = null
-                    },
+            items = bookCardMenuItems(
+                capabilities = cardCapabilities,
+                hasStarted = book.progress != null,
+                completed = book.progress == 1f,
+                oneshot = book.oneshot,
+                actions = BookCardMenuActions(
+                    onOpenSeries = { onVisitSeries(book) },
+                    onRead = { onReadBook(book, false) },
+                    onReadIncognito = { onReadBook(book, true) },
+                    onOpenDetails = { onOpenBook(book) },
+                    onMarkRead = { viewModel.markBookRead(book, true) },
+                    onMarkUnread = { viewModel.markBookRead(book, false) },
+                    onDownload = { viewModel.downloadBook(book) },
+                    onAddToReadList = { addBookTarget = book },
+                    onEdit = { editBookTarget = book },
+                    onAnalyze = { viewModel.analyzeBook(book) },
+                    onRefresh = { viewModel.refreshBookMetadata(book) },
+                    onRefreshCover = { viewModel.refreshCover(book.id) },
+                    onShare = { viewModel.bookWebUrl(book)?.let { shareText(context, it) } },
+                    onDelete = { deleteBookTarget = book },
                 ),
             ),
             onDismiss = { menuBook = null },
         )
     }
-    // Series cards get the same long-press treatment as books: read state and add-to-list.
     menuSeries?.let { series ->
         ContextMenuSheet(
-            items = seriesContextMenuItems(
-                pinned = false,
+            items = seriesCardMenuItems(
+                capabilities = cardCapabilities,
                 hasStarted = series.progress != null,
                 completed = series.progress == 1f,
-                downloaded = false,
-                onMarkRead = {
-                    viewModel.markSeriesRead(series, true)
-                    menuSeries = null
-                },
-                onMarkUnread = {
-                    viewModel.markSeriesRead(series, false)
-                    menuSeries = null
-                },
-                onAddToCollection = {
-                    addTarget = series
-                    menuSeries = null
-                },
+                actions = SeriesCardMenuActions(
+                    onMarkRead = { viewModel.markSeriesRead(series, true) },
+                    onMarkUnread = { viewModel.markSeriesRead(series, false) },
+                    onDownload = { viewModel.downloadSeries(series) },
+                    onAddToCollection = { addTarget = series },
+                    onAddToReadList = { addSeriesReadListTarget = series },
+                    onEdit = { editSeriesTarget = series },
+                    onAnalyze = { viewModel.analyzeSeries(series) },
+                    onRefresh = { viewModel.refreshSeriesMetadata(series) },
+                    onRefreshCover = { viewModel.refreshCover(series.id) },
+                    onShare = { viewModel.seriesWebUrl(series)?.let { shareText(context, it) } },
+                    onDelete = { deleteSeriesTarget = series },
+                ),
             ),
             onDismiss = { menuSeries = null },
         )
@@ -505,36 +497,97 @@ fun BrowseScreen(
             onDismiss = { addBookTarget = null },
         )
     }
+    addSeriesReadListTarget?.let { series ->
+        LaunchedEffect(series) { viewModel.ensureListTargets() }
+        val targets = viewModel.listTargets.collectAsStateWithLifecycle().value
+        AddToListSheet(
+            collections = emptyList(),
+            readLists = targets?.second.orEmpty(),
+            selection = ListSelection(seriesIds = listOf(series.id)),
+            onSelect = { entry ->
+                viewModel.addSeriesToReadList(entry, series)
+                addSeriesReadListTarget = null
+            },
+            onDismiss = { addSeriesReadListTarget = null },
+        )
+    }
+    // Metadata edit sheets and delete confirmations use the same components as the library/detail pages.
+    editSeriesTarget?.let { series ->
+        SeriesEditSheet(
+            series = series,
+            loadValues = { viewModel.seriesEditValues(series.id) },
+            onSave = { body ->
+                viewModel.saveSeriesMetadata(series.id, body) { ok -> if (ok) editSeriesTarget = null }
+            },
+            onDismiss = { editSeriesTarget = null },
+        )
+    }
+    editBookTarget?.let { book ->
+        BookEditSheet(
+            book = book,
+            meta = null,
+            loadMeta = { viewModel.bookMetadata(book.id) },
+            onSave = { draft ->
+                viewModel.saveBookMetadata(book.id, book.title, draft) { ok -> if (ok) editBookTarget = null }
+            },
+            onDismiss = { editBookTarget = null },
+        )
+    }
+    deleteSeriesTarget?.let { series ->
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.series_delete_files_title),
+            message = stringResource(R.string.series_delete_files_message, series.title),
+            onConfirm = { viewModel.deleteSeries(series) { deleteSeriesTarget = null } },
+            onDismiss = { deleteSeriesTarget = null },
+        )
+    }
+    deleteBookTarget?.let { book ->
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.book_delete_files_title),
+            message = stringResource(R.string.book_delete_files_message, book.title),
+            onConfirm = { viewModel.deleteBook(book) { deleteBookTarget = null } },
+            onDismiss = { deleteBookTarget = null },
+        )
+    }
 
-    // Long-press on a collection/read list result: pin, or open the same editor the Lists tab uses.
+    // Long-press on a collection/read list result uses the same menu spec as the Lists tab.
     menuEntry?.let { (entryScope, entry) ->
         ContextMenuSheet(
-            items = if (entryScope == SearchScope.Collections) {
-                collectionContextMenuItems(
-                    pinned = entry.pinned,
-                    onTogglePin = {
-                        viewModel.togglePinned(entryScope, entry)
-                        menuEntry = null
+            items = listEntryCardMenuItems(
+                kind = if (entryScope == SearchScope.Collections) {
+                    ListEntryMenuKind.Collection
+                } else {
+                    ListEntryMenuKind.ReadList
+                },
+                capabilities = cardCapabilities,
+                pinned = entry.pinned,
+                actions = ListEntryMenuActions(
+                    onTogglePin = { viewModel.togglePinned(entryScope, entry) },
+                    onEdit = { editEntry = entryScope to entry },
+                    onRefreshCover = { viewModel.refreshCover(entry.id) },
+                    onShare = if (entryScope == SearchScope.ReadLists) {
+                        { viewModel.readListWebUrl(entry)?.let { shareText(context, it) } }
+                    } else {
+                        null
                     },
-                    onEdit = {
-                        editEntry = entryScope to entry
-                        menuEntry = null
-                    },
-                )
-            } else {
-                readListContextMenuItems(
-                    pinned = entry.pinned,
-                    onTogglePin = {
-                        viewModel.togglePinned(entryScope, entry)
-                        menuEntry = null
-                    },
-                    onEdit = {
-                        editEntry = entryScope to entry
-                        menuEntry = null
-                    },
-                )
-            },
+                    onDelete = { deleteEntry = entryScope to entry },
+                ),
+            ),
             onDismiss = { menuEntry = null },
+        )
+    }
+    deleteEntry?.let { (entryScope, entry) ->
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.lists_delete_item_title, stringResource(entryScope.labelRes)),
+            message = stringResource(R.string.lists_delete_item_message, entry.title),
+            onConfirm = {
+                if (entryScope == SearchScope.Collections) {
+                    viewModel.deleteCollection(entry) { deleteEntry = null }
+                } else {
+                    viewModel.deleteReadList(entry) { deleteEntry = null }
+                }
+            },
+            onDismiss = { deleteEntry = null },
         )
     }
     editEntry?.let { (entryScope, entry) ->
@@ -766,12 +819,17 @@ private fun SearchResults(
                     items(
                         state.collections,
                         key = { "collection-${it.id}" },
-                        span = { GridItemSpan(maxLineSpan) },
+                        span = if (layout == BrowseLayout.List) {
+                            { GridItemSpan(maxLineSpan) }
+                        } else {
+                            // A full-line span would stretch the cover to the screen's width; the
+                            // adaptive cell is the same width the Lists tab draws its cards at.
+                            null
+                        },
                     ) { entry ->
                         if (layout == BrowseLayout.List) {
                             SearchListRow(
                                 entry = entry,
-                                icon = Icons.Filled.CollectionsBookmark,
                                 onClick = { onOpenCollection(entry.id) },
                                 onLongClick = { onEntryLongClick(SearchScope.Collections, entry) },
                             )
@@ -792,13 +850,26 @@ private fun SearchResults(
                     items(
                         state.readLists,
                         key = { "readlist-${it.id}" },
-                        span = { GridItemSpan(maxLineSpan) },
+                        span = if (layout == BrowseLayout.List) {
+                            { GridItemSpan(maxLineSpan) }
+                        } else {
+                            null
+                        },
                     ) { entry ->
-                        SearchListRow(
-                            entry = entry,
-                            icon = Icons.AutoMirrored.Filled.PlaylistPlay,
-                            onClick = { onOpenReadList(entry.id) },
-                        )
+                        if (layout == BrowseLayout.List) {
+                            SearchListRow(
+                                entry = entry,
+                                onClick = { onOpenReadList(entry.id) },
+                                onLongClick = { onEntryLongClick(SearchScope.ReadLists, entry) },
+                            )
+                        } else {
+                            ListEntryCard(
+                                entry = entry,
+                                onClick = { onOpenReadList(entry.id) },
+                                onLongClick = { onEntryLongClick(SearchScope.ReadLists, entry) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }
@@ -1206,7 +1277,6 @@ private fun SearchHint(text: String) {
 @Composable
 private fun SearchListRow(
     entry: SampleData.ListEntry,
-    icon: ImageVector,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {

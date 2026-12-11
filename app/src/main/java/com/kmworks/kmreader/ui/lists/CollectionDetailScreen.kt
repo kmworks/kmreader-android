@@ -42,6 +42,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -158,7 +159,7 @@ fun CollectionDetailScreen(
         MemberReorderState(
             onCommit = { original, reordered -> viewModel.reorderSeries(reordered, original) },
             scope = reorderScope,
-            onAutoScroll = { delta -> activeScrollState?.dispatchRawDelta(delta) },
+            onAutoScroll = { delta -> activeScrollState?.dispatchRawDelta(delta) ?: 0f },
         )
     }
     // Same declaration as Komga: an unordered collection is sorted by title, so dragging it would
@@ -868,16 +869,20 @@ private fun SeriesContent(
             val ordered = reorder?.order?.mapNotNull { byId[it] } ?: series
             Column {
                 ordered.forEachIndexed { index, item ->
-                    SeriesListRow(
-                        series = item,
-                        selected = if (selecting) item.id in selected else null,
-                        onClick = {
-                            if (selecting) onToggleSelect(item.id) else onOpenSeries(item)
-                        },
-                        reorder = reorder,
-                        index = index,
-                        ids = series.map { it.id },
-                    )
+                    // Keyed by the member, not by the slot: a swap must keep each row's own
+                    // displacement animation so its neighbours visibly slide into the free space.
+                    key(item.id) {
+                        SeriesListRow(
+                            series = item,
+                            selected = if (selecting) item.id in selected else null,
+                            onClick = {
+                                if (selecting) onToggleSelect(item.id) else onOpenSeries(item)
+                            },
+                            reorder = reorder,
+                            index = index,
+                            ids = series.map { it.id },
+                        )
+                    }
                 }
             }
         }
@@ -1001,7 +1006,7 @@ private fun SeriesListRow(
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                reorder.begin(index, ids)
+                                reorder.begin(index, ids, rowHeightPx)
                             },
                             onDrag = { change, amount ->
                                 change.consume()
@@ -1021,8 +1026,8 @@ private fun SeriesListRow(
 private fun sortCollectionSeries(series: List<Series>, options: BrowseOptions): List<Series> {
     // Tokens come from SeriesSortFields in data/BrowseFilter.kt. A collection is sorted locally (the
     // list comes straight from the collection endpoint), so only the fields the Series model carries
-    // can take effect here: title, release year and book count. The pre-Komga tokens stay matched so
-    // presets saved by older builds still sort.
+    // can take effect here: title, release year and book count. The pre-Komga and removed series
+    // plain-title tokens stay matched so presets saved by older builds still sort.
     val sorted = when (options.sortField) {
         "metadata.titleSort", "metadata.title", "title" -> series.sortedBy { it.title }
         "booksMetadata.releaseDate", "releaseDate" -> series.sortedBy { it.releaseYear ?: 0 }

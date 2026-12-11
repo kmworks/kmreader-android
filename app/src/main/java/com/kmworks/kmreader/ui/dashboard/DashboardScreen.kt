@@ -66,9 +66,12 @@ import com.kmworks.kmreader.ui.components.LocalNavOverlaySpace
 import com.kmworks.kmreader.ui.components.PullRefreshBox
 import com.kmworks.kmreader.ui.components.SectionHeader
 import com.kmworks.kmreader.ui.components.SeriesGridCard
-import com.kmworks.kmreader.ui.components.bookContextMenuItems
+import com.kmworks.kmreader.ui.components.BookCardMenuActions
+import com.kmworks.kmreader.ui.components.CardMenuCapabilities
+import com.kmworks.kmreader.ui.components.SeriesCardMenuActions
+import com.kmworks.kmreader.ui.components.bookCardMenuItems
 import com.kmworks.kmreader.ui.components.libraryScopeLabel
-import com.kmworks.kmreader.ui.components.seriesContextMenuItems
+import com.kmworks.kmreader.ui.components.seriesCardMenuItems
 import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.LibraryScopeButton
@@ -102,6 +105,12 @@ fun DashboardScreen(
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    // One capability set for every card menu on this page; the shared builders own the gating.
+    val cardCapabilities = CardMenuCapabilities(
+        isLocal = state.isLocal,
+        isAdmin = state.isAdmin,
+        komfAvailable = state.komfAvailable,
+    )
     val komfState by komfViewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -294,86 +303,68 @@ fun DashboardScreen(
     // Long-press menus: series / book (the book one includes a "Go to Series" navigation, aligned with the original BookContextMenu)
     seriesMenuTarget?.let { series ->
         ContextMenuSheet(
-            items = seriesContextMenuItems(
-                pinned = false,
+            items = seriesCardMenuItems(
+                capabilities = cardCapabilities,
                 hasStarted = series.progress != null,
                 completed = series.unreadCount == 0,
-                downloaded = false,
-                onMarkRead = { viewModel.markSeriesRead(series, true) },
-                onMarkUnread = { viewModel.markSeriesRead(series, false) },
-                onDownload = if (state.isLocal) null else ({ viewModel.downloadSeries(series.id) }),
-                // A local catalog is the user's own: list membership needs no server role.
-                onAddToCollection = if (state.isAdmin || state.isLocal) {
-                    {
+                actions = SeriesCardMenuActions(
+                    onMarkRead = { viewModel.markSeriesRead(series, true) },
+                    onMarkUnread = { viewModel.markSeriesRead(series, false) },
+                    onDownload = { viewModel.downloadSeries(series.id) },
+                    onAddToCollection = {
                         addTarget = series
                         addToCollectionOpen = true
-                    }
-                } else {
-                    null
-                },
-                onAddToReadList = if (state.isAdmin || state.isLocal) {
-                    {
+                    },
+                    onAddToReadList = {
                         addTarget = series
                         addToReadListOpen = true
-                    }
-                } else {
-                    null
-                },
-                onEdit = if (state.isAdmin) ({ editSeries = series }) else null,
-                onAnalyze = if (state.isAdmin) ({ viewModel.analyzeSeries(series.id) {} }) else null,
-                onRefresh = if (state.isAdmin) ({ viewModel.refreshSeriesMetadata(series.id) {} }) else null,
-                onKomfIdentify = if (state.komfAvailable) {
-                    {
+                    },
+                    onEdit = { editSeries = series },
+                    onAnalyze = { viewModel.analyzeSeries(series.id) {} },
+                    onRefresh = { viewModel.refreshSeriesMetadata(series.id) {} },
+                    onKomfIdentify = {
                         komfViewModel.prepare(series.id) { viewModel.refresh() }
                         komfIdentifyTarget = series
-                    }
-                } else {
-                    null
-                },
-                onKomfMatch = if (state.komfAvailable) {
-                    { komfViewModel.komfMatch(series.id) { viewModel.refresh() } }
-                } else {
-                    null
-                },
-                onKomfReset = if (state.komfAvailable) ({ komfResetTarget = series }) else null,
-                onRefreshCover = { viewModel.refreshCover(series.id) },
-                onShare = {
-                    viewModel.seriesWebUrl(series.id)?.let { url -> shareText(context, url) }
-                },
-                onDelete = { deleteSeriesTarget = series },
+                    },
+                    onKomfMatch = { komfViewModel.komfMatch(series.id) { viewModel.refresh() } },
+                    onKomfReset = { komfResetTarget = series },
+                    onRefreshCover = { viewModel.refreshCover(series.id) },
+                    onShare = {
+                        viewModel.seriesWebUrl(series.id)?.let { url -> shareText(context, url) }
+                    },
+                    onDelete = { deleteSeriesTarget = series },
+                ),
             ),
             onDismiss = { seriesMenuTarget = null },
         )
     }
     bookMenuTarget?.let { book ->
         ContextMenuSheet(
-            items = bookContextMenuItems(
+            items = bookCardMenuItems(
+                capabilities = cardCapabilities,
                 hasStarted = book.progress != null,
                 completed = book.progress == 1f,
-                downloaded = false,
                 oneshot = book.oneshot,
-                onOpenSeries = { onVisitSeries(book) },
-                onRead = { onReadBook(book, false) },
-                onReadIncognito = { onReadBook(book, true) },
-                onOpenDetails = { onOpenBook(book) },
-                onMarkRead = { viewModel.markBookRead(book, true) },
-                onMarkUnread = { viewModel.markBookRead(book, false) },
-                onDownload = if (state.isLocal) null else ({ viewModel.downloadBook(book) }),
-                onAddToReadList = if (state.isAdmin || state.isLocal) {
-                    {
+                actions = BookCardMenuActions(
+                    onOpenSeries = { onVisitSeries(book) },
+                    onRead = { onReadBook(book, false) },
+                    onReadIncognito = { onReadBook(book, true) },
+                    onOpenDetails = { onOpenBook(book) },
+                    onMarkRead = { viewModel.markBookRead(book, true) },
+                    onMarkUnread = { viewModel.markBookRead(book, false) },
+                    onDownload = { viewModel.downloadBook(book) },
+                    onAddToReadList = {
                         addTarget = book
                         addToReadListOpen = true
-                    }
-                } else {
-                    null
-                },
-                onEdit = if (state.isAdmin) ({ editBook = book }) else null,
-                onAnalyze = if (state.isAdmin) ({ viewModel.analyzeBook(book.id) {} }) else null,
-                onRefresh = if (state.isAdmin || state.isLocal) ({ viewModel.refreshBookMetadata(book.id) {} }) else null,
-                onShare = {
-                    viewModel.bookWebUrl(book.id)?.let { url -> shareText(context, url) }
-                },
-                onDelete = { deleteBookTarget = book },
+                    },
+                    onEdit = { editBook = book },
+                    onAnalyze = { viewModel.analyzeBook(book.id) {} },
+                    onRefresh = { viewModel.refreshBookMetadata(book.id) {} },
+                    onShare = {
+                        viewModel.bookWebUrl(book.id)?.let { url -> shareText(context, url) }
+                    },
+                    onDelete = { deleteBookTarget = book },
+                ),
             ),
             onDismiss = { bookMenuTarget = null },
         )
