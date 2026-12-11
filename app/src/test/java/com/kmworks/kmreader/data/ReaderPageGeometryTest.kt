@@ -1,0 +1,151 @@
+package com.kmworks.kmreader.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Geometry fallback contract (webui's `isLandscape` / `measuredDims`): only the effective aspect
+ * ratio decides a spread, server metadata wins, and a measured ratio regenerates the same cells
+ * the app already generates for a Komga book with `analyze_dimensions` on.
+ */
+class ReaderPageGeometryTest {
+
+    private fun page(
+        number: Int,
+        width: Int = 0,
+        height: Int = 0,
+        measuredRatio: Float? = null,
+    ) = ReaderPage(
+        id = number,
+        number = number,
+        width = width,
+        height = height,
+        measuredRatio = measuredRatio,
+    )
+
+    private fun cells(
+        pages: List<ReaderPage>,
+        splitWidePages: Boolean = false,
+    ): List<ReaderViewItem> = ReaderViewItemGenerator.generate(
+        pages = pages,
+        noCover = true,
+        allowDualPairs = true,
+        forceDualPairs = true,
+        splitWidePages = splitWidePages,
+    )
+
+    @Test
+    fun `unknown and square pages are not wide`() {
+        assertNull(page(1).aspectRatio)
+        assertFalse(page(1).isLandscape)
+        assertFalse(page(2, width = 1000, height = 1000).isLandscape)
+        assertFalse(page(3, measuredRatio = 1f).isLandscape)
+        assertFalse(page(4, measuredRatio = 2f / 3f).isLandscape)
+    }
+
+    @Test
+    fun `server dimensions win over a measured ratio`() {
+        val portrait = page(1, width = 800, height = 1200, measuredRatio = 2f)
+        assertEquals(800f / 1200f, portrait.aspectRatio!!, 0.0001f)
+        assertFalse(portrait.isLandscape)
+        val wide = page(2, width = 2400, height = 1200, measuredRatio = 0.5f)
+        assertTrue(wide.isLandscape)
+    }
+
+    @Test
+    fun `measured ratio turns a dimensionless page into a spread`() {
+        val wide = page(1, measuredRatio = 2f)
+        assertTrue(wide.isLandscape)
+        val portrait = page(2, measuredRatio = 0.7f)
+        assertFalse(portrait.isLandscape)
+    }
+
+    @Test
+    fun `a measured spread stops pairing with its neighbour`() {
+        val before = cells(listOf(page(1), page(2), page(3)))
+        assertEquals(
+            listOf(listOf(1, 2), listOf(3)),
+            before.map { it.pages },
+        )
+        val after = cells(listOf(page(1), page(2, measuredRatio = 2f), page(3)))
+        assertEquals(
+            listOf(listOf(1), listOf(2), listOf(3)),
+            after.map { it.pages },
+        )
+        assertTrue(after[1] is ReaderViewItem.Single)
+    }
+
+    @Test
+    fun `a measured spread splits into two halves under split wide pages`() {
+        val before = cells(listOf(page(1), page(2), page(3)), splitWidePages = true)
+        assertEquals(listOf(listOf(1, 2), listOf(3)), before.map { it.pages })
+        val after = cells(
+            listOf(page(1), page(2, measuredRatio = 2f), page(3)),
+            splitWidePages = true,
+        )
+        assertEquals(
+            listOf(listOf(1), listOf(2), listOf(2), listOf(3)),
+            after.map { it.pages },
+        )
+        assertEquals(false, (after[1] as ReaderViewItem.Half).secondHalf)
+        assertEquals(true, (after[2] as ReaderViewItem.Half).secondHalf)
+    }
+
+    @Test
+    fun `anchor keeps the page when cells regenerate`() {
+        val before = cells(listOf(page(1), page(2), page(3), page(4))) + ReaderViewItem.End
+        val after = cells(listOf(page(1), page(2, measuredRatio = 2f), page(3), page(4))) +
+            ReaderViewItem.End
+        // The old cell 0 was Dual(1,2); after the measurement it becomes Single(1), still index 0.
+        assertEquals(0, ReaderViewItemAnchor.indexOf(after, before[0]))
+        // The old cell 1 was Dual(3,4); the new cell 2 is the one holding page 3.
+        assertEquals(2, ReaderViewItemAnchor.indexOf(after, before[1]))
+        assertEquals(after.lastIndex, ReaderViewItemAnchor.indexOf(after, ReaderViewItem.End))
+    }
+
+    @Test
+    fun `fallback only accepts a finite positive ratio for a dimensionless page`() {
+        val pages = listOf(page(1), page(2, width = 800, height = 1200))
+        assertEquals(2f, PageDimensionFallback.accept(pages, 1, 2f, emptyMap()))
+        assertNull(PageDimensionFallback.accept(pages, 1, Float.NaN, emptyMap()))
+        assertNull(PageDimensionFallback.accept(pages, 1, Float.POSITIVE_INFINITY, emptyMap()))
+        assertNull(PageDimensionFallback.accept(pages, 1, 0f, emptyMap()))
+        assertNull(PageDimensionFallback.accept(pages, 1, -2f, emptyMap()))
+        // Server dimensions and a page that is not in this book's list are both out of scope.
+        assertNull(PageDimensionFallback.accept(pages, 2, 2f, emptyMap()))
+        assertNull(PageDimensionFallback.accept(pages, 9, 2f, emptyMap()))
+        // A previous measurement wins; clearing the map on a book change reopens the page.
+        assertNull(PageDimensionFallback.accept(pages, 1, 2f, mapOf(1 to 0.7f)))
+        assertEquals(0.7f, PageDimensionFallback.accept(pages, 1, 0.7f, emptyMap()))
+    }
+
+    @Test
+    fun `fallback merge keeps the list instance when nothing applies`() {
+        val pages = listOf(page(1), page(2, width = 800, height = 1200))
+        assertTrue(PageDimensionFallback.merge(pages, 2, 2f) === pages)
+        assertTrue(PageDimensionFallback.merge(pages, 9, 2f) === pages)
+        val merged = PageDimensionFallback.merge(pages, 1, 2f)
+        assertEquals(2f, merged[0].measuredRatio!!, 0.0001f)
+        assertTrue(merged[0].isLandscape)
+        assertTrue(merged[1] === pages[1])
+        assertTrue(PageDimensionFallback.merge(merged, 1, 0.7f) === merged)
+    }
+
+    @Test
+    fun `anchor keeps the side of a split spread`() {
+        val before = cells(
+            listOf(page(1), page(2, measuredRatio = 2f), page(3)),
+            splitWidePages = true,
+        ) + ReaderViewItem.End
+        val withPreviousEnd = listOf(ReaderViewItem.PreviousEnd) + before
+        assertEquals(2, ReaderViewItemAnchor.indexOf(withPreviousEnd, before[1]))
+        assertEquals(3, ReaderViewItemAnchor.indexOf(withPreviousEnd, before[2]))
+        assertEquals(0, ReaderViewItemAnchor.indexOf(withPreviousEnd, ReaderViewItem.PreviousEnd))
+        // A spread that is no longer split falls back to the first cell holding that page.
+        val unsplit = cells(listOf(page(1), page(2, measuredRatio = 2f), page(3)))
+        assertEquals(1, ReaderViewItemAnchor.indexOf(unsplit, before[2]))
+    }
+}

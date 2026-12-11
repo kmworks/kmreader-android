@@ -54,13 +54,27 @@ class LocalPageProvider @Inject constructor(
         dao.fileForBook(bookId)?.let(sources::resolve)
     }
 
-    /** Page list of a local book. Dimensions are unknown until a page is decoded (null = portrait). */
+    /**
+     * Page list of a local book. The catalog has no dimensions: the reader measures the derived
+     * page headers on demand ([aspectRatio]) and fills the gap through `ReaderViewModel.reportDims`.
+     * Deriving every page here would stall the first frame of a large shelf, so this stays a cheap
+     * projection (the same rule as [existingCoverFile]).
+     */
     suspend fun pages(bookId: String): List<PageDto> {
         val book = dao.book(bookId) ?: return emptyList()
         if (book.pageCount <= 0) return emptyList()
         return (1..book.pageCount).map { number ->
             PageDto(number = number, mediaType = book.mediaType)
         }
+    }
+
+    /**
+     * Aspect ratio (width / height) of a derived page file, read from its header only — no decode.
+     * Formats `BitmapFactory` cannot inspect answer null; the reader's decoded-painter measurement
+     * is the fallback for those. Applies to downloaded page files just as much as to local ones.
+     */
+    fun aspectRatio(file: File): Float? = imageSize(file)?.let { (width, height) ->
+        width.toFloat() / height.toFloat()
     }
 
     /**

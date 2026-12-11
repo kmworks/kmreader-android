@@ -6,14 +6,27 @@ package com.kmworks.kmreader.data
  *
  * How the original decides a wide (spread) page: `height > width` is portrait, otherwise landscape /
  * spread (KMReader/Features/Reader/Models/Divina/ReaderViewItemGenerator.swift).
+ *
+ * [measuredRatio] is the fallback when the server left the dimensions null (On My Device books,
+ * offline downloads, or a Komga library with `analyze_dimensions` off). It mirrors the webui's
+ * `measuredDims`: only the ratio is kept, never a stand-in for pixel dimensions, because a decoded
+ * page may have been border-cropped or upscaled. Server metadata always wins.
  */
 data class ReaderPage(
     val id: Int,
     val number: Int,
     val width: Int,
     val height: Int,
+    /** Width / height measured from the image header or the decoded painter; null until measured. */
+    val measuredRatio: Float? = null,
 ) {
-    val isLandscape: Boolean get() = width > height
+    /** Effective width / height; null when neither the server nor a measurement knows the geometry. */
+    val aspectRatio: Float? get() = when {
+        width > 0 && height > 0 -> width.toFloat() / height.toFloat()
+        else -> measuredRatio
+    }
+
+    val isLandscape: Boolean get() = (aspectRatio ?: 0f) > 1f
 }
 
 /** One display cell of the reader, mirroring the original `ReaderViewItem`. */
@@ -158,5 +171,62 @@ object ReaderViewItemGenerator {
             }
         }
         return items
+    }
+}
+
+/**
+ * Pure rules behind `ReaderViewModel.reportDims` (the webui's `recordMeasured`): a measurement
+ * only ever fills a gap, never overrides server metadata or another measurement.
+ */
+object PageDimensionFallback {
+    /** The ratio worth recording, or null when the value, the page or the state rules it out. */
+    fun accept(
+        pages: List<ReaderPage>,
+        number: Int,
+        ratio: Float,
+        measured: Map<Int, Float>,
+    ): Float? {
+        if (!ratio.isFinite() || ratio <= 0f) return null
+        if (number in measured) return null
+        val page = pages.firstOrNull { it.number == number } ?: return null
+        if (page.aspectRatio != null) return null
+        return ratio
+    }
+
+    /** Returns the same list instance when nothing changed, so Compose skips a needless re-layout. */
+    fun merge(pages: List<ReaderPage>, number: Int, ratio: Float): List<ReaderPage> {
+        var changed = false
+        val merged = pages.map { page ->
+            if (page.number == number && page.aspectRatio == null) {
+                changed = true
+                page.copy(measuredRatio = ratio)
+            } else {
+                page
+            }
+        }
+        return if (changed) merged else pages
+    }
+}
+
+/**
+ * Keeps the reader in place when a measured dimension regenerates the cells (the webui re-navigates
+ * by page number for the same reason). A split half keeps its side: landing on the other half of the
+ * same wide page would read as the page turning backwards under the user's finger.
+ */
+object ReaderViewItemAnchor {
+    fun indexOf(items: List<ReaderViewItem>, previous: ReaderViewItem): Int = when (previous) {
+        is ReaderViewItem.Half ->
+            items.indexOfFirst { candidate ->
+                candidate is ReaderViewItem.Half &&
+                    candidate.page.number == previous.page.number &&
+                    candidate.secondHalf == previous.secondHalf
+            }.takeIf { it >= 0 }
+                ?: items.indexOfFirst { it.pages.contains(previous.page.number) }
+
+        is ReaderViewItem.End -> items.indexOfFirst { it is ReaderViewItem.End }
+        is ReaderViewItem.PreviousEnd -> items.indexOfFirst { it is ReaderViewItem.PreviousEnd }
+        else -> previous.pages.firstOrNull()?.let { number ->
+            items.indexOfFirst { it.pages.contains(number) }
+        } ?: -1
     }
 }
