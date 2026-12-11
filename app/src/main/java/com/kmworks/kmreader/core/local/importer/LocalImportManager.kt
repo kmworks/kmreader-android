@@ -17,6 +17,7 @@ import com.kmworks.kmreader.core.local.content.LocalBookFormat
 import com.kmworks.kmreader.core.local.content.LocalEpub
 import com.kmworks.kmreader.core.local.content.LocalPageProvider
 import com.kmworks.kmreader.core.local.content.pageCountOf
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
@@ -427,7 +428,7 @@ class LocalImportManager @Inject constructor(
             LocalSourceEntity(
                 libraryId = libraryId,
                 kind = LocalSourceKind.MANAGED,
-                displayName = MANAGED_LIBRARY_NAME,
+                displayName = context.getString(R.string.local_title),
                 createdAtMs = now,
                 lastScanAtMs = now,
             ),
@@ -467,7 +468,6 @@ class LocalImportManager @Inject constructor(
     private companion object {
         const val TAG = "LocalImport"
         const val MAX_ATTEMPTS = 3
-        const val MANAGED_LIBRARY_NAME = "On My Device"
 
         /** Bumped when the parser learns a field, so a rescan can re-evaluate old rows deliberately. */
         const val PARSER_VERSION = 3

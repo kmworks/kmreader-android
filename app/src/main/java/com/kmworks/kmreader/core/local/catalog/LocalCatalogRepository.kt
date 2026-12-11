@@ -1,5 +1,7 @@
 package com.kmworks.kmreader.core.local.catalog
 
+import android.content.Context
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.AuthorDto
 import com.kmworks.kmreader.core.api.model.BookDto
 import com.kmworks.kmreader.core.api.model.BookMetadataAggregationDto
@@ -32,6 +34,7 @@ import com.kmworks.kmreader.core.local.reconcile.LocalLibraryReconciler
 import com.kmworks.kmreader.core.local.session.LocalInstance
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.ReadStatus
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.time.Instant
 import javax.inject.Inject
@@ -56,14 +59,18 @@ class LocalCatalogRepository @Inject constructor(
     private val pages: LocalPageProvider,
     private val reconciler: LocalLibraryReconciler,
     private val metadataCache: LocalMetadataCache,
+    @ApplicationContext private val context: Context,
 ) {
 
     // ---- Series / books ----
 
     /** The single On My Device library, in the shape every list screen already understands. */
     suspend fun library(): LibraryDto = withContext(Dispatchers.IO) {
-        LibraryDto(id = LocalInstance.DEFAULT_LIBRARY_ID, name = MANAGED_LIBRARY_NAME)
+        LibraryDto(id = LocalInstance.DEFAULT_LIBRARY_ID, name = managedLibraryName())
     }
+
+    /** The managed shelf's display name, localized like every other On My Device label. */
+    private fun managedLibraryName(): String = context.getString(R.string.local_title)
 
     /**
      * Every library of this instance: the managed one plus each linked folder. The scope picker and
@@ -75,8 +82,10 @@ class LocalCatalogRepository @Inject constructor(
         // it is where 导入 puts books. Returning only the rows that exist made the shelf vanish the
         // moment a linked folder was added, and the imported books became unreachable — they live in
         // `local-default`, which was no longer in the picker at all.
+        // The managed shelf is localized at read time, not from the stored display name: rows
+        // written by an English build must not keep showing "On My Device" in a Chinese UI.
         val managed = dao.source(LocalInstance.DEFAULT_LIBRARY_ID)
-            ?.let { LibraryDto(id = it.libraryId, name = it.displayName) }
+            ?.let { LibraryDto(id = it.libraryId, name = managedLibraryName()) }
             ?: library()
         buildList {
             add(managed)
@@ -759,8 +768,6 @@ class LocalCatalogRepository @Inject constructor(
     private fun iso(epochMs: Long): String = Instant.ofEpochMilli(epochMs).toString()
 
     private companion object {
-        const val MANAGED_LIBRARY_NAME = "On My Device"
-
         /**
          * Longest gap a single progress report may count as reading. The readers report on page
          * turns, so a two-minute cap keeps an idle app from inflating the reading-time total while
