@@ -61,6 +61,8 @@ import kotlinx.serialization.json.JsonObject
 /** Collection detail state; the UI falls back to sample data while series is null. */
 data class CollectionDetailUiState(
     val hasSession: Boolean = false,
+    /** On My Device: shared card menus must not offer server-only actions. */
+    val isLocal: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
     val name: String? = null,
@@ -169,6 +171,7 @@ class CollectionDetailViewModel @Inject constructor(
                 _uiState.update {
                     it.copy(
                         isAdmin = admin,
+                        isLocal = local,
                         canManageMembers = admin || local,
                         komfAvailable = admin && komfAvailable,
                     )
@@ -303,6 +306,7 @@ class CollectionDetailViewModel @Inject constructor(
             _uiState.value = CollectionDetailUiState(
                 hasSession = hasSession,
                 isAdmin = capabilities.first && !isLocalSession(),
+                isLocal = isLocalSession(),
                 canManageMembers = capabilities.first || isLocalSession(),
                 komfAvailable = capabilities.second,
             )
@@ -766,6 +770,23 @@ class CollectionDetailViewModel @Inject constructor(
             if (ok) _uiState.update { it.copy(name = name, ordered = ordered) }
             onDone(ok)
         }
+    }
+
+    /** Single-row variants for the shared card menu; the batch actions take one-element sets. */
+    fun analyzeSeries(stableId: Int, onDone: (Boolean) -> Unit) {
+        val dtoId = detailRepository.seriesDtoId(stableId) ?: return onDone(false)
+        viewModelScope.launch { onDone(actionRepository.analyzeSeries(dtoId)) }
+    }
+
+    fun refreshSeriesMetadata(stableId: Int, onDone: (Boolean) -> Unit) {
+        val dtoId = detailRepository.seriesDtoId(stableId) ?: return onDone(false)
+        viewModelScope.launch { onDone(actionRepository.refreshSeriesMetadata(dtoId)) }
+    }
+
+    fun seriesWebUrl(stableId: Int): String? {
+        val clients = sessionManager.clients.value ?: return null
+        val dtoId = detailRepository.seriesDtoId(stableId) ?: return null
+        return "${clients.baseUrl}/series/$dtoId"
     }
 
     /** Delete the collection; the caller closes the page when the write succeeds. */

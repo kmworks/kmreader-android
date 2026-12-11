@@ -20,16 +20,13 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,6 +70,12 @@ import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SmartListDetail
 import com.kmworks.kmreader.data.SmartListTarget
 import com.kmworks.kmreader.ui.components.BatchSelectionToolbar
+import com.kmworks.kmreader.ui.components.BookCardMenuActions
+import com.kmworks.kmreader.ui.components.CardMenuCapabilities
+import com.kmworks.kmreader.ui.components.SeriesCardMenuActions
+import com.kmworks.kmreader.ui.components.bookCardMenuItems
+import com.kmworks.kmreader.ui.components.seriesCardMenuItems
+import com.kmworks.kmreader.ui.util.shareText
 import com.kmworks.kmreader.ui.components.BookGridCard
 import com.kmworks.kmreader.ui.components.BrowseFilterChipFlow
 import com.kmworks.kmreader.ui.components.BrowseLayout
@@ -80,7 +83,6 @@ import com.kmworks.kmreader.ui.components.deviceBrowseLayoutDefault
 import com.kmworks.kmreader.ui.components.rememberPersistentBrowseLayout
 import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
-import com.kmworks.kmreader.ui.components.ContextMenuItem
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
@@ -111,6 +113,11 @@ fun SmartListDetailScreen(
     viewModel: SmartListDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    // One capability set for every card menu on this page; the shared builders own the gating.
+    val cardCapabilities = CardMenuCapabilities(
+        isAdmin = state.isAdmin,
+        komfAvailable = state.komfAvailable,
+    )
     val batchState by viewModel.batchState.collectAsState()
     val offline by viewModel.offline.collectAsState()
     LaunchedEffect(smartList.id) { viewModel.load(smartList.id) }
@@ -128,8 +135,9 @@ fun SmartListDetailScreen(
     val narrowListScrollState = rememberScrollState()
     // Cache-busting version for "Refresh Cover": re-requests the server cover after incrementing
     var coverVersion by remember { mutableIntStateOf(0) }
-    // Book long-press menu (mirrors the read group of iOS BookContextMenu)
+    // Long-press menus share the same capability-gated spec as the library and search tabs.
     var menuBook by remember { mutableStateOf<Book?>(null) }
+    var menuSeries by remember { mutableStateOf<Series?>(null) }
     // Null means selection is off. Like iOS, Select All covers the loaded window, not server-side hits yet to page in.
     var selectedIds by remember { mutableStateOf<Set<Int>?>(null) }
     var batchAddOpen by remember { mutableStateOf(false) }
@@ -150,6 +158,8 @@ fun SmartListDetailScreen(
     val actionDeleteFiles = stringResource(R.string.selection_delete_files)
     val actionAddToCollection = stringResource(R.string.menu_add_to_collection)
     val actionAddToReadList = stringResource(R.string.menu_add_to_read_list)
+    val actionAnalyze = stringResource(R.string.menu_analyze)
+    val actionRefreshMetadata = stringResource(R.string.menu_refresh_metadata)
     LaunchedEffect(viewModel) {
         viewModel.events.collect { snackbarHostState.showSnackbar(it) }
     }
@@ -407,6 +417,7 @@ fun SmartListDetailScreen(
                             layout = layout,
                             onReadBook = onRead,
                             onBookLongClick = { menuBook = it },
+                            onSeriesLongClick = { menuSeries = it },
                             onOpenSeries = onOpenSeries,
                             selectedIds = selectedIds,
                             onToggleSelected = toggleSelected,
@@ -460,6 +471,7 @@ fun SmartListDetailScreen(
                         layout = layout,
                         onReadBook = onRead,
                         onBookLongClick = { menuBook = it },
+                        onSeriesLongClick = { menuSeries = it },
                         onOpenSeries = onOpenSeries,
                         selectedIds = selectedIds,
                         onToggleSelected = toggleSelected,
@@ -672,28 +684,96 @@ fun SmartListDetailScreen(
             onDismiss = { batchDeleteOpen = false },
         )
     }
-    // Book long-press menu (mirrors the read group of iOS BookContextMenu: Read / Read
-    // Incognito / View Details)
     menuBook?.let { book ->
+        val ids = setOf(book.id)
         ContextMenuSheet(
-            items = listOf(
-                ContextMenuItem(
-                    stringResource(R.string.lists_read),
-                    Icons.AutoMirrored.Outlined.MenuBook,
-                    onClick = { onRead(book) },
-                ),
-                ContextMenuItem(
-                    stringResource(R.string.lists_read_incognito),
-                    Icons.Outlined.Visibility,
-                    onClick = { onReadIncognito(book) },
-                ),
-                ContextMenuItem(
-                    stringResource(R.string.lists_view_details),
-                    Icons.Outlined.Info,
-                    onClick = { onOpenBook(book) },
+            items = bookCardMenuItems(
+                capabilities = cardCapabilities,
+                hasStarted = book.progress != null,
+                completed = book.progress == 1f,
+                actions = BookCardMenuActions(
+                    onRead = { onRead(book) },
+                    onReadIncognito = { onReadIncognito(book) },
+                    onOpenDetails = { onOpenBook(book) },
+                    onMarkRead = {
+                        if (!viewModel.markSelected(ids, true) {}) reportActionFailure(actionMarkRead)
+                    },
+                    onMarkUnread = {
+                        if (!viewModel.markSelected(ids, false) {}) reportActionFailure(actionMarkUnread)
+                    },
+                    onAddToReadList = {
+                        selectedIds = ids
+                        viewModel.ensureBatchListsLoaded()
+                        batchAddOpen = true
+                    },
+                    onEdit = {
+                        selectedIds = ids
+                        loadBatchBookMetadata(ids, true)
+                    },
+                    onAnalyze = {
+                        viewModel.analyzeBook(book.id) { ok ->
+                            if (!ok) reportActionFailure(actionAnalyze)
+                        }
+                    },
+                    onRefresh = {
+                        viewModel.refreshBookMetadata(book.id) { ok ->
+                            if (!ok) reportActionFailure(actionRefreshMetadata)
+                        }
+                    },
+                    onShare = { viewModel.bookWebUrl(book.id)?.let { shareText(context, it) } },
+                    onDelete = {
+                        selectedIds = ids
+                        batchDeleteOpen = true
+                    },
                 ),
             ),
             onDismiss = { menuBook = null },
+        )
+    }
+    menuSeries?.let { series ->
+        val ids = setOf(series.id)
+        ContextMenuSheet(
+            items = seriesCardMenuItems(
+                capabilities = cardCapabilities,
+                hasStarted = series.progress != null,
+                completed = series.unreadCount == 0,
+                actions = SeriesCardMenuActions(
+                    onMarkRead = {
+                        if (!viewModel.markSelected(ids, true) {}) reportActionFailure(actionMarkRead)
+                    },
+                    onMarkUnread = {
+                        if (!viewModel.markSelected(ids, false) {}) reportActionFailure(actionMarkUnread)
+                    },
+                    onAddToCollection = {
+                        selectedIds = ids
+                        viewModel.ensureBatchListsLoaded()
+                        batchAddOpen = true
+                    },
+                    onEdit = {
+                        selectedIds = ids
+                        batchEditOpen = true
+                    },
+                    onAnalyze = {
+                        viewModel.analyzeSeries(series.id) { ok ->
+                            if (!ok) reportActionFailure(actionAnalyze)
+                        }
+                    },
+                    onRefresh = {
+                        viewModel.refreshSeriesMetadata(series.id) { ok ->
+                            if (!ok) reportActionFailure(actionRefreshMetadata)
+                        }
+                    },
+                    onKomfMatch = {
+                        if (!viewModel.matchSelectedWithKomf(ids) {}) reportActionFailure(actionKomfMatch)
+                    },
+                    onShare = { viewModel.seriesWebUrl(series.id)?.let { shareText(context, it) } },
+                    onDelete = {
+                        selectedIds = ids
+                        batchDeleteOpen = true
+                    },
+                ),
+            ),
+            onDismiss = { menuSeries = null },
         )
     }
     if (deleteConfirm) {
@@ -880,6 +960,7 @@ private fun SmartListContent(
     layout: BrowseLayout,
     onReadBook: (Book) -> Unit,
     onBookLongClick: (Book) -> Unit,
+    onSeriesLongClick: (Series) -> Unit,
     onOpenSeries: (Series) -> Unit,
     selectedIds: Set<Int>?,
     onToggleSelected: (Int) -> Unit,
@@ -933,6 +1014,11 @@ private fun SmartListContent(
                                 series = item,
                                 onClick = {
                                     if (selectedIds != null) onToggleSelected(item.id) else onOpenSeries(item)
+                                },
+                                onLongClick = if (selectedIds == null) {
+                                    { onSeriesLongClick(item) }
+                                } else {
+                                    null
                                 },
                                 modifier = Modifier.weight(1f),
                                 selected = selectedIds?.contains(item.id) == true,
