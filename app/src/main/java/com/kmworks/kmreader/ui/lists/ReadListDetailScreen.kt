@@ -71,6 +71,14 @@ import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
 import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.mutableFloatStateOf
+import com.kmworks.kmreader.ui.components.BookGridCard
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
@@ -164,9 +172,16 @@ fun ReadListDetailScreen(
     )
     val sourceBooks = state.books ?: emptyList()
     val (layout, setLayout) = rememberPersistentBrowseLayout("readListDetail", BrowseLayout.List)
+    // Drag ordering belongs to member management, and to the list layout: a grid cell has no single
+    // vertical axis to drag along, so the handle is only offered where the order is a column.
+    val memberReorder = remember { MemberReorderState { ids -> viewModel.reorderBooks(ids) } }
     val options by viewModel.options.collectAsState()
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<ReadListSelectionMode?>(null) }
+    // Dragging is only meaningful when the list declares a manual order: an unordered list is sorted
+    // by volume, so a moved row would not stay where the user put it.
+    val reordering = selectionMode == ReadListSelectionMode.Members && layout == BrowseLayout.List &&
+        displayReadList.ordered
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var batchEditOpen by remember { mutableStateOf(false) }
     var batchEditLoading by remember { mutableStateOf(false) }
@@ -219,8 +234,8 @@ fun ReadListDetailScreen(
             exitSelection()
         }
     }
-    LaunchedEffect(state.isAdmin, batchState.isRunning) {
-        if (!state.isAdmin && !batchState.isRunning && selectionMode != null) exitSelection()
+    LaunchedEffect(state.canManageMembers, batchState.isRunning) {
+        if (!state.canManageMembers && !batchState.isRunning && selectionMode != null) exitSelection()
     }
     val toggleSelectAll: () -> Unit = {
         if (!state.memberRemovalRunning && !batchState.isRunning) {
@@ -318,6 +333,14 @@ fun ReadListDetailScreen(
                 )
 
                 ReadListSelectionMode.Members -> Column {
+                    if (!displayReadList.ordered) {
+                        Text(
+                            text = stringResource(R.string.lists_reorder_requires_ordered),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
                     if (state.memberRemovalRunning) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
@@ -389,6 +412,21 @@ fun ReadListDetailScreen(
                                     editListOpen = true
                                 },
                             )
+                            if (state.canManageMembers) {
+                                // An explicit entry into drag ordering: the member editor's handle is
+                                // otherwise invisible until the user happens to open it.
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.lists_reorder_action)) },
+                                    leadingIcon = { Icon(Icons.Filled.DragHandle, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        // Reordering is a column gesture: show the column, or the
+                                        // entry would open member mode with no handle in it.
+                                        setLayout(BrowseLayout.List)
+                                        selectionMode = ReadListSelectionMode.Members
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.common_refresh_cover)) },
                                 leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
@@ -459,7 +497,7 @@ fun ReadListDetailScreen(
                         ReadListToolbar(
                             selectionMode = selectionMode,
                             canBatch = state.isAdmin && state.hasSession && !offline,
-                            canManageMembers = state.isAdmin,
+                            canManageMembers = state.canManageMembers,
                             options = options,
                             loading = state.loading,
                             layout = layout,
@@ -474,6 +512,8 @@ fun ReadListDetailScreen(
                             loading = state.loading,
                             selecting = selectionMode != null,
                             selected = selected,
+                            layout = layout,
+                            reorder = memberReorder.takeIf { reordering },
                             onRead = onRead,
                             onToggleSelect = toggleSelected,
                             onMenu = { menuBook = it },
@@ -518,7 +558,7 @@ fun ReadListDetailScreen(
                     ReadListToolbar(
                         selectionMode = selectionMode,
                         canBatch = state.isAdmin && state.hasSession && !offline,
-                        canManageMembers = state.isAdmin,
+                        canManageMembers = state.canManageMembers,
                         options = options,
                         loading = state.loading,
                         layout = layout,
@@ -533,6 +573,8 @@ fun ReadListDetailScreen(
                         loading = state.loading,
                         selecting = selectionMode != null,
                         selected = selected,
+                        layout = layout,
+                        reorder = memberReorder.takeIf { reordering },
                         onRead = onRead,
                         onToggleSelect = toggleSelected,
                         onMenu = { menuBook = it },
@@ -598,7 +640,7 @@ fun ReadListDetailScreen(
                         demoMarks = demoMarks + (target.id to false)
                     }
                 },
-                onAddToReadList = if (state.isAdmin) {
+                onAddToReadList = if (state.canManageMembers) {
                     {
                         addTarget = target
                         viewModel.ensureReadListsLoaded()
@@ -989,6 +1031,8 @@ private fun ReadListBookList(
     loading: Boolean,
     selecting: Boolean,
     selected: Set<Int>,
+    layout: BrowseLayout,
+    reorder: MemberReorderState?,
     onRead: (Book) -> Unit,
     onToggleSelect: (Int) -> Unit,
     onMenu: (Book) -> Unit,
@@ -1004,17 +1048,52 @@ private fun ReadListBookList(
         }
         return
     }
-    Column {
-        books.forEachIndexed { index, book ->
-            ReadListBookRow(
-                index = index,
-                book = book,
-                selected = if (selecting) book.id in selected else null,
-                onClick = {
-                    if (selecting) onToggleSelect(book.id) else onRead(book)
-                },
-                onMenu = if (selecting) null else ({ onMenu(book) }),
-            )
+    if (layout == BrowseLayout.List) {
+        val byId = books.associateBy { it.id }
+        // While a drag runs, its own order wins: a reload landing mid-gesture must not fight it.
+        val ordered = reorder?.order?.mapNotNull { byId[it] } ?: books
+        Column {
+            ordered.forEachIndexed { index, book ->
+                ReadListBookRow(
+                    index = index,
+                    book = book,
+                    selected = if (selecting) book.id in selected else null,
+                    onClick = {
+                        if (selecting) onToggleSelect(book.id) else onRead(book)
+                    },
+                    onMenu = if (selecting) null else ({ onMenu(book) }),
+                    reorder = reorder,
+                    ids = books.map { it.id },
+                )
+            }
+        }
+        return
+    }
+    // Grid and large grid: the same member cards the series page uses, in list order.
+    val minCell = if (layout == BrowseLayout.LargeGrid) 160 else 108
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        val columns = maxOf(2, ((maxWidth + 12.dp) / (minCell.dp + 12.dp)).toInt())
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            books.chunked(columns).forEach { rowBooks ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    rowBooks.forEach { book ->
+                        BookGridCard(
+                            book = book,
+                            onClick = {
+                                if (selecting) onToggleSelect(book.id) else onRead(book)
+                            },
+                            onLongClick = if (selecting) null else ({ onMenu(book) }),
+                            modifier = Modifier.weight(1f),
+                            selected = selecting && book.id in selected,
+                        )
+                    }
+                    repeat(columns - rowBooks.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
@@ -1027,10 +1106,16 @@ private fun ReadListBookRow(
     selected: Boolean?,
     onMenu: (() -> Unit)? = null,
     onClick: () -> Unit,
+    reorder: MemberReorderState? = null,
+    ids: List<Int> = emptyList(),
 ) {
+    var rowHeightPx by remember { mutableFloatStateOf(0f) }
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .memberDragged(reorder?.draggingId == book.id, reorder?.dragOffsetY ?: 0f)
+            .onGloballyPositioned { rowHeightPx = it.size.height.toFloat() }
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1097,6 +1182,33 @@ private fun ReadListBookRow(
             IconButton(onClick = onMenu) {
                 Icon(Icons.Filled.MoreHoriz, contentDescription = stringResource(R.string.common_more))
             }
+        }
+        if (reorder != null) {
+            Icon(
+                Icons.Filled.DragHandle,
+                contentDescription = stringResource(R.string.lists_reorder_hint),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .size(32.dp)
+                    // Keyed by the drag state, not by the row's content: after a swap this position
+                    // shows a different member, and a content-keyed pointerInput would cancel the
+                    // gesture right there — which is what made the handle impossible to drag.
+                    .pointerInput(reorder) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                reorder.begin(index, ids)
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                reorder.drag(amount.y, rowHeightPx)
+                            },
+                            onDragEnd = { reorder.end() },
+                            onDragCancel = { reorder.end() },
+                        )
+                    },
+            )
         }
     }
 }

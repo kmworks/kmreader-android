@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.DashboardCardKind
 import com.kmworks.kmreader.data.DashboardSectionSetting
@@ -174,7 +176,10 @@ fun SettingsDashboardScreen(
                                 }
                                 .graphicsLayer {
                                     translationY = dragTranslation
-                                    shadowElevation = if (isDragging) 6.dp.toPx() else 0f
+                                    val scale = if (isDragging) 1.02f else 1f
+                                    scaleX = scale
+                                    scaleY = scale
+                                    shadowElevation = if (isDragging) 12.dp.toPx() else 0f
                                 }
                                 .background(
                                     if (miuix) {
@@ -316,6 +321,7 @@ private fun SectionSettingRow(
     onToggle: () -> Unit,
 ) {
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -380,9 +386,14 @@ private fun SectionSettingRow(
         }
         val dragModifier = Modifier
             .padding(start = 8.dp)
-            .pointerInput(setting.id) {
+            // A stable key, not the section id: after a swap this position shows another section, and
+            // an id-keyed pointerInput would cancel the gesture in the middle of the drag.
+            .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
-                    onDragStart = { onDragStart() },
+                    onDragStart = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDragStart()
+                    },
                     onDrag = { change, dragAmount ->
                         change.consume()
                         onDrag(dragAmount.y)

@@ -331,6 +331,8 @@ class LocalImportManager @Inject constructor(
         reconciler.commitManagedBook(book, file, metadataIndex(bookId, metadata, seriesTitle))
         ensureManagedSource(libraryId, now)
         reconciler.rebuildSeries(libraryId)
+        // A new volume can be the first to declare a `<SeriesGroup>` or a `<StoryArc>`.
+        reconciler.rebuildLists()
         catalog.upsertSeriesSource(
             LocalSeriesSourceEntity(
                 libraryId = libraryId,
@@ -454,7 +456,7 @@ class LocalImportManager @Inject constructor(
         const val MANAGED_LIBRARY_NAME = "On My Device"
 
         /** Bumped when the parser learns a field, so a rescan can re-evaluate old rows deliberately. */
-        const val PARSER_VERSION = 2
+        const val PARSER_VERSION = 3
 
         /**
          * How many recent jobs a share intent checks for the same document. A share re-sent while

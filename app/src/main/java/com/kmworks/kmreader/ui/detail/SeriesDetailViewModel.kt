@@ -418,7 +418,9 @@ class SeriesDetailViewModel @Inject constructor(
      */
     fun ensureReadListsLoaded() {
         val stableId = loadedId ?: return
-        val clients = sessionManager.clients.value ?: return
+        val clients = sessionManager.clients.value
+        // On My Device reads its lists from the local catalog; it has no client to wait for.
+        if (clients == null && sessionManager.activeSession.value !is ActiveSession.Local) return
         readListsJob?.cancel()
         readListsJob = viewModelScope.launch {
             val dtos = runCatching { listRepository.readLists() }.getOrElse { return@launch }

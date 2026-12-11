@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.BatchOperationController
 import com.kmworks.kmreader.core.data.BatchOperationOutcome
@@ -76,6 +77,11 @@ data class ReadListDetailUiState(
     val heroThumbnail: String? = null,
     /** Whether the current account is an admin (gates file deletion and member management). */
     val isAdmin: Boolean = false,
+    /**
+     * May rename, delete and remove members. A server gates that on the admin role; On My Device has
+     * no roles and the catalog is the user's own, so it always can.
+     */
+    val canManageMembers: Boolean = false,
     /** A membership PATCH is in flight; rows are changed only after its server result arrives. */
     val memberRemovalRunning: Boolean = false,
 )
@@ -107,6 +113,9 @@ class ReadListDetailViewModel @Inject constructor(
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    /** On My Device: the read list is derived from ComicInfo, so nothing on this page may edit it. */
+    private fun isLocalSession() = sessionManager.activeSession.value is ActiveSession.Local
 
     private val _readLists = MutableStateFlow<List<ListEntry>?>(null)
     val readLists: StateFlow<List<ListEntry>?> = _readLists.asStateFlow()
@@ -150,7 +159,12 @@ class ReadListDetailViewModel @Inject constructor(
         viewModelScope.launch {
             // Follow the active session: the admin role gates the book card menus.
             serverAdminRepository.adminStatus.collect { isAdmin ->
-                _uiState.update { it.copy(isAdmin = isAdmin) }
+                // The saved server's role is not this device's: a local read list is managed by
+                // whoever holds the device.
+                val local = isLocalSession()
+                _uiState.update {
+                    it.copy(isAdmin = isAdmin && !local, canManageMembers = isAdmin || local)
+                }
             }
         }
         observeContentChanges()
@@ -268,17 +282,22 @@ class ReadListDetailViewModel @Inject constructor(
         loadedId = stableId
         val gen = ++generation
         val clients = sessionManager.clients.value
+        val hasSession = clients != null || isLocalSession()
         val dtoId = detailRepository.readListDtoId(stableId)
         loadJob?.cancel()
         if (contentId != stableId) {
             val isAdmin = _uiState.value.isAdmin
             displayedOptions = null
-            _uiState.value = ReadListDetailUiState(hasSession = clients != null, isAdmin = isAdmin)
+            _uiState.value = ReadListDetailUiState(
+                hasSession = hasSession,
+                isAdmin = isAdmin && !isLocalSession(),
+                canManageMembers = isAdmin || isLocalSession(),
+            )
             _readLists.value = null
         }
         currentDtoId = dtoId
-        if (clients == null || dtoId == null) {
-            _uiState.update { it.copy(hasSession = clients != null, loading = false) }
+        if (!hasSession || dtoId == null) {
+            _uiState.update { it.copy(hasSession = hasSession, loading = false) }
             return
         }
         // A reload of the same read list keeps the rows and pages it already loaded; the loading flag alone must
@@ -368,7 +387,7 @@ class ReadListDetailViewModel @Inject constructor(
     fun removeSelectedBooks(stableIds: Set<Int>, onComplete: (Boolean) -> Unit): Boolean {
         val readListDtoId = currentDtoId ?: return false
         val state = _uiState.value
-        if (!state.isAdmin || state.memberRemovalRunning || stableIds.isEmpty()) return false
+        if (!state.canManageMembers || state.memberRemovalRunning || stableIds.isEmpty()) return false
         _uiState.update { it.copy(memberRemovalRunning = true) }
         viewModelScope.launch {
             val ok = try {
@@ -478,7 +497,9 @@ class ReadListDetailViewModel @Inject constructor(
         stableIds: Set<Int>,
         onComplete: (Boolean) -> Unit,
     ): Boolean {
-        if (!_uiState.value.isAdmin || sessionManager.clients.value == null || serverReachability.offline.value) return false
+        val local = isLocalSession()
+        if (!_uiState.value.canManageMembers || serverReachability.offline.value) return false
+        if (sessionManager.clients.value == null && !local) return false
         val readListDtoId = detailRepository.readListDtoId(entry.id) ?: return false
         val targets = targetsFor(stableIds)
         // A single PATCH cannot report an unmapped subset; retain the whole selection instead of dropping it.
@@ -681,12 +702,14 @@ class ReadListDetailViewModel @Inject constructor(
      */
     fun ensureReadListsLoaded() {
         val clients = sessionManager.clients.value
-        if (clients == null || serverReachability.offline.value) return
+        // On My Device has no client at all; its catalog is read from disk, not from a server.
+        if (clients == null && !isLocalSession()) return
+        if (serverReachability.offline.value) return
         listTargetsJob?.cancel()
         listTargetsJob = viewModelScope.launch {
             try {
                 val dtos = listRepository.readLists()
-                if (sessionManager.clients.value?.cacheNamespace != clients.cacheNamespace) return@launch
+                if (sessionManager.clients.value?.cacheNamespace != clients?.cacheNamespace) return@launch
                 // The mapper registers stableId → DTO id; hand-built entries make add calls unresolvable.
                 val entries = dtos.map { it.toListEntry() }
                 val members = entries.zip(dtos).associate { (entry, dto) ->
@@ -719,6 +742,57 @@ class ReadListDetailViewModel @Inject constructor(
             actionRepository.addBookToReadList(readListDtoId, bookDtoId)
         }
         return true
+    }
+
+    /**
+     * Commit the member order a drag produced, in stable ids of the visible window.
+     *
+     * Only the loaded rows moved: their slots in the full membership are filled in the new sequence,
+     * so a list longer than one page never loses the members it has not paged in yet. The write is one
+     * read-modify-write (a local renumber, or a single PATCH), not one request per moved row.
+     */
+    fun reorderBooks(orderedStableIds: List<Int>) {
+        val dtoId = currentDtoId ?: return
+        if (!_uiState.value.canManageMembers) return
+        val full = _uiState.value.bookDtoIds
+        val dtoByStable = full.associateBy { StableIds.book(it) }
+        val visible = _uiState.value.books.orEmpty().map { it.id }
+        val reordered = when {
+            // Every member is on screen: the drag already produced the complete new membership.
+            orderedStableIds.size == full.size -> orderedStableIds.mapNotNull { dtoByStable[it] }
+            // Only the loaded window moved: fill its slots in the full membership with the new
+            // sequence, so a list longer than one page keeps the members it never paged in.
+            visible.size == orderedStableIds.size -> {
+                val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
+                if (moved.size != visible.size) return
+                full.toMutableList().also { result ->
+                    visible.forEachIndexed { slot, stableId ->
+                        val index = result.indexOfFirst { StableIds.book(it) == stableId }
+                        if (index >= 0) result[index] = moved[slot]
+                    }
+                }
+            }
+            else -> return
+        }
+        if (reordered.size != full.size || reordered == full) return
+        // Optimistic: the release must not snap the rows back while the write is in flight. A failed
+        // write restores the real order with a reload instead of leaving a phantom sequence behind.
+        val rows = _uiState.value.books.orEmpty().associateBy { it.id }
+        _uiState.update {
+            it.copy(bookDtoIds = reordered, books = orderedStableIds.mapNotNull { stableId -> rows[stableId] })
+        }
+        viewModelScope.launch {
+            val ok = actionRepository.reorderReadListBooks(dtoId, reordered)
+            if (!ok) {
+                _events.emit(
+                    context.getString(
+                        R.string.common_action_failed_retry,
+                        context.getString(R.string.lists_reorder_action),
+                    ),
+                )
+                reloadBooks()
+            }
+        }
     }
 
     /**

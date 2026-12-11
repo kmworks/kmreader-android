@@ -1,11 +1,20 @@
 package com.kmworks.kmreader.core.local.reconcile
 
 import androidx.room.withTransaction
+import com.kmworks.kmreader.core.local.LocalIds
+import com.kmworks.kmreader.core.local.catalog.LocalListMerge
+import com.kmworks.kmreader.core.local.catalog.LocalLists
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
+import com.kmworks.kmreader.core.local.db.LocalCollectionEntity
+import com.kmworks.kmreader.core.local.db.LocalCollectionSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalLibraryDatabase
+import com.kmworks.kmreader.core.local.db.LocalListOrigin
+import com.kmworks.kmreader.core.local.db.LocalListSourceKind
 import com.kmworks.kmreader.core.local.db.LocalMetadataIndexEntity
+import com.kmworks.kmreader.core.local.db.LocalReadListBookEntity
+import com.kmworks.kmreader.core.local.db.LocalReadListEntity
 import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
 import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceEntity
@@ -23,12 +32,24 @@ interface LocalCatalogStore {
 
     suspend fun source(libraryId: String): LocalSourceEntity?
     suspend fun book(bookId: String): LocalBookEntity?
+    suspend fun series(seriesId: String): LocalSeriesEntity?
     suspend fun fileForBook(bookId: String): LocalBookFileEntity?
     suspend fun fileByFullHash(libraryId: String, fullHash: String): LocalBookFileEntity?
     suspend fun filesForLibrary(libraryId: String): List<LocalBookFileEntity>
     suspend fun booksForLibrary(libraryId: String): List<LocalBookEntity>
     suspend fun seriesForLibrary(libraryId: String): List<LocalSeriesEntity>
     suspend fun allProgress(): List<LocalReadingProgressEntity>
+    suspend fun allBooks(): List<LocalBookEntity>
+    suspend fun collections(): List<LocalCollectionEntity>
+    suspend fun collection(collectionId: String): LocalCollectionEntity?
+    suspend fun readLists(): List<LocalReadListEntity>
+    suspend fun readList(readListId: String): LocalReadListEntity?
+    suspend fun allCollectionSeries(): List<LocalCollectionSeriesEntity>
+    suspend fun collectionSeriesFor(collectionId: String): List<LocalCollectionSeriesEntity>
+    suspend fun allReadListBooks(): List<LocalReadListBookEntity>
+    suspend fun readListBooksFor(readListId: String): List<LocalReadListBookEntity>
+    suspend fun maxCollectionSeriesSort(collectionId: String): Float?
+    suspend fun maxReadListBookSort(readListId: String): Float?
 
     suspend fun upsertBook(book: LocalBookEntity)
     suspend fun upsertFile(file: LocalBookFileEntity)
@@ -39,6 +60,20 @@ interface LocalCatalogStore {
     suspend fun deleteSeriesForLibrary(libraryId: String)
     suspend fun deleteSeriesSourcesForLibrary(libraryId: String)
     suspend fun deleteSourceRow(libraryId: String)
+    suspend fun upsertCollection(collection: LocalCollectionEntity)
+    suspend fun upsertCollectionSeries(entries: List<LocalCollectionSeriesEntity>)
+    suspend fun deleteCollectionSeries(collectionId: String)
+    suspend fun deleteCollectionSeriesRow(collectionId: String, seriesId: String)
+    suspend fun deleteCollectionRow(collectionId: String)
+    suspend fun upsertReadList(readList: LocalReadListEntity)
+    suspend fun upsertReadListBooks(entries: List<LocalReadListBookEntity>)
+    suspend fun deleteReadListBooks(readListId: String)
+    suspend fun deleteReadListBookRow(readListId: String, bookId: String)
+    suspend fun deleteReadListRow(readListId: String)
+    suspend fun deleteAllCollections()
+    suspend fun deleteAllCollectionSeries()
+    suspend fun deleteAllReadLists()
+    suspend fun deleteAllReadListBooks()
 }
 
 class RoomLocalCatalogStore @Inject constructor(
@@ -51,6 +86,7 @@ class RoomLocalCatalogStore @Inject constructor(
 
     override suspend fun source(libraryId: String): LocalSourceEntity? = dao.source(libraryId)
     override suspend fun book(bookId: String): LocalBookEntity? = dao.book(bookId)
+    override suspend fun series(seriesId: String): LocalSeriesEntity? = dao.series(seriesId)
     override suspend fun fileForBook(bookId: String): LocalBookFileEntity? = dao.fileForBook(bookId)
     override suspend fun fileByFullHash(libraryId: String, fullHash: String): LocalBookFileEntity? =
         dao.fileByFullHash(libraryId, fullHash)
@@ -66,6 +102,31 @@ class RoomLocalCatalogStore @Inject constructor(
 
     override suspend fun allProgress(): List<LocalReadingProgressEntity> = dao.allProgress()
 
+    override suspend fun allBooks(): List<LocalBookEntity> = dao.allBooks()
+
+    override suspend fun collections(): List<LocalCollectionEntity> = dao.collections()
+
+    override suspend fun collection(collectionId: String): LocalCollectionEntity? = dao.collection(collectionId)
+
+    override suspend fun readLists(): List<LocalReadListEntity> = dao.readLists()
+
+    override suspend fun readList(readListId: String): LocalReadListEntity? = dao.readList(readListId)
+
+    override suspend fun allCollectionSeries(): List<LocalCollectionSeriesEntity> = dao.allCollectionSeries()
+
+    override suspend fun collectionSeriesFor(collectionId: String): List<LocalCollectionSeriesEntity> =
+        dao.collectionSeriesFor(collectionId)
+
+    override suspend fun allReadListBooks(): List<LocalReadListBookEntity> = dao.allReadListBooks()
+
+    override suspend fun readListBooksFor(readListId: String): List<LocalReadListBookEntity> =
+        dao.readListBooksFor(readListId)
+
+    override suspend fun maxCollectionSeriesSort(collectionId: String): Float? =
+        dao.maxCollectionSeriesSort(collectionId)
+
+    override suspend fun maxReadListBookSort(readListId: String): Float? = dao.maxReadListBookSort(readListId)
+
     override suspend fun upsertBook(book: LocalBookEntity) = dao.upsertBook(book)
     override suspend fun upsertFile(file: LocalBookFileEntity) = dao.upsertFile(file)
     override suspend fun upsertSeries(series: LocalSeriesEntity) = dao.upsertSeries(series)
@@ -77,6 +138,37 @@ class RoomLocalCatalogStore @Inject constructor(
         dao.deleteSeriesSourcesForLibrary(libraryId)
 
     override suspend fun deleteSourceRow(libraryId: String) = dao.deleteSourceRow(libraryId)
+
+    override suspend fun upsertCollection(collection: LocalCollectionEntity) =
+        dao.upsertCollection(collection)
+
+    override suspend fun upsertCollectionSeries(entries: List<LocalCollectionSeriesEntity>) =
+        dao.upsertCollectionSeries(entries)
+
+    override suspend fun deleteCollectionSeries(collectionId: String) =
+        dao.deleteCollectionSeries(collectionId)
+
+    override suspend fun deleteCollectionSeriesRow(collectionId: String, seriesId: String) =
+        dao.deleteCollectionSeriesRow(collectionId, seriesId)
+
+    override suspend fun deleteCollectionRow(collectionId: String) = dao.deleteCollectionRow(collectionId)
+
+    override suspend fun upsertReadList(readList: LocalReadListEntity) = dao.upsertReadList(readList)
+
+    override suspend fun upsertReadListBooks(entries: List<LocalReadListBookEntity>) =
+        dao.upsertReadListBooks(entries)
+
+    override suspend fun deleteReadListBooks(readListId: String) = dao.deleteReadListBooks(readListId)
+
+    override suspend fun deleteReadListBookRow(readListId: String, bookId: String) =
+        dao.deleteReadListBookRow(readListId, bookId)
+
+    override suspend fun deleteReadListRow(readListId: String) = dao.deleteReadListRow(readListId)
+
+    override suspend fun deleteAllCollections() = dao.deleteAllCollections()
+    override suspend fun deleteAllCollectionSeries() = dao.deleteAllCollectionSeries()
+    override suspend fun deleteAllReadLists() = dao.deleteAllReadLists()
+    override suspend fun deleteAllReadListBooks() = dao.deleteAllReadListBooks()
 }
 
 /** File operations kept separate from the catalog so a database transaction never wraps I/O. */
@@ -180,6 +272,9 @@ class LocalLibraryReconciler @Inject constructor(
         if (!originals.delete(original)) return@exclusive false
 
         catalog.transaction { catalog.deleteBookCascade(bookId) }
+        // A deleted book must not stay a member of a read list, and a series that lost its last
+        // volume must not keep its collection.
+        rebuildListsLocked()
         true
     }
 
@@ -240,6 +335,382 @@ class LocalLibraryReconciler @Inject constructor(
         }
     }
 
+    /**
+     * Re-derive the lists the catalog declares, folded with what the user did to them.
+     *
+     * [LocalLists] is still a pure projection of the book rows; [LocalListMerge] keeps the parts the
+     * user owns — added members, removed members, renamed and deleted lists — on top of it. The
+     * tables are rewritten wholesale, so a deleted volume can never linger in a list, while an edit
+     * survives the rescan that produced it. Ids are derived from the list's name, so a rebuild keeps
+     * every id: the screens' mapped stable ids and the pinned sets survive it.
+     */
+    suspend fun rebuildLists() = exclusive { rebuildListsLocked() }
+
+    private suspend fun rebuildListsLocked() {
+        val books = catalog.allBooks()
+        val stored = LocalListMerge.Stored(
+            collections = catalog.collections(),
+            collectionSeries = catalog.allCollectionSeries(),
+            readLists = catalog.readLists(),
+            readListBooks = catalog.allReadListBooks(),
+        )
+        // Empty catalog and empty tables: nothing to derive and nothing to clear.
+        if (books.isEmpty() && stored.collections.isEmpty() && stored.collectionSeries.isEmpty() &&
+            stored.readLists.isEmpty() && stored.readListBooks.isEmpty()
+        ) {
+            return
+        }
+        // A member the user added is still a projection of a real row: once its series or book is
+        // deleted, the membership goes with it — a user-made list must not keep a phantom member any
+        // more than a derived one may. Tombstones die with the row they guarded.
+        val seriesIds = books.mapNotNull { it.seriesId }.toSet()
+        val bookIds = books.map { it.bookId }.toSet()
+        val live = stored.copy(
+            collectionSeries = stored.collectionSeries.filter { it.seriesId in seriesIds },
+            readListBooks = stored.readListBooks.filter { it.bookId in bookIds },
+        )
+        val merged = LocalListMerge.merge(LocalLists.derive(books), live, System.currentTimeMillis())
+        // A foreground rescan usually changes nothing. Rewriting the tables anyway would rewrite
+        // every row's timestamp on each pass, which the "last modified" label would show as "today"
+        // forever; an unchanged derivation therefore leaves the rows (and their dates) alone.
+        if (merged.unchanged && live == stored) return
+        catalog.transaction {
+            catalog.deleteAllCollectionSeries()
+            catalog.deleteAllReadListBooks()
+            catalog.deleteAllCollections()
+            catalog.deleteAllReadLists()
+            merged.collections.forEach { catalog.upsertCollection(it) }
+            catalog.upsertCollectionSeries(merged.collectionSeries)
+            merged.readLists.forEach { catalog.upsertReadList(it) }
+            catalog.upsertReadListBooks(merged.readListBooks)
+        }
+    }
+
+    // ---- List edits ----
+    //
+    // The same rules the derivation follows, applied to a user's write: collections hold series, read
+    // lists hold books, and a list that a file declares is still editable — the file keeps supplying
+    // members, and the user's own additions and removals are stored beside them.
+
+    /**
+     * A collection holding [seriesIds], created unless a list already carries that name.
+     *
+     * Komga keys a list on its name, so "create" of an existing name *is* that list: the picker's
+     * create flow keeps working when the user typed the name of a collection the files declare, and
+     * a ComicInfo collection simply gains the series. Returns the id, or null for an empty request.
+     */
+    suspend fun createCollection(name: String, ordered: Boolean, seriesIds: Collection<String>): String? =
+        exclusive {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty() || seriesIds.isEmpty()) return@exclusive null
+            // Only real members: ids that came from another instance's screen cannot make a list.
+            val validIds = seriesIds.distinct().filter { catalog.series(it) != null }
+            if (validIds.isEmpty()) return@exclusive null
+            val existing = catalog.collections().firstOrNull {
+                !it.deleted && it.name.equals(trimmed, ignoreCase = true)
+            }
+            val collectionId = existing?.collectionId ?: LocalIds.collectionIdFor(trimmed)
+            val now = System.currentTimeMillis()
+            catalog.transaction {
+                val header = existing?.let {
+                    // Re-creating a name the user deleted revives it; the name and order stay theirs.
+                    it.copy(deleted = false, origin = LocalListOrigin.USER, lastModifiedAtMs = now)
+                } ?: LocalCollectionEntity(
+                    collectionId = collectionId,
+                    name = trimmed,
+                    ordered = ordered,
+                    sourceKind = LocalListSourceKind.MANUAL,
+                    createdAtMs = now,
+                    lastModifiedAtMs = now,
+                    origin = LocalListOrigin.USER,
+                )
+                catalog.upsertCollection(header)
+                if (addCollectionSeriesLocked(collectionId, validIds) > 0) {
+                    catalog.upsertCollection(header.copy(lastModifiedAtMs = now))
+                }
+            }
+            collectionId
+        }
+
+    /** Rename/reorder a collection. The name is the identity of a declared list, so it must stay unique. */
+    suspend fun renameCollection(collectionId: String, name: String, ordered: Boolean): Boolean = exclusive {
+        val header = catalog.collection(collectionId) ?: return@exclusive false
+        if (header.deleted) return@exclusive false
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return@exclusive false
+        val clash = catalog.collections().any {
+            it.collectionId != collectionId && !it.deleted && it.name.equals(trimmed, ignoreCase = true)
+        }
+        if (clash) return@exclusive false
+        catalog.upsertCollection(
+            header.copy(
+                name = trimmed,
+                ordered = ordered,
+                // The user now owns the name: a later scan may keep filling members, but it must not
+                // reset the title back to the ComicInfo field.
+                origin = LocalListOrigin.USER,
+                lastModifiedAtMs = System.currentTimeMillis(),
+            ),
+        )
+        true
+    }
+
+    /**
+     * Delete a collection. A list a file declares leaves a tombstone, because otherwise the next scan
+     * would re-create it from the same metadata; a list the user created simply disappears.
+     */
+    suspend fun deleteCollection(collectionId: String): Boolean = exclusive {
+        val header = catalog.collection(collectionId) ?: return@exclusive false
+        if (header.deleted) return@exclusive true
+        catalog.transaction {
+            catalog.deleteCollectionSeries(collectionId)
+            if (header.origin == LocalListOrigin.USER) {
+                catalog.deleteCollectionRow(collectionId)
+            } else {
+                catalog.upsertCollection(
+                    header.copy(deleted = true, lastModifiedAtMs = System.currentTimeMillis()),
+                )
+            }
+        }
+        true
+    }
+
+    suspend fun addSeriesToCollection(collectionId: String, seriesIds: Collection<String>): Boolean =
+        exclusive {
+            val header = catalog.collection(collectionId) ?: return@exclusive false
+            if (header.deleted) return@exclusive false
+            val now = System.currentTimeMillis()
+            catalog.transaction {
+                if (addCollectionSeriesLocked(collectionId, seriesIds) > 0) {
+                    catalog.upsertCollection(header.copy(lastModifiedAtMs = now))
+                }
+            }
+            true
+        }
+
+    /**
+     * Remove series from a collection. A member the files declared becomes a tombstone (the next
+     * derivation must not put it back); a member the user added is simply deleted. An empty
+     * collection is refused, as Komga refuses to strip a list of everything it holds.
+     */
+    suspend fun removeSeriesFromCollection(collectionId: String, seriesIds: Collection<String>): Boolean =
+        exclusive {
+            val header = catalog.collection(collectionId) ?: return@exclusive false
+            if (header.deleted) return@exclusive false
+            val rows = catalog.collectionSeriesFor(collectionId).filter { !it.removed }
+            val targets = rows.filter { it.seriesId in seriesIds }
+            if (targets.isEmpty()) return@exclusive true
+            if (targets.size == rows.size) return@exclusive false
+            val now = System.currentTimeMillis()
+            catalog.transaction {
+                targets.forEach { row ->
+                    if (row.origin == LocalListOrigin.USER) {
+                        catalog.deleteCollectionSeriesRow(collectionId, row.seriesId)
+                    } else {
+                        catalog.upsertCollectionSeries(listOf(row.copy(removed = true)))
+                    }
+                }
+                catalog.upsertCollection(header.copy(lastModifiedAtMs = now))
+            }
+            true
+        }
+
+    /** A read list holding [bookIds], created unless one already carries that name. See [createCollection]. */
+    suspend fun createReadList(
+        name: String,
+        summary: String,
+        ordered: Boolean,
+        bookIds: Collection<String>,
+    ): String? = exclusive {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || bookIds.isEmpty()) return@exclusive null
+        val validIds = bookIds.distinct().filter { catalog.book(it) != null }
+        if (validIds.isEmpty()) return@exclusive null
+        val existing = catalog.readLists().firstOrNull {
+            !it.deleted && it.name.equals(trimmed, ignoreCase = true)
+        }
+        val readListId = existing?.readListId ?: LocalIds.readListIdFor(trimmed)
+        val now = System.currentTimeMillis()
+        catalog.transaction {
+            val header = existing?.let {
+                it.copy(deleted = false, origin = LocalListOrigin.USER, lastModifiedAtMs = now)
+            } ?: LocalReadListEntity(
+                readListId = readListId,
+                name = trimmed,
+                summary = summary,
+                ordered = ordered,
+                sourceKind = LocalListSourceKind.MANUAL,
+                createdAtMs = now,
+                lastModifiedAtMs = now,
+                origin = LocalListOrigin.USER,
+            )
+            catalog.upsertReadList(header)
+            if (addReadListBooksLocked(readListId, validIds) > 0) {
+                catalog.upsertReadList(header.copy(lastModifiedAtMs = now))
+            }
+        }
+        readListId
+    }
+
+    suspend fun renameReadList(readListId: String, name: String, summary: String, ordered: Boolean): Boolean =
+        exclusive {
+            val header = catalog.readList(readListId) ?: return@exclusive false
+            if (header.deleted) return@exclusive false
+            val trimmed = name.trim()
+            if (trimmed.isEmpty()) return@exclusive false
+            val clash = catalog.readLists().any {
+                it.readListId != readListId && !it.deleted && it.name.equals(trimmed, ignoreCase = true)
+            }
+            if (clash) return@exclusive false
+            catalog.upsertReadList(
+                header.copy(
+                    name = trimmed,
+                    summary = summary,
+                    ordered = ordered,
+                    origin = LocalListOrigin.USER,
+                    lastModifiedAtMs = System.currentTimeMillis(),
+                ),
+            )
+            true
+        }
+
+    suspend fun deleteReadList(readListId: String): Boolean = exclusive {
+        val header = catalog.readList(readListId) ?: return@exclusive false
+        if (header.deleted) return@exclusive true
+        catalog.transaction {
+            catalog.deleteReadListBooks(readListId)
+            if (header.origin == LocalListOrigin.USER) {
+                catalog.deleteReadListRow(readListId)
+            } else {
+                catalog.upsertReadList(
+                    header.copy(deleted = true, lastModifiedAtMs = System.currentTimeMillis()),
+                )
+            }
+        }
+        true
+    }
+
+    suspend fun addBooksToReadList(readListId: String, bookIds: Collection<String>): Boolean = exclusive {
+        val header = catalog.readList(readListId) ?: return@exclusive false
+        if (header.deleted) return@exclusive false
+        val now = System.currentTimeMillis()
+        catalog.transaction {
+            if (addReadListBooksLocked(readListId, bookIds) > 0) {
+                catalog.upsertReadList(header.copy(lastModifiedAtMs = now))
+            }
+        }
+        true
+    }
+
+    suspend fun removeBooksFromReadList(readListId: String, bookIds: Collection<String>): Boolean = exclusive {
+        val header = catalog.readList(readListId) ?: return@exclusive false
+        if (header.deleted) return@exclusive false
+        val rows = catalog.readListBooksFor(readListId).filter { !it.removed }
+        val targets = rows.filter { it.bookId in bookIds }
+        if (targets.isEmpty()) return@exclusive true
+        if (targets.size == rows.size) return@exclusive false
+        val now = System.currentTimeMillis()
+        catalog.transaction {
+            targets.forEach { row ->
+                if (row.origin == LocalListOrigin.USER) {
+                    catalog.deleteReadListBookRow(readListId, row.bookId)
+                } else {
+                    catalog.upsertReadListBooks(listOf(row.copy(removed = true)))
+                }
+            }
+            catalog.upsertReadList(header.copy(lastModifiedAtMs = now))
+        }
+        true
+    }
+
+    /**
+     * Re-number a collection after a drag. The members the user placed become theirs ([LocalListOrigin.USER]),
+     * so the next derivation keeps the manual order instead of re-sorting the file's membership.
+     */
+    suspend fun reorderCollection(collectionId: String, orderedSeriesIds: List<String>): Boolean = exclusive {
+        val header = catalog.collection(collectionId) ?: return@exclusive false
+        if (header.deleted) return@exclusive false
+        val rows = catalog.collectionSeriesFor(collectionId).filter { !it.removed }.associateBy { it.seriesId }
+        if (rows.isEmpty() || orderedSeriesIds.size != rows.size) return@exclusive false
+        if (orderedSeriesIds.any { it !in rows }) return@exclusive false
+        val now = System.currentTimeMillis()
+        catalog.transaction {
+            catalog.upsertCollectionSeries(
+                orderedSeriesIds.mapIndexed { index, seriesId ->
+                    rows.getValue(seriesId).copy(sortNumber = index.toFloat(), origin = LocalListOrigin.USER)
+                },
+            )
+            catalog.upsertCollection(
+                header.copy(ordered = true, lastModifiedAtMs = now),
+            )
+        }
+        true
+    }
+
+    /** Re-number a read list after a drag; same ownership rule as [reorderCollection]. */
+    suspend fun reorderReadList(readListId: String, orderedBookIds: List<String>): Boolean = exclusive {
+        val header = catalog.readList(readListId) ?: return@exclusive false
+        if (header.deleted) return@exclusive false
+        val rows = catalog.readListBooksFor(readListId).filter { !it.removed }.associateBy { it.bookId }
+        if (rows.isEmpty() || orderedBookIds.size != rows.size) return@exclusive false
+        if (orderedBookIds.any { it !in rows }) return@exclusive false
+        val now = System.currentTimeMillis()
+        catalog.transaction {
+            catalog.upsertReadListBooks(
+                orderedBookIds.mapIndexed { index, bookId ->
+                    rows.getValue(bookId).copy(sortNumber = index.toFloat(), origin = LocalListOrigin.USER)
+                },
+            )
+            catalog.upsertReadList(header.copy(ordered = true, lastModifiedAtMs = now))
+        }
+        true
+    }
+
+    /** Append members in the order given, after everything already in the list. Returns how many were added. */
+    private suspend fun addCollectionSeriesLocked(
+        collectionId: String,
+        seriesIds: Collection<String>,
+    ): Int {
+        val current = catalog.collectionSeriesFor(collectionId).associateBy { it.seriesId }
+        var sort = catalog.maxCollectionSeriesSort(collectionId) ?: 0f
+        val appended = mutableListOf<LocalCollectionSeriesEntity>()
+        seriesIds.distinct().forEach { seriesId ->
+            // Only real members: an id from another instance's screen must not become a dangling row.
+            if (catalog.series(seriesId) == null) return@forEach
+            val existing = current[seriesId]
+            if (existing != null && !existing.removed) return@forEach
+            sort += 1f
+            appended += LocalCollectionSeriesEntity(
+                collectionId = collectionId,
+                seriesId = seriesId,
+                sortNumber = existing?.sortNumber ?: sort,
+                origin = LocalListOrigin.USER,
+            )
+        }
+        if (appended.isNotEmpty()) catalog.upsertCollectionSeries(appended)
+        return appended.size
+    }
+
+    private suspend fun addReadListBooksLocked(readListId: String, bookIds: Collection<String>): Int {
+        val current = catalog.readListBooksFor(readListId).associateBy { it.bookId }
+        var sort = catalog.maxReadListBookSort(readListId) ?: 0f
+        val appended = mutableListOf<LocalReadListBookEntity>()
+        bookIds.distinct().forEach { bookId ->
+            if (catalog.book(bookId) == null) return@forEach
+            val existing = current[bookId]
+            if (existing != null && !existing.removed) return@forEach
+            sort += 1f
+            appended += LocalReadListBookEntity(
+                readListId = readListId,
+                bookId = bookId,
+                sortNumber = existing?.sortNumber ?: sort,
+                origin = LocalListOrigin.USER,
+            )
+        }
+        if (appended.isNotEmpty()) catalog.upsertReadListBooks(appended)
+        return appended.size
+    }
+
     /** Remove a linked library: its rows only. The folder and every file in it stay untouched. */
     suspend fun deleteLinkedLibrary(libraryId: String) = exclusive {
         catalog.filesForLibrary(libraryId).map { it.bookId }.distinct().forEach { bookId ->
@@ -248,5 +719,6 @@ class LocalLibraryReconciler @Inject constructor(
         catalog.deleteSeriesForLibrary(libraryId)
         catalog.deleteSeriesSourcesForLibrary(libraryId)
         catalog.deleteSourceRow(libraryId)
+        rebuildListsLocked()
     }
 }

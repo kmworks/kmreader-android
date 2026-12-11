@@ -79,6 +79,8 @@ fun AddToListSheet(
         onDone: (ListEntry?) -> Unit,
     ) -> Unit)? = null,
 ) {
+    // A read list is a book list and a collection is a series list, so each picker offers only the
+    // creation that can be seeded with what the user selected (Komga rejects empty bodies).
     val showCreateCollection = onCreateCollection != null && selection.seriesIds.isNotEmpty()
     val showCreateReadList = onCreateReadList != null &&
         (selection.bookIds.isNotEmpty() || selection.seriesIds.isNotEmpty())

@@ -40,8 +40,11 @@ class SearchRepository @Inject constructor(
      * The series a caller pinned through `extraConditions` (the series detail page asks for its own
      * volumes this way). The local source needs it explicitly instead of building a server condition.
      */
-    private fun List<JsonObject>.seriesIdCondition(): String? = firstNotNullOfOrNull { condition ->
-        condition["seriesId"]?.jsonObject?.get("value")?.jsonPrimitive?.contentOrNull
+    private fun List<JsonObject>.seriesIdCondition(): String? = conditionValue("seriesId")
+
+    /** The list a caller pinned through `extraConditions` (collection/read list detail pages). */
+    private fun List<JsonObject>.conditionValue(key: String): String? = firstNotNullOfOrNull { condition ->
+        condition[key]?.jsonObject?.get("value")?.jsonPrimitive?.contentOrNull
     }
 
     private fun listSearchApi(): ListSearchApi? =
@@ -108,6 +111,11 @@ class SearchRepository @Inject constructor(
         unpaged: Boolean? = null,
     ): Paged<Book> {
         if (isLocal()) {
+            // A read list is defined by its membership and its own order, which the local catalog
+            // answers directly; the generic browse would hand back the whole catalog.
+            extraConditions.conditionValue("readListId")?.let { readListId ->
+                return localCatalog.readListBooks(readListId, page = page, size = size).toUiBookPage()
+            }
             return localCatalog.booksPage(page, size, options, term, extraConditions.seriesIdCondition(), libraryIds)
                 .toUiBookPage()
         }
@@ -141,6 +149,14 @@ class SearchRepository @Inject constructor(
         page: Int = 0,
         size: Int = 20,
     ): Paged<SampleData.ListEntry> {
+        if (isLocal()) {
+            val result = localCatalog.readListsPage(page = page, size = size, libraryIds = libraryIds)
+            return Paged(
+                result.items.map { it.toListEntry() },
+                result.hasMore,
+                result.totalElements,
+            )
+        }
         val api = sessionManager.clients.value?.readlists
             ?: return Paged(emptyList(), hasMore = false)
         val result = api.getReadLists(
@@ -164,6 +180,14 @@ class SearchRepository @Inject constructor(
         page: Int = 0,
         size: Int = 20,
     ): Paged<SampleData.ListEntry> {
+        if (isLocal()) {
+            val result = localCatalog.collectionsPage(page = page, size = size, libraryIds = libraryIds)
+            return Paged(
+                result.items.map { it.toListEntry() },
+                result.hasMore,
+                result.totalElements,
+            )
+        }
         val api = sessionManager.clients.value?.collections
             ?: return Paged(emptyList(), hasMore = false)
         val result = api.getCollections(
@@ -346,6 +370,16 @@ class SearchRepository @Inject constructor(
         unpaged: Boolean? = null,
     ): Paged<Series>? {
         if (isLocal()) {
+            // A collection detail pins its membership through a condition, exactly like the server
+            // query: without this branch the local browse would answer with the whole shelf.
+            extraConditions.conditionValue("collectionId")?.let { collectionId ->
+                return localCatalog.collectionSeries(
+                    collectionId,
+                    page = page,
+                    size = size,
+                    unpaged = unpaged == true,
+                ).toUiSeriesPage()
+            }
             return localCatalog.seriesPage(page, size, options, libraryIds = libraryIds).toUiSeriesPage()
         }
         val api = listSearchApi() ?: return null
@@ -373,6 +407,16 @@ class SearchRepository @Inject constructor(
         unpaged: Boolean? = null,
     ): Paged<Book>? {
         if (isLocal()) {
+            // A read list detail pins its membership the same way a server query does; answering with
+            // the whole shelf here is what made a local read list show every book on the device.
+            extraConditions.conditionValue("readListId")?.let { readListId ->
+                return localCatalog.readListBooks(
+                    readListId,
+                    page = page,
+                    size = size,
+                    unpaged = unpaged == true,
+                ).toUiBookPage()
+            }
             // The series detail asks for every volume at once (unpaged): a local page cut at the default
             // size would silently hide the volumes past it, with no paging affordance to reach them.
             val localSize = if (unpaged == true) Int.MAX_VALUE else size

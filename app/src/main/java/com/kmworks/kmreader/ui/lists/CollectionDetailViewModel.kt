@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.BatchOperationController
 import com.kmworks.kmreader.core.data.BatchOperationOutcome
@@ -72,6 +73,11 @@ data class CollectionDetailUiState(
     val createdDate: String? = null,
     val lastModifiedDate: String? = null,
     val isAdmin: Boolean = false,
+    /**
+     * May rename, delete and remove members. A server gates that on the admin role; On My Device has
+     * no roles and the catalog is the user's own, so it always can.
+     */
+    val canManageMembers: Boolean = false,
     /** komf is an admin-only server capability; no Match action is rendered without it. */
     val komfAvailable: Boolean = false,
     val memberRemovalRunning: Boolean = false,
@@ -104,6 +110,8 @@ class CollectionDetailViewModel @Inject constructor(
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private fun isLocalSession() = sessionManager.activeSession.value is ActiveSession.Local
 
     private val _collections = MutableStateFlow<List<ListEntry>?>(null)
     val collections: StateFlow<List<ListEntry>?> = _collections.asStateFlow()
@@ -149,7 +157,17 @@ class CollectionDetailViewModel @Inject constructor(
             ) { isAdmin, profile ->
                 isAdmin to (isAdmin && profile?.features?.contains(ServerFeature.Komf) == true)
             }.collect { (isAdmin, komfAvailable) ->
-                _uiState.update { it.copy(isAdmin = isAdmin, komfAvailable = komfAvailable) }
+                // The saved server's role is not this device's: a local collection is managed by
+                // whoever holds the device, and nothing on it may require a server capability.
+                val local = isLocalSession()
+                val admin = isAdmin && !local
+                _uiState.update {
+                    it.copy(
+                        isAdmin = admin,
+                        canManageMembers = admin || local,
+                        komfAvailable = admin && komfAvailable,
+                    )
+                }
             }
         }
         observeContentChanges()
@@ -271,21 +289,23 @@ class CollectionDetailViewModel @Inject constructor(
         loadedId = stableId
         val gen = ++generation
         val clients = sessionManager.clients.value
+        val hasSession = clients != null || isLocalSession()
         val dtoId = detailRepository.collectionDtoId(stableId)
         loadJob?.cancel()
         if (contentId != stableId) {
             val capabilities = _uiState.value.let { it.isAdmin to it.komfAvailable }
             displayedOptions = null
             _uiState.value = CollectionDetailUiState(
-                hasSession = clients != null,
-                isAdmin = capabilities.first,
+                hasSession = hasSession,
+                isAdmin = capabilities.first && !isLocalSession(),
+                canManageMembers = capabilities.first || isLocalSession(),
                 komfAvailable = capabilities.second,
             )
             _collections.value = null
         }
         currentDtoId = dtoId
-        if (clients == null || dtoId == null) {
-            _uiState.update { it.copy(hasSession = clients != null, loading = false) }
+        if (!hasSession || dtoId == null) {
+            _uiState.update { it.copy(hasSession = hasSession, loading = false) }
             return
         }
         // A reload of the same collection keeps the rows and the pages it already loaded; the loading flag alone
@@ -423,12 +443,14 @@ class CollectionDetailViewModel @Inject constructor(
      */
     fun ensureCollectionsLoaded() {
         val clients = sessionManager.clients.value
-        if (clients == null || serverReachability.offline.value) return
+        // On My Device has no client at all; its catalog is read from disk, not from a server.
+        if (clients == null && !isLocalSession()) return
+        if (serverReachability.offline.value) return
         listTargetsJob?.cancel()
         listTargetsJob = viewModelScope.launch {
             try {
                 val dtos = listRepository.collections()
-                if (sessionManager.clients.value?.cacheNamespace != clients.cacheNamespace) return@launch
+                if (sessionManager.clients.value?.cacheNamespace != clients?.cacheNamespace) return@launch
                 val entries = dtos.map { it.toListEntry() }
                 val members = entries.zip(dtos).associate { (entry, dto) ->
                     entry.id to dto.seriesIds.toSet()
@@ -458,7 +480,9 @@ class CollectionDetailViewModel @Inject constructor(
         stableIds: Set<Int>,
         onComplete: (Boolean) -> Unit,
     ): Boolean {
-        if (!_uiState.value.isAdmin || sessionManager.clients.value == null || serverReachability.offline.value) return false
+        val local = isLocalSession()
+        if (!_uiState.value.canManageMembers || serverReachability.offline.value) return false
+        if (sessionManager.clients.value == null && !local) return false
         val collectionDtoId = detailRepository.collectionDtoId(entry.id) ?: return false
         val targets = targetsFor(stableIds)
         if (targets.isEmpty() || targets.size != stableIds.size) return false
@@ -657,6 +681,55 @@ class CollectionDetailViewModel @Inject constructor(
             onComplete(retained)
         }
         return true
+    }
+
+    /**
+     * Commit the member order a drag produced, in stable ids of the visible window. Only those slots
+     * move within the full membership, so a paged collection keeps the series it never loaded. See
+     * [ActionRepository.reorderCollectionSeries] for the write.
+     */
+    fun reorderSeries(orderedStableIds: List<Int>) {
+        val dtoId = currentDtoId ?: return
+        if (!_uiState.value.canManageMembers) return
+        val full = _uiState.value.seriesDtoIds
+        val dtoByStable = full.associateBy { StableIds.series(it) }
+        val visible = _uiState.value.series.orEmpty().map { it.id }
+        val reordered = when {
+            orderedStableIds.size == full.size -> orderedStableIds.mapNotNull { dtoByStable[it] }
+            visible.size == orderedStableIds.size -> {
+                val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
+                if (moved.size != visible.size) return
+                full.toMutableList().also { result ->
+                    visible.forEachIndexed { slot, stableId ->
+                        val index = result.indexOfFirst { StableIds.series(it) == stableId }
+                        if (index >= 0) result[index] = moved[slot]
+                    }
+                }
+            }
+            else -> return
+        }
+        if (reordered.size != full.size || reordered == full) return
+        // Optimistic, like the read list: no snap-back on release, and a failed write restores the
+        // real order through a reload instead of leaving the dragged sequence on screen.
+        val rows = _uiState.value.series.orEmpty().associateBy { it.id }
+        _uiState.update {
+            it.copy(
+                seriesDtoIds = reordered,
+                series = orderedStableIds.mapNotNull { stableId -> rows[stableId] },
+            )
+        }
+        viewModelScope.launch {
+            val ok = actionRepository.reorderCollectionSeries(dtoId, reordered)
+            if (!ok) {
+                _events.emit(
+                    context.getString(
+                        R.string.common_action_failed_retry,
+                        context.getString(R.string.lists_reorder_action),
+                    ),
+                )
+                reloadDetail()
+            }
+        }
     }
 
     /**

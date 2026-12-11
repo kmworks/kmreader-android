@@ -407,7 +407,7 @@ private fun ListsGroupPage(
     state: ListsUiState,
     onBack: () -> Unit,
     onOpenEntry: (ListEntry) -> Unit,
-    onEntryMenu: (ListEntry) -> Unit,
+    onEntryMenu: ((ListEntry) -> Unit)?,
     onLoadMore: () -> Unit,
     snackbarHostState: SnackbarHostState,
     onCreateSmartList: (() -> Unit)? = null,
@@ -514,7 +514,7 @@ private fun ListsGroupPage(
                         ListEntryCard(
                             entry = entry,
                             onClick = { onOpenEntry(entry) },
-                            onLongClick = { onEntryMenu(entry) },
+                            onLongClick = onEntryMenu?.let { menu -> { menu(entry) } },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -545,7 +545,7 @@ private fun ListStrip(
     loadingMore: Boolean = false,
     onLoadMore: () -> Unit = {},
     onOpenEntry: (ListEntry) -> Unit,
-    onEntryMenu: (ListEntry) -> Unit,
+    onEntryMenu: ((ListEntry) -> Unit)?,
     onOpen: (() -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
@@ -597,7 +597,7 @@ private fun ListStrip(
                 ListEntryCard(
                     entry = entry,
                     onClick = { onOpenEntry(entry) },
-                    onLongClick = { onEntryMenu(entry) },
+                    onLongClick = onEntryMenu?.let { menu -> { menu(entry) } },
                     modifier = Modifier.width(110.dp),
                 )
             }
@@ -626,7 +626,8 @@ private fun ListStrip(
 private fun ListEntryCard(
     entry: ListEntry,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    /** null when the list is read-only (On My Device): there is no menu a local list could honour. */
+    onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -696,10 +697,11 @@ private fun ListsTabBody(
     state: ListsUiState,
     groups: List<ListsStripGroup>,
     snackbarHostState: SnackbarHostState,
-    onOpenPinSheet: () -> Unit,
+    /** null for a read-only (On My Device) tab: pins are server-scoped ids. */
+    onOpenPinSheet: (() -> Unit)?,
     onOpenGroup: (ListsGroupKind) -> Unit,
     onOpenEntry: (ListsGroupKind, ListEntry) -> Unit,
-    onEntryMenu: (ListsGroupKind, ListEntry) -> Unit,
+    onEntryMenu: ((ListsGroupKind, ListEntry) -> Unit)?,
     onCreateSmartList: (() -> Unit)? = null,
 ) {
     var scopeMenuOpen by remember { mutableStateOf(false) }
@@ -782,14 +784,16 @@ private fun ListsTabBody(
                                 },
                             )
                         }
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.dashboard_pin_libraries)) },
-                            onClick = {
-                                scopeMenuOpen = false
-                                onOpenPinSheet()
-                            },
-                        )
+                        if (onOpenPinSheet != null) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.dashboard_pin_libraries)) },
+                                onClick = {
+                                    scopeMenuOpen = false
+                                    onOpenPinSheet()
+                                },
+                            )
+                        }
                     }
                 }
             },
@@ -832,6 +836,17 @@ private fun ListsTabBody(
                         )
                     }
                 }
+                // A device catalog starts empty: nothing is declared and nothing created yet, and the
+                // empty state has to say where lists come from instead of implying a sync.
+                if (state.isLocal && groups.isEmpty() && !state.loading && state.error == null) {
+                    item(key = "empty-local") {
+                        EmptyState(
+                            title = stringResource(R.string.lists_local_empty_title),
+                            subtitle = stringResource(R.string.lists_local_empty_subtitle),
+                            modifier = Modifier.fillParentMaxSize(),
+                        )
+                    }
+                }
                 items(groups, key = { it.kind }) { group ->
                     ListStrip(
                         group = group,
@@ -847,7 +862,7 @@ private fun ListsTabBody(
                             ListsGroupKind.SmartLists -> viewModel::loadMoreSmartLists
                         },
                         onOpenEntry = { entry -> onOpenEntry(group.kind, entry) },
-                        onEntryMenu = { entry -> onEntryMenu(group.kind, entry) },
+                        onEntryMenu = onEntryMenu?.let { menu -> { entry -> menu(group.kind, entry) } },
                         // No session or an empty group means there is nothing to see all of, so the
                         // header stops advertising the page (and draws no chevron) instead of pushing
                         // an empty grid.

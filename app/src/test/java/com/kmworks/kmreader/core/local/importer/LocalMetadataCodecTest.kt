@@ -18,6 +18,11 @@ class LocalMetadataCodecTest {
             genres = listOf("Fantasy"),
             publisher = "Image",
             year = 2014,
+            seriesGroups = listOf("Batman", "Noir"),
+            alternateSeries = "Knightfall",
+            alternateNumber = "2",
+            storyArcs = listOf("Court of Owls"),
+            storyArcNumbers = listOf("1"),
         )
 
         assertEquals(metadata, LocalMetadataCodec.decode(LocalMetadataCodec.encode(metadata)))
@@ -31,6 +36,10 @@ class LocalMetadataCodecTest {
         assertEquals("", decoded.seriesTitle)
         assertTrue(decoded.writers.isEmpty())
         assertEquals(null, decoded.year)
+        // Rows written before the list fields existed must not turn into "this book belongs nowhere".
+        assertTrue(decoded.seriesGroups.isEmpty())
+        assertEquals("", decoded.alternateSeries)
+        assertTrue(decoded.storyArcs.isEmpty())
     }
 
     @Test

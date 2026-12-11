@@ -24,6 +24,17 @@ data class LocalBookMetadata(
     val genres: List<String> = emptyList(),
     val publisher: String = "",
     val year: Int? = null,
+    /**
+     * ComicInfo list fields, mapped exactly as Komga's `ComicInfoProvider` reads them: a
+     * `<SeriesGroup>` makes the *series* a member of a collection, `<AlternateSeries>` and
+     * `<StoryArc>` make the *book* a member of a read list, and each carries its own order number.
+     * Defaults keep rows written by older builds decoding.
+     */
+    val seriesGroups: List<String> = emptyList(),
+    val alternateSeries: String = "",
+    val alternateNumber: String = "",
+    val storyArcs: List<String> = emptyList(),
+    val storyArcNumbers: List<String> = emptyList(),
 )
 
 /** JSON codec for [LocalBookMetadata]; unknown keys are ignored so older rows keep decoding. */
@@ -106,10 +117,21 @@ object ComicInfoParser {
                 .filter { it.isNotEmpty() },
             publisher = values["publisher"].orEmpty(),
             year = values["year"]?.toIntOrNull(),
+            // Komga splits these on a comma only (its ComicInfoProvider reads a comma-separated
+            // list), so a semicolon inside a group name stays part of the name here too.
+            seriesGroups = values["seriesgroup"].splitList(),
+            alternateSeries = values["alternateseries"].orEmpty(),
+            alternateNumber = values["alternatenumber"].orEmpty(),
+            storyArcs = values["storyarc"].splitList(),
+            storyArcNumbers = values["storyarcnumber"].splitList(),
         )
     }
 
+    private fun String?.splitList(): List<String> =
+        this.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
     private val knownFields = setOf(
         "title", "series", "number", "summary", "writer", "genre", "publisher", "year",
+        "seriesgroup", "alternateseries", "alternatenumber", "storyarc", "storyarcnumber",
     )
 }

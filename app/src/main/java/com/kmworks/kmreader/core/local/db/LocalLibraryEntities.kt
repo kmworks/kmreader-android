@@ -192,6 +192,104 @@ data class LocalEpubBookmarkEntity(
     val modifiedAtMs: Long,
 )
 
+/** What declared a list: a ComicInfo field, or the user creating it on the device. */
+object LocalListSourceKind {
+    const val SERIES_GROUP = "series-group"
+    const val ALTERNATE_SERIES = "alternate-series"
+    const val STORY_ARC = "story-arc"
+    const val MANUAL = "manual"
+}
+
+/**
+ * Who owns a list row: the file that declares it, or the user.
+ *
+ * A derived row is re-computed on every scan; a `user` row is intent and must survive it — that is
+ * how "put this series in the collection" and "rename this ComicInfo collection" outlive a rescan
+ * that would otherwise re-derive the file's version.
+ */
+object LocalListOrigin {
+    const val DERIVED = "derived"
+    const val USER = "user"
+}
+
+/**
+ * A collection. Komga's collections hold *series*, not books, so membership is a series id even
+ * though a ComicInfo `<SeriesGroup>` is read from one volume's metadata.
+ *
+ * Lists are catalog-wide rather than per library: Komga keys an imported list on its name, and the
+ * same name in two linked folders is one collection there too.
+ *
+ * The row outlives a scan in two ways ([origin], [deleted]): a renamed ComicInfo collection keeps its
+ * name, and a deleted one stays a tombstone so the next derivation cannot bring it back.
+ */
+@Entity(
+    tableName = "local_collections",
+    primaryKeys = ["collectionId"],
+    indices = [Index("name")],
+)
+data class LocalCollectionEntity(
+    val collectionId: String,
+    val name: String,
+    val ordered: Boolean = false,
+    val sourceKind: String = LocalListSourceKind.SERIES_GROUP,
+    val createdAtMs: Long,
+    val lastModifiedAtMs: Long,
+    val origin: String = LocalListOrigin.DERIVED,
+    /** Deleted by the user: hidden from every read, kept so a scan does not re-create the list. */
+    val deleted: Boolean = false,
+)
+
+/**
+ * One collection member. [origin] says who put it there; [removed] is the user taking a member out
+ * of a **derived** collection — a tombstone, because the declaration would otherwise add it back on
+ * the next scan. A user-added member is removed by deleting the row instead.
+ */
+@Entity(
+    tableName = "local_collection_series",
+    primaryKeys = ["collectionId", "seriesId"],
+    indices = [Index("seriesId")],
+)
+data class LocalCollectionSeriesEntity(
+    val collectionId: String,
+    val seriesId: String,
+    /** Position inside an ordered collection; 0 for the unordered ones ComicInfo produces. */
+    val sortNumber: Float = 0f,
+    val origin: String = LocalListOrigin.DERIVED,
+    val removed: Boolean = false,
+)
+
+/** A read list; holds books, in order. See [LocalCollectionEntity] for [origin] and [deleted]. */
+@Entity(
+    tableName = "local_read_lists",
+    primaryKeys = ["readListId"],
+    indices = [Index("name")],
+)
+data class LocalReadListEntity(
+    val readListId: String,
+    val name: String,
+    val summary: String = "",
+    val ordered: Boolean = true,
+    val sourceKind: String = LocalListSourceKind.ALTERNATE_SERIES,
+    val createdAtMs: Long,
+    val lastModifiedAtMs: Long,
+    val origin: String = LocalListOrigin.DERIVED,
+    val deleted: Boolean = false,
+)
+
+@Entity(
+    tableName = "local_read_list_books",
+    primaryKeys = ["readListId", "bookId"],
+    indices = [Index("bookId")],
+)
+data class LocalReadListBookEntity(
+    val readListId: String,
+    val bookId: String,
+    /** `<AlternateNumber>` / `<StoryArcNumber>`: the list's own order, not the series number. */
+    val sortNumber: Float = 0f,
+    val origin: String = LocalListOrigin.DERIVED,
+    val removed: Boolean = false,
+)
+
 object LocalImportState {
     const val QUEUED = "queued"
     const val COPYING = "copying"

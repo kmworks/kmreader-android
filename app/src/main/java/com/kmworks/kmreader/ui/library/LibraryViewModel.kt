@@ -51,6 +51,7 @@ import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.completionMessage
 import com.kmworks.kmreader.ui.components.failureMessage
 import com.kmworks.kmreader.ui.components.notificationMessage
+import com.kmworks.kmreader.ui.components.normalizeLibraryScope
 import com.kmworks.kmreader.ui.components.resolveLibraryScopeIds
 import com.kmworks.kmreader.ui.detail.BookBatchMetadataLoadResult
 import com.kmworks.kmreader.ui.detail.BookMetadataDraft
@@ -803,6 +804,15 @@ class LibraryViewModel @Inject constructor(
             val previousSeries = if (sameQuery) _state.value.series.orEmpty() else emptyList()
             val previousBooks = if (sameQuery) _state.value.books.orEmpty() else emptyList()
             val libraries = libraryRepository.libraries()
+            // A scope that names a library this instance does not have is not a choice: it filters the
+            // shelf down to nothing and the menu offers no way out. Reset it and persist the reset —
+            // the Lists tab already did this; the library tab silently kept the dead scope.
+            val resolvedScope = normalizeLibraryScope(scope, libraries)
+            if (resolvedScope != scope) {
+                appSettings.setLibraryBrowseScope(resolvedScope)
+                // The write re-emits the query with the usable scope; let that pass load it.
+                return
+            }
             val (seriesItems, bookItems) = coroutineScope {
                 val series = async { seriesFeed.reload(previousSeries, keepSeriesPages, newQuery = !sameQuery) }
                 val books = async { booksFeed.reload(previousBooks, keepBooksPages, newQuery = !sameQuery) }

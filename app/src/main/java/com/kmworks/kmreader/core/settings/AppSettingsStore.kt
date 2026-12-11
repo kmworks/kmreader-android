@@ -120,12 +120,17 @@ class AppSettingsStore @Inject constructor(
     // server that never recorded one falls back to [SCOPE_ALL]: entering a server lists every library,
     // and only an explicit choice by the user makes "pinned" the active scope.
 
-    /** Instance key of the active session (empty while no server is configured). */
-    private val activeInstanceKey: Flow<String> = serverConfig.config
+    /**
+     * Instance key of the active **session**, not of the saved Komga configuration. On My Device keeps
+     * that configuration while it is active, so reading it here stored a local choice in the server's
+     * namespace: switching between the two then carried the other instance's library scope over, and
+     * normalized it away again on the way back.
+     */
+    private val activeInstanceKey: Flow<String> = serverConfig.activeSession
         .map { it.instanceStorageKey() }
         .distinctUntilChanged()
 
-    private suspend fun currentInstanceKey(): String = serverConfig.config.first().instanceStorageKey()
+    private suspend fun currentInstanceKey(): String = serverConfig.activeSession.first().instanceStorageKey()
 
     /**
      * Preference name of [prefix] for one instance. `@` never occurs in an instance key (it is sanitized

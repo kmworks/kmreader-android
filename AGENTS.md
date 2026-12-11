@@ -61,6 +61,11 @@ post-generation fixes in `core/api/build.gradle.kts`.
   not a non-null `ServerConfig` or `clients != null`. Local Mode has the fixed `LocalInstance.ID`
   and never builds `ApiClients`, so it cannot reach the saved Komga server. The Komga credentials
   stay in DataStore while Local is active: returning to the server must not need a new login.
+- **Per-instance preferences key on the session, not on the saved Komga config**: `AppSettingsStore` and
+  `FilterPresetStore` read `serverConfig.activeSession` through `ActiveSession.instanceStorageKey()`.
+  A Komga session keeps its historical key, On My Device gets `local#…`. Reading `serverConfig.config`
+  instead stored a local library scope in the preserved server's namespace, so switching instances
+  showed the other one's library ids and overwrote its remembered choice.
 - **Two session flows, and which one a content load may use**: `activeSession` flips the moment
   DataStore publishes a configuration; `SessionManager.clients` is rebuilt from that same write a
   moment later, and a Local → server switch starts from *no* client at all. Every repository reads
@@ -136,6 +141,34 @@ post-generation fixes in `core/api/build.gradle.kts`.
   `LocalImportManager.enqueueAll` (deduplicated against jobs still copying). While a Komga session is
   active it asks first — KMReader has no write API, so the file becomes a local book and the server is
   not touched. Never auto-switch instance after an import.
+- **Local collections and read lists are declared *and* editable**: `LocalLists.derive` maps ComicInfo
+  the way Komga's `ComicInfoProvider` does — `<SeriesGroup>` puts the *series* in a collection,
+  `<AlternateSeries>` + `<AlternateNumber>` and `<StoryArc>` + `<StoryArcNumber>` put the *book* in a
+  read list ordered by those numbers (paired by index, one number covering every arc, none meaning
+  declaration order). On top of that the user can create, rename, delete and re-member any list, and a
+  scan must not undo it: every list row carries an owner (`LocalListOrigin.DERIVED` / `USER`, plus
+  `deleted` on a list and `removed` on a member), and `LocalListMerge` folds the stored intent into the
+  derivation — a user-added member wins and keeps its place, a removed derived member leaves a
+  tombstone, a renamed list keeps its name (`origin = USER`), a deleted declared list stays a
+  tombstone, and a list whose declaration vanished survives only if the user put something in it.
+  `LocalLibraryReconciler.rebuildLists` writes that merge wholesale after a scan, import or delete, so
+  a removed volume cannot linger in a list; ids come from the list's name
+  (`LocalIds.collectionIdFor` / `readListIdFor`), so a rebuild keeps them — and so "create a list with
+  an existing name" means *that* list, never a twin. All writes go through the reconciler (same gate),
+  and `ListRepository` / `ActionRepository` dispatch local ids and broadcast the same
+  `ContentChange`s as the server path. Emptying a list by removing its members is refused, like Komga.
+  On the UI side the two list detail pages gate member management on `canManageMembers`
+  (`isAdmin || local`) — not on `isAdmin`, which still hides the server-only batch actions (edit
+  metadata, delete files, komf). A scope still filters lists by whether a member belongs to the
+  selected libraries.
+- **Local member queries must read the conditions**: a collection/read list detail pins its membership
+  through `extraConditions` (`collectionId` / `readListId`) in `browseSeriesPage` / `browseBooksPage`,
+  so the local branch of those two methods has to answer `collectionSeries` / `readListBooks` — a
+  plain `seriesPage` / `booksPage` there answers with the *whole shelf*. Drag ordering lives in
+  member-management mode, list layout only (`MemberReorderState`): the gesture owns the visible order
+  until release, then one write commits the full membership (`ActionRepository.reorderCollectionSeries`
+  / `reorderReadListBooks`). Locally that renumbers `sortNumber`, marks the moved members `USER` and
+  the collection `ordered`, which is exactly why a later derivation keeps the manual sequence.
 - **Local reading stats are their own source**: `LocalCatalogReadingStats` reads `kmreader_local.db`
   only (zero network), keeps the library filter, and reports minutes read from
   `local_reading_progress.readingTimeSeconds` — which a server cannot. `LocalReadingStats` stays the
