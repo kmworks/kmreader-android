@@ -275,15 +275,26 @@ data class CardMenuCapabilities(
     val isLocal: Boolean = false,
     val isAdmin: Boolean = false,
     val komfAvailable: Boolean = false,
+    /** UserDto id of the signed-in account, for owner-based kmrs smart-list writes. */
+    val userId: String? = null,
 ) {
     /** A local catalog belongs to the device's user: list membership needs no server role. */
     val canManageLists: Boolean get() = isAdmin || isLocal
     /**
-     * Collection/read-list/smart-list entries are server objects: any signed-in user may rename or
-     * delete the ones they own (Komga does not require the admin role for that), while On My Device
-     * exposes them read-only. Tying these to [isAdmin] would erase the whole menu for regular users.
+     * Who may rename/delete a list entry, matching the server's write rules:
+     * - collections and read lists: admin only (Komga's "manager" role);
+     * - smart lists: owner or admin. Visibility/sharing only grants read access
+     *   (kmrs `require_owner_or_admin`), so a sharee must not get an edit action.
+     * On My Device has no roles: the catalog belongs to whoever holds the device.
      */
-    val canManageListEntries: Boolean get() = !isLocal
+    fun canManageListEntry(kind: ListEntryMenuKind, ownerId: String? = null): Boolean {
+        if (isLocal) return true
+        return if (kind == ListEntryMenuKind.SmartList) {
+            isAdmin || (userId != null && ownerId != null && ownerId == userId)
+        } else {
+            isAdmin
+        }
+    }
     /** Metadata editing works on the device's own files as well as with an admin server role. */
     val canEditMetadata: Boolean get() = isAdmin || isLocal
     /** Re-reading metadata is a local rescan on the device, a server refresh otherwise. */
@@ -413,11 +424,14 @@ fun listEntryCardMenuItems(
     capabilities: CardMenuCapabilities,
     pinned: Boolean,
     actions: ListEntryMenuActions,
+    /** Smart-list owner id; the shared builder decides whether this account may manage it. */
+    ownerId: String? = null,
 ): List<ContextMenuItem> {
-    val edit = actions.onEdit.takeIf { capabilities.canManageListEntries }
+    val manageable = capabilities.canManageListEntry(kind, ownerId)
+    val edit = actions.onEdit.takeIf { manageable }
     val cover = actions.onRefreshCover
     val share = actions.onShare.takeIf { !capabilities.isLocal }
-    val delete = actions.onDelete.takeIf { capabilities.canManageListEntries }
+    val delete = actions.onDelete.takeIf { manageable }
     return when (kind) {
         ListEntryMenuKind.Collection -> collectionContextMenuItems(
             pinned = pinned,

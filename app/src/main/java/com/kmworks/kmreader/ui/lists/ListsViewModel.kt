@@ -83,6 +83,8 @@ data class ListsUiState(
     val isLocal: Boolean = false,
     /** Server role for card menu capabilities (On My Device has no roles). */
     val isAdmin: Boolean = false,
+    /** UserDto id of the signed-in account; smart-list ownership needs it. */
+    val currentUserId: String? = null,
 )
 
 /** Real collections / read lists / smart lists (a failing smart list hides its whole group, no error). */
@@ -184,6 +186,18 @@ class ListsViewModel @Inject constructor(
         viewModelScope.launch {
             serverAdminRepository.adminStatus.collect { admin ->
                 _state.update { it.copy(isAdmin = admin) }
+            }
+        }
+        viewModelScope.launch {
+            // Owner-or-admin is the kmrs rule for smart-list writes; the id follows the active
+            // instance so a server switch cannot leave the previous account's id behind.
+            sessionManager.contentSession.collectLatest { session ->
+                val id = if (session is ActiveSession.Komga) {
+                    runCatching { serverAdminRepository.currentUserId() }.getOrNull()
+                } else {
+                    null
+                }
+                _state.update { it.copy(currentUserId = id) }
             }
         }
         viewModelScope.launch {

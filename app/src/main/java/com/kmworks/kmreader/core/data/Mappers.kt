@@ -181,5 +181,6 @@ fun SmartListDto.toListEntry(count: Int = 0): SampleData.ListEntry {
         search = search,
         visibility = visibility,
         sharedWithUserIds = sharedWithUserIds,
+        ownerId = ownerId,
     )
 }
