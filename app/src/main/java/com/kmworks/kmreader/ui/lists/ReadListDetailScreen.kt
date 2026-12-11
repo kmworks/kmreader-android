@@ -645,6 +645,13 @@ fun ReadListDetailScreen(
     if (optionsOpen) {
         BrowseOptionsSheet(
             initialOptions = options,
+            // An ordered list offers its own sequence as a sort field, exactly like relevance on
+            // the search tab; without this the panel normalizes the token back to a field sort.
+            sortFields = if (displayReadList.ordered) {
+                listOrderSortFields(BrowseContentType.Books)
+            } else {
+                sortFieldsFor(BrowseContentType.Books)
+            },
             onConfirm = { viewModel.setOptions(it) },
             onDismiss = { optionsOpen = false },
             contentType = BrowseContentType.Books,
