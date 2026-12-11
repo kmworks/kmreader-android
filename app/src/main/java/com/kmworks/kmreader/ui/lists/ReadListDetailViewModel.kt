@@ -761,7 +761,10 @@ class ReadListDetailViewModel @Inject constructor(
      */
     fun reorderBooks(orderedStableIds: List<Int>, originalStableIds: List<Int> = orderedStableIds) {
         val dtoId = currentDtoId ?: return
-        if (!_uiState.value.canManageMembers) return
+        if (!_uiState.value.canManageMembers) {
+            com.kmworks.kmreader.core.logging.AppLog.w("Lists", "reorder aborted: cannot manage members")
+            return
+        }
         val full = _uiState.value.bookDtoIds
         val dtoByStable = full.associateBy { StableIds.book(it) }
         val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
@@ -780,7 +783,10 @@ class ReadListDetailViewModel @Inject constructor(
             val index = reordered.indexOfFirst { StableIds.book(it) == stableId }
             if (index >= 0) reordered[index] = moved[slot]
         }
-        if (reordered == full) return
+        if (reordered == full) {
+            com.kmworks.kmreader.core.logging.AppLog.w("Lists", "reorder aborted: full membership unchanged")
+            return
+        }
         // Optimistic: the release must not snap the rows back while the write is in flight. A failed
         // write restores the real order with a reload instead of leaving a phantom sequence behind.
         val rows = _uiState.value.books.orEmpty().associateBy { it.id }
@@ -794,6 +800,7 @@ class ReadListDetailViewModel @Inject constructor(
         )
         viewModelScope.launch {
             val ok = actionRepository.reorderReadListBooks(dtoId, reordered)
+            com.kmworks.kmreader.core.logging.AppLog.i("Lists", "reorder write ok=$ok count=${reordered.size}")
             if (!ok) {
                 _events.emit(
                     context.getString(

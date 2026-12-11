@@ -128,6 +128,11 @@ private val SelectedCoverOutlineWidth = 2.dp
  * cover, where only a later sibling can cover it — which is why a card that draws its text overlay outside [CoverArt]
  * draws this ring itself, after that overlay.
  */
+/** The same cover edge the grid cards draw after their text overlay; keeps every card shape on one spec. */
+@Composable
+internal fun Modifier.cardOverlayEdge(): Modifier =
+    this.coverEdgeRing(MaterialTheme.colorScheme.onBackground.copy(alpha = CoverEdgeAlpha))
+
 private fun Modifier.coverEdgeRing(color: Color): Modifier = drawWithContent {
     drawContent()
     val w = CoverEdgeWidth.toPx()
@@ -641,11 +646,7 @@ fun SeriesGridCard(
                     subtitleLeadingIcon = series.oneshot,
                     downloadedMark = seriesDownloadedMark(series),
                 )
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .coverEdgeRing(MaterialTheme.colorScheme.onBackground.copy(alpha = CoverEdgeAlpha)),
-                )
+                Box(Modifier.matchParentSize().cardOverlayEdge())
             }
             SelectionStateOverlay(selected)
         }
@@ -764,11 +765,7 @@ fun BookGridCard(
                     statusColor = statusColor,
                     downloadedMark = bookDownloadedMark(book),
                 )
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .coverEdgeRing(MaterialTheme.colorScheme.onBackground.copy(alpha = CoverEdgeAlpha)),
-                )
+                Box(Modifier.matchParentSize().cardOverlayEdge())
             }
             SelectionStateOverlay(selected)
         }
@@ -967,7 +964,7 @@ internal fun mediaStatusDetailLabel(status: String): Pair<String, Color>? = when
  *  4dp spacing; the compact line height must be explicit — the inherited 24sp line height of bodyLarge makes the gap look doubled.
  *  subtitleLeadingIcon: prefixes the oneshot subtitle with a small book icon (mirrors iOS ContentIcon.oneshot / CompactLabelStyle). */
 @Composable
-private fun CardTextOverlay(
+internal fun CardTextOverlay(
     title: String,
     subtitle: String?,
     modifier: Modifier = Modifier,

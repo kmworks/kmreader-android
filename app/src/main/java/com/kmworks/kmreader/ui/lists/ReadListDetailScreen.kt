@@ -45,6 +45,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -114,7 +115,9 @@ import com.kmworks.kmreader.ui.components.DetailTitle
 import com.kmworks.kmreader.ui.components.formatDetailDate
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.SelectionToolbar
-import com.kmworks.kmreader.ui.components.bookContextMenuItems
+import com.kmworks.kmreader.ui.components.BookCardMenuActions
+import com.kmworks.kmreader.ui.components.CardMenuCapabilities
+import com.kmworks.kmreader.ui.components.bookCardMenuItems
 import com.kmworks.kmreader.ui.detail.BookBatchEditSheet
 import com.kmworks.kmreader.ui.detail.BookBatchMetadataRow
 import com.kmworks.kmreader.ui.detail.BookEditSheet
@@ -147,6 +150,11 @@ fun ReadListDetailScreen(
     // Real data: resolves the DTO and fetches each book in bookIds order (with real
     // progress); shows an empty state without a session
     val state by viewModel.uiState.collectAsState()
+    // canManageMembers without the admin role means On My Device; the shared builders own the gating.
+    val cardCapabilities = CardMenuCapabilities(
+        isLocal = state.canManageMembers && !state.isAdmin,
+        isAdmin = state.isAdmin,
+    )
     val batchState by viewModel.batchState.collectAsState()
     val offline by viewModel.offline.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -194,7 +202,7 @@ fun ReadListDetailScreen(
         MemberReorderState(
             onCommit = { original, reordered -> viewModel.reorderBooks(reordered, original) },
             scope = reorderScope,
-            onAutoScroll = { delta -> activeScrollState?.dispatchRawDelta(delta) },
+            onAutoScroll = { delta -> activeScrollState?.dispatchRawDelta(delta) ?: 0f },
         )
     }
     val options by viewModel.options.collectAsState()
@@ -661,73 +669,63 @@ fun ReadListDetailScreen(
     // (mirrors BookContextMenu)
     menuBook?.let { target ->
         ContextMenuSheet(
-            items = bookContextMenuItems(
+            items = bookCardMenuItems(
+                capabilities = cardCapabilities,
                 hasStarted = target.progress != null,
                 completed = target.progress == 1f,
-                downloaded = false,
                 oneshot = target.oneshot,
-                onOpenSeries = {
-                    viewModel.seriesStableIdForBook(target.id) { seriesStableId ->
-                        if (seriesStableId != null) onOpenSeries(seriesStableId)
-                        else coroutineScope.launch { notifyActionFailure(openSeriesLabel) }
-                    }
-                },
-                onRead = { onRead(target) },
-                onReadIncognito = { onReadIncognito(target) },
-                onOpenDetails = { onOpenBook(target) },
-                onDownload = {
-                    viewModel.downloadBooks(setOf(target.id)) { ok ->
-                        if (!ok) coroutineScope.launch { notifyActionFailure(downloadBookLabel) }
-                    }
-                },
-                onMarkRead = {
-                    if (!viewModel.markBooksRead(setOf(target.id), true)) {
-                        demoMarks = demoMarks + (target.id to true)
-                    }
-                },
-                onMarkUnread = {
-                    if (!viewModel.markBooksRead(setOf(target.id), false)) {
-                        demoMarks = demoMarks + (target.id to false)
-                    }
-                },
-                onAddToReadList = if (state.canManageMembers) {
-                    {
+                actions = BookCardMenuActions(
+                    onOpenSeries = {
+                        viewModel.seriesStableIdForBook(target.id) { seriesStableId ->
+                            if (seriesStableId != null) onOpenSeries(seriesStableId)
+                            else coroutineScope.launch { notifyActionFailure(openSeriesLabel) }
+                        }
+                    },
+                    onRead = { onRead(target) },
+                    onReadIncognito = { onReadIncognito(target) },
+                    onOpenDetails = { onOpenBook(target) },
+                    onDownload = {
+                        viewModel.downloadBooks(setOf(target.id)) { ok ->
+                            if (!ok) coroutineScope.launch { notifyActionFailure(downloadBookLabel) }
+                        }
+                    },
+                    onMarkRead = {
+                        if (!viewModel.markBooksRead(setOf(target.id), true)) {
+                            demoMarks = demoMarks + (target.id to true)
+                        }
+                    },
+                    onMarkUnread = {
+                        if (!viewModel.markBooksRead(setOf(target.id), false)) {
+                            demoMarks = demoMarks + (target.id to false)
+                        }
+                    },
+                    onAddToReadList = {
                         addTarget = target
                         viewModel.ensureReadListsLoaded()
                         addToReadListOpen = true
-                    }
-                } else {
-                    null
-                },
-                onEdit = if (state.isAdmin) ({ editBook = target }) else null,
-                onAnalyze = if (state.isAdmin) {
-                    {
+                    },
+                    onEdit = { editBook = target },
+                    onAnalyze = {
                         viewModel.analyzeBook(target.id) { ok ->
                             if (!ok) coroutineScope.launch { notifyActionFailure(analyzeBookLabel) }
                         }
-                    }
-                } else {
-                    null
-                },
-                onRefresh = if (state.isAdmin) {
-                    {
+                    },
+                    onRefresh = {
                         viewModel.refreshBookMetadata(target.id) { ok ->
                             if (!ok) coroutineScope.launch { notifyActionFailure(refreshMetadataLabel) }
                         }
-                    }
-                } else {
-                    null
-                },
-                onShare = {
-                    val url = viewModel.bookWebUrl(target.id)
-                    if (url != null) {
-                        shareText(context, url)
-                    } else {
-                        coroutineScope.launch { notifyActionFailure(shareBookLabel) }
-                    }
-                },
-                // Membership removal lives in Edit Members; a row menu "Delete" would imply file deletion.
-                onDelete = null,
+                    },
+                    onShare = {
+                        val url = viewModel.bookWebUrl(target.id)
+                        if (url != null) {
+                            shareText(context, url)
+                        } else {
+                            coroutineScope.launch { notifyActionFailure(shareBookLabel) }
+                        }
+                    },
+                    // Membership removal lives in Edit Members; a row menu "Delete" would imply file deletion.
+                    onDelete = null,
+                ),
             ),
             onDismiss = { menuBook = null },
         )
@@ -1106,17 +1104,21 @@ private fun ReadListBookList(
         val ordered = reorder?.order?.mapNotNull { byId[it] } ?: books
         Column {
             ordered.forEachIndexed { index, book ->
-                ReadListBookRow(
-                    index = index,
-                    book = book,
-                    selected = if (selecting) book.id in selected else null,
-                    onClick = {
-                        if (selecting) onToggleSelect(book.id) else onRead(book)
-                    },
-                    onMenu = if (selecting) null else ({ onMenu(book) }),
-                    reorder = reorder,
-                    ids = books.map { it.id },
-                )
+                // Keyed by the member: the displacement animation belongs to the row that moves,
+                // not to the slot it moves into.
+                key(book.id) {
+                    ReadListBookRow(
+                        index = index,
+                        book = book,
+                        selected = if (selecting) book.id in selected else null,
+                        onClick = {
+                            if (selecting) onToggleSelect(book.id) else onRead(book)
+                        },
+                        onMenu = if (selecting) null else ({ onMenu(book) }),
+                        reorder = reorder,
+                        ids = books.map { it.id },
+                    )
+                }
             }
         }
         return
@@ -1268,7 +1270,7 @@ private fun ReadListBookRow(
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                reorder.begin(index, ids)
+                                reorder.begin(index, ids, rowHeightPx)
                             },
                             onDrag = { change, amount ->
                                 change.consume()

@@ -122,6 +122,60 @@ class MemberReorderStateTest {
     }
 
     @Test
+    fun `auto scroll advances the order and is committed on release`() {
+        val scrolls = mutableListOf<Float>()
+        var committed: List<Int>? = null
+        val state = MemberReorderState(
+            onCommit = { _, current -> committed = current },
+            onAutoScroll = { delta -> scrolls += delta; delta },
+        )
+
+        state.begin(index = 0, ids = listOf(1, 2, 3), rowHeightPx = 60f)
+        repeat(5) { state.autoScroll(24f) } // 120px of scrolling = two slots
+
+        assertEquals(listOf(2, 3, 1), state.order)
+        // The row still sits under the finger: two slot moves are compensated for.
+        assertEquals(0f, state.displayOffsetY)
+        state.end()
+
+        assertEquals(listOf(2, 3, 1), committed)
+        assertEquals(5, scrolls.size)
+    }
+
+    @Test
+    fun `auto scroll clamped by the scroller does not move the order`() {
+        var committed: List<Int>? = null
+        val state = MemberReorderState(
+            onCommit = { _, current -> committed = current },
+            onAutoScroll = { 0f },
+        )
+
+        state.begin(index = 0, ids = listOf(1, 2, 3), rowHeightPx = 60f)
+        repeat(5) { state.autoScroll(24f) }
+        state.end()
+
+        assertEquals(listOf(1, 2, 3), state.order ?: listOf(1, 2, 3))
+        assertNull(committed)
+    }
+
+    @Test
+    fun `auto scroll and finger drag share one slot accumulator`() {
+        var committed: List<Int>? = null
+        val state = MemberReorderState(
+            onCommit = { _, current -> committed = current },
+            onAutoScroll = { it },
+        )
+
+        state.begin(index = 0, ids = listOf(1, 2, 3), rowHeightPx = 60f)
+        state.autoScroll(40f) // 40px of the first slot
+        state.drag(30f, 60f)  // the finger crosses it
+        assertEquals(listOf(2, 1, 3), state.order)
+        state.end()
+
+        assertEquals(listOf(2, 1, 3), committed)
+    }
+
+    @Test
     fun `a row cannot be dragged past either end`() {
         var committed: List<Int>? = null
         val state = MemberReorderState(onCommit = { _, current -> committed = current })

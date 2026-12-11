@@ -7,7 +7,9 @@ import org.junit.Test
 
 /**
  * Pins the search tab's relevance sort token: it is the tab's default, the first entry of its sort
- * card, and it never leaks into a catalogue panel (which sorts by a real field).
+ * card, and it never leaks into a catalogue panel (which sorts by a real field). Also pins the sort
+ * vocabulary: only the series plain title field is gone, leaving metadata.titleSort as its sole
+ * 标题 entry, while books keep 标题.
  */
 class SearchSortTest {
     @Test
@@ -66,6 +68,22 @@ class SearchSortTest {
         val reset = resetOptionsFor(BrowseContentType.Series, searchSortFieldsFor(BrowseContentType.Series))
         assertTrue(reset.sortAscending)
         assertTrue(reset.authors.isEmpty())
+    }
+
+    @Test
+    fun plainTitleFieldIsDroppedOnlyForSeries() {
+        // The series vocabulary keeps just the sort key, shown as 标题.
+        assertFalse("metadata.title" in sortFieldsFor(BrowseContentType.Series))
+        assertFalse("metadata.title" in searchSortFieldsFor(BrowseContentType.Series))
+        assertFalse("metadata.title" in listOrderSortFields(BrowseContentType.Series))
+        // A series preset saved with the removed field resolves to the surviving title key.
+        assertEquals("metadata.titleSort", normalizeSortField("metadata.title", BrowseContentType.Series))
+        // Books still offer their own 标题 field everywhere, including legacy tokens.
+        assertTrue("metadata.title" in sortFieldsFor(BrowseContentType.Books))
+        assertTrue("metadata.title" in searchSortFieldsFor(BrowseContentType.Books))
+        assertTrue("metadata.title" in listOrderSortFields(BrowseContentType.Books))
+        assertEquals("metadata.title", normalizeSortField("metadata.title", BrowseContentType.Books))
+        assertEquals("metadata.title", normalizeSortField("title", BrowseContentType.Books))
     }
 
     @Test

@@ -11,8 +11,16 @@ import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.LibraryRepository
 import com.kmworks.kmreader.core.data.ListRepository
 import com.kmworks.kmreader.core.data.toListEntry
+import com.kmworks.kmreader.core.data.CatalogCache
+import com.kmworks.kmreader.core.data.DetailRepository
+import com.kmworks.kmreader.core.data.ThumbnailCache
+import com.kmworks.kmreader.core.data.ImageCacheStore
 import com.kmworks.kmreader.core.data.SearchRepository
+import com.kmworks.kmreader.core.download.DownloadRepository
+import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.core.data.libraryChanges
+import com.kmworks.kmreader.core.data.PatchOutcome
+import com.kmworks.kmreader.core.data.observeChanges
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.settings.AppSettingsStore
@@ -24,6 +32,9 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.SampleData
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.resolveLibraryScopeIds
+import com.kmworks.kmreader.ui.detail.toBookDetailMeta
+import com.kmworks.kmreader.ui.detail.toEditValues
+import com.kmworks.kmreader.ui.detail.toUpdateDto
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -56,6 +67,8 @@ data class BrowseUiState(
     val hasSession: Boolean = false,
     /** On My Device: collections and read lists are server objects, so their scopes are not offered. */
     val isLocal: Boolean = false,
+    /** Server role behind the shared card-menu capability set. */
+    val isAdmin: Boolean = false,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val error: String? = null,
@@ -123,8 +136,14 @@ class BrowseViewModel @Inject constructor(
     private val listRepository: ListRepository,
     private val actionRepository: ActionRepository,
     private val appSettings: AppSettingsStore,
-    sessionManager: SessionManager,
+    private val sessionManager: SessionManager,
     private val contentChangeBus: ContentChangeBus,
+    private val serverAdminRepository: ServerAdminRepository,
+    private val detailRepository: DetailRepository,
+    private val downloadRepository: DownloadRepository,
+    private val thumbnailCache: ThumbnailCache,
+    private val catalogCache: CatalogCache,
+    private val imageCacheStore: ImageCacheStore,
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
@@ -150,6 +169,10 @@ class BrowseViewModel @Inject constructor(
     private val kindSignatures = mutableMapOf<SearchScope, String>()
 
     init {
+        // The shared card-menu capability set reads the same role every other tab does.
+        viewModelScope.launch {
+            serverAdminRepository.adminStatus.collect { admin -> _state.update { it.copy(isAdmin = admin) } }
+        }
         // library list for the scope menu (on failure fall back to an empty list, no error state)
         viewModelScope.launch {
             // `contentSession`: `LibraryRepository.libraries()` answers with an empty list while a server's client
@@ -226,6 +249,14 @@ class BrowseViewModel @Inject constructor(
                     booksBrowseOptions.value = defaultSearchOptions(BrowseContentType.Books)
                 }
         }
+        // Card-menu writes (analyze, refresh, edit, delete) are announced by ActionRepository; the
+        // search results are a live query, so one debounced re-query shows their effect everywhere.
+        viewModelScope.launch {
+            contentChangeBus.observeChanges(
+                patch = { PatchOutcome.Declined },
+                reload = { refreshSearch() },
+            )
+        }
         // sync library scope / pinned ids into UI state (for the scope menu and the pin-editing sheet)
         viewModelScope.launch {
             combine(
@@ -289,6 +320,116 @@ class BrowseViewModel @Inject constructor(
         }
     }
 
+    // Card-menu actions: the same set the dashboard, library and detail pages expose. Which of them
+    // are offered is decided once by CardMenuCapabilities, not per tab.
+    private fun onSeries(series: Series, action: suspend (String) -> Unit) {
+        val dtoId = DetailIdRegistry.seriesDtoId(series.id) ?: return
+        viewModelScope.launch { action(dtoId) }
+    }
+
+    private fun onBook(book: Book, action: suspend (String) -> Unit) {
+        val dtoId = DetailIdRegistry.bookDtoId(book.id) ?: return
+        viewModelScope.launch { action(dtoId) }
+    }
+
+    fun analyzeSeries(series: Series) = onSeries(series) { actionRepository.analyzeSeries(it) }
+
+    fun refreshSeriesMetadata(series: Series) = onSeries(series) { actionRepository.refreshSeriesMetadata(it) }
+
+    fun analyzeBook(book: Book) = onBook(book) { actionRepository.analyzeBook(it) }
+
+    fun refreshBookMetadata(book: Book) = onBook(book) { actionRepository.refreshBookMetadata(it) }
+
+    fun downloadBook(book: Book) {
+        val dtoId = DetailIdRegistry.bookDtoId(book.id) ?: return
+        downloadRepository.enqueueBook(
+            bookDtoId = dtoId,
+            title = book.title,
+            pageCount = book.pageCount,
+            mediaType = book.mediaType,
+            epubDivinaCompatible = book.epubDivinaCompatible,
+            seriesDtoId = book.seriesDtoId,
+        )
+    }
+
+    fun downloadSeries(series: Series) {
+        val dtoId = DetailIdRegistry.seriesDtoId(series.id) ?: return
+        viewModelScope.launch {
+            val books = detailRepository.seriesBooks(dtoId)
+            books.forEach { book ->
+                downloadRepository.enqueueBook(
+                    book.id,
+                    book.metadata.title.ifBlank { book.name },
+                    book.media.pagesCount,
+                    mediaType = book.media.mediaType,
+                    epubDivinaCompatible = book.media.epubDivinaCompatible,
+                    libraryId = book.libraryId,
+                    seriesDtoId = dtoId,
+                    seriesBookCount = books.size,
+                )
+            }
+        }
+    }
+
+    /** Clear the cached cover; the next display re-fetches it. */
+    fun refreshCover(stableId: Int): Boolean = thumbnailCache.refresh(stableId)
+
+    fun readListWebUrl(entry: SampleData.ListEntry): String? {
+        val base = sessionManager.clients.value?.baseUrl ?: return null
+        val dtoId = DetailIdRegistry.readListDtoId(entry.id) ?: return null
+        return "$base/readlist/$dtoId"
+    }
+
+    fun seriesWebUrl(series: Series): String? {
+        val base = sessionManager.clients.value?.baseUrl ?: return null
+        val dtoId = DetailIdRegistry.seriesDtoId(series.id) ?: return null
+        return "$base/series/$dtoId"
+    }
+
+    fun bookWebUrl(book: Book): String? {
+        val base = sessionManager.clients.value?.baseUrl ?: return null
+        val dtoId = DetailIdRegistry.bookDtoId(book.id) ?: return null
+        return "$base/book/$dtoId"
+    }
+
+    /** Metadata baseline for editing a series from a card (full values plus locks). */
+    suspend fun seriesEditValues(stableId: Int): com.kmworks.kmreader.ui.detail.SeriesEditValues? =
+        DetailIdRegistry.seriesDtoId(stableId)?.let { dtoId ->
+            detailRepository.seriesDetail(dtoId)?.metadata?.toEditValues()
+        }
+
+    /** Metadata baseline for editing a book from a card (grid cards carry card fields only). */
+    suspend fun bookMetadata(stableId: Int): com.kmworks.kmreader.data.BookDetailMeta? =
+        DetailIdRegistry.bookDtoId(stableId)?.let { dtoId ->
+            detailRepository.bookDetail(dtoId)?.toBookDetailMeta()
+        }
+
+    fun saveSeriesMetadata(stableId: Int, body: kotlinx.serialization.json.JsonObject?, onDone: (Boolean) -> Unit) {
+        if (body == null) return onDone(true)
+        val dtoId = DetailIdRegistry.seriesDtoId(stableId) ?: return onDone(false)
+        viewModelScope.launch { onDone(actionRepository.updateSeriesMetadata(dtoId, body)) }
+    }
+
+    fun deleteSeries(series: Series, onDone: (Boolean) -> Unit) = onSeries(series) { dtoId ->
+        val ok = actionRepository.deleteSeries(dtoId)
+        if (ok) catalogCache.deleteSeries(dtoId)
+        onDone(ok)
+    }
+
+    fun deleteBook(book: Book, onDone: (Boolean) -> Unit) = onBook(book) { dtoId ->
+        imageCacheStore.clearBookPages(dtoId)
+        val ok = actionRepository.deleteBook(dtoId)
+        if (ok) catalogCache.deleteBook(dtoId)
+        onDone(ok)
+    }
+
+    fun saveBookMetadata(stableId: Int, baseTitle: String, draft: com.kmworks.kmreader.ui.detail.BookMetadataDraft, onDone: (Boolean) -> Unit) {
+        val dtoId = DetailIdRegistry.bookDtoId(stableId) ?: return onDone(false)
+        val original = draft.baseline ?: return onDone(false)
+        val body = draft.toUpdateDto(baseTitle, original) ?: return onDone(true)
+        viewModelScope.launch { onDone(actionRepository.updateBookMetadata(dtoId, body)) }
+    }
+
     /** Add a series to a collection, or a book to a read list, from a search result's menu. */
     fun addToList(entry: SampleData.ListEntry, series: Series?, book: Book?, onDone: (Boolean) -> Unit) {
         viewModelScope.launch {
@@ -308,6 +449,16 @@ class BrowseViewModel @Inject constructor(
                 else -> false
             }
             onDone(ok)
+        }
+    }
+
+    /** Komga read lists hold books, so adding a series adds all of its books in one request. */
+    fun addSeriesToReadList(entry: SampleData.ListEntry, series: Series) {
+        val seriesDtoId = DetailIdRegistry.seriesDtoId(series.id) ?: return
+        val readListDtoId = DetailIdRegistry.readListDtoId(entry.id) ?: return
+        viewModelScope.launch {
+            val bookIds = detailRepository.seriesBooks(seriesDtoId).map { it.id }
+            if (bookIds.isNotEmpty()) actionRepository.addBooksToReadList(readListDtoId, bookIds)
         }
     }
 

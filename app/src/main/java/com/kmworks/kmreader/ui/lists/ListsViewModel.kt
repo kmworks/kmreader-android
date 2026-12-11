@@ -24,6 +24,7 @@ import com.kmworks.kmreader.core.data.toListEntry
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.core.settings.AppSettingsStore
@@ -80,6 +81,8 @@ data class ListsUiState(
      * device's own catalog, not a server that may still be filling in.
      */
     val isLocal: Boolean = false,
+    /** Server role for card menu capabilities (On My Device has no roles). */
+    val isAdmin: Boolean = false,
 )
 
 /** Real collections / read lists / smart lists (a failing smart list hides its whole group, no error). */
@@ -96,6 +99,7 @@ class ListsViewModel @Inject constructor(
     private val catalogCache: CatalogCache,
     private val serverProfileStore: ServerProfileStore,
     private val serverReachability: ServerReachability,
+    private val serverAdminRepository: ServerAdminRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ListsUiState())
@@ -177,6 +181,11 @@ class ListsViewModel @Inject constructor(
     private var displayedPinned: Set<String>? = null
 
     init {
+        viewModelScope.launch {
+            serverAdminRepository.adminStatus.collect { admin ->
+                _state.update { it.copy(isAdmin = admin) }
+            }
+        }
         viewModelScope.launch {
             // Back online after an outage (probe, SSE reconnect or any request): reload the cached strips,
             // mirroring the iOS recovery refresh. drop(1) skips the initial `false` (StateFlow conflates repeats).

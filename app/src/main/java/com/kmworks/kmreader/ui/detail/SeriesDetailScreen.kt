@@ -164,7 +164,9 @@ import com.kmworks.kmreader.ui.components.rememberPersistentBrowseLayout
 import com.kmworks.kmreader.ui.components.BrowseOptionsSheet
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
-import com.kmworks.kmreader.ui.components.bookContextMenuItems
+import com.kmworks.kmreader.ui.components.BookCardMenuActions
+import com.kmworks.kmreader.ui.components.CardMenuCapabilities
+import com.kmworks.kmreader.ui.components.bookCardMenuItems
 import com.kmworks.kmreader.ui.components.rememberBrowseFilterSuggestions
 import com.kmworks.kmreader.ui.components.CoverArt
 import com.kmworks.kmreader.ui.components.CoverAspectRatio
@@ -216,6 +218,12 @@ fun SeriesDetailScreen(
     // Real data: on entry, resolve the DTO id through the registry and load the series and its books;
     // fall back to the demo data when there is no session or the series is not registered
     val state by viewModel.uiState.collectAsState()
+    // One capability set for every card menu on this page; the shared builders own the gating.
+    val cardCapabilities = CardMenuCapabilities(
+        isLocal = state.isLocal,
+        isAdmin = state.isAdmin,
+        komfAvailable = state.komfAvailable,
+    )
     val bookBatchState by viewModel.bookBatchState.collectAsState()
     val offline by viewModel.offline.collectAsState()
     LaunchedEffect(series.id) { viewModel.load(series.id) }
@@ -1040,68 +1048,47 @@ fun SeriesDetailScreen(
     // detail screen has no "open series" navigation)
     menuBook?.let { target ->
         ContextMenuSheet(
-            items = bookContextMenuItems(
+            items = bookCardMenuItems(
+                capabilities = cardCapabilities,
                 hasStarted = target.progress != null,
                 completed = target.progress == 1f,
                 downloaded = downloadedMap[target.id] == true,
-                onRead = { onRead(target) },
-                onReadIncognito = { onReadIncognito(target) },
-                onOpenDetails = { onOpenBook(target) },
-                onMarkRead = { viewModel.markBooksRead(setOf(target.id), true) },
-                onMarkUnread = { viewModel.markBooksRead(setOf(target.id), false) },
-                onDownload = if (state.isLocal) null else ({ viewModel.downloadBooks(setOf(target.id)) }),
-                onAddToReadList = if (state.isAdmin || state.isLocal) {
-                    {
+                actions = BookCardMenuActions(
+                    onRead = { onRead(target) },
+                    onReadIncognito = { onReadIncognito(target) },
+                    onOpenDetails = { onOpenBook(target) },
+                    onMarkRead = { viewModel.markBooksRead(setOf(target.id), true) },
+                    onMarkUnread = { viewModel.markBooksRead(setOf(target.id), false) },
+                    onDownload = { viewModel.downloadBooks(setOf(target.id)) },
+                    onAddToReadList = {
                         viewModel.ensureReadListsLoaded()
                         addMenuBookToReadListOpen = true
-                    }
-                } else {
-                    null
-                },
-                onEdit = if (state.isAdmin || state.isLocal) ({ editBook = target }) else null,
-                onAnalyze = if (state.isAdmin) {
-                    {
+                    },
+                    onEdit = { editBook = target },
+                    onAnalyze = {
                         viewModel.analyzeBook(target.id) { ok ->
                             if (!ok) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        analyzeFailedMsg,
-                                    )
-                                }
+                                scope.launch { snackbarHostState.showSnackbar(analyzeFailedMsg) }
                             }
                         }
-                    }
-                } else {
-                    null
-                },
-                onRefresh = if (state.isAdmin || state.isLocal) {
-                    {
+                    },
+                    onRefresh = {
                         viewModel.refreshBookMetadata(target.id) { ok ->
                             if (!ok) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        refreshFailedMsg,
-                                    )
-                                }
+                                scope.launch { snackbarHostState.showSnackbar(refreshFailedMsg) }
                             }
                         }
-                    }
-                } else {
-                    null
-                },
-                onShare = {
-                    val url = viewModel.bookWebUrl(target.id)
-                    if (url != null) {
-                        shareText(context, url)
-                    } else {
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                shareFailedMsg,
-                            )
+                    },
+                    onShare = {
+                        val url = viewModel.bookWebUrl(target.id)
+                        if (url != null) {
+                            shareText(context, url)
+                        } else {
+                            scope.launch { snackbarHostState.showSnackbar(shareFailedMsg) }
                         }
-                    }
-                },
-                onDelete = if (state.isAdmin) ({ deleteBookConfirm = target }) else null,
+                    },
+                    onDelete = { deleteBookConfirm = target },
+                ),
             ),
             onDismiss = { menuBook = null },
         )
