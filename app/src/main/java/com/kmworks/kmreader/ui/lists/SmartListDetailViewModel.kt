@@ -92,6 +92,8 @@ data class SmartListDetailUiState(
     val readListMembers: Map<Int, Set<String>> = emptyMap(),
     /** Batch Delete Files is admin-only; komf additionally requires the server capability. */
     val isAdmin: Boolean = false,
+    /** kmrs `require_owner_or_admin`: a sharee (visibility = read only) cannot edit or delete. */
+    val canManage: Boolean = false,
     val komfAvailable: Boolean = false,
 )
 
@@ -434,9 +436,12 @@ class SmartListDetailViewModel @Inject constructor(
                     emptyList()
                 }
                 if (gen != generation) return@launch
+                val userId = runCatching { serverAdminRepository.currentUserId() }.getOrNull()
                 _state.update {
                     it.copy(
                         loading = false,
+                        canManage = it.isAdmin ||
+                            (userId != null && detail.ownerId.isNotBlank() && detail.ownerId == userId),
                         name = detail.name,
                         summary = detail.summary.ifBlank { null },
                         target = target,

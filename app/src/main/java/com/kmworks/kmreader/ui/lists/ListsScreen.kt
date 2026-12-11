@@ -239,11 +239,13 @@ fun ListsScreen(
         val capabilities = CardMenuCapabilities(
             isLocal = state.isLocal,
             isAdmin = state.isAdmin && !state.isLocal,
+            userId = state.currentUserId,
         )
         val items = listEntryCardMenuItems(
             kind = kind,
             capabilities = capabilities,
             pinned = entry.pinned,
+            ownerId = entry.ownerId,
             actions = ListEntryMenuActions(
                 onTogglePin = when (kind) {
                     ListEntryMenuKind.Collection -> ({ viewModel.toggleCollectionPinned(entry) })

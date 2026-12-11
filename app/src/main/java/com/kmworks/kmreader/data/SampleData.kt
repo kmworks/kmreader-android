@@ -177,5 +177,7 @@ object SampleData {
         /** Smart lists only: kmrs visibility/sharees, prefilled for the admin-only editor section. */
         val visibility: String? = null,
         val sharedWithUserIds: List<String> = emptyList(),
+        /** Smart lists only: kmrs allows edits by the owner or an admin (visibility grants read only). */
+        val ownerId: String? = null,
     )
 }

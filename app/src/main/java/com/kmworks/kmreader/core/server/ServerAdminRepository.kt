@@ -116,6 +116,13 @@ class ServerAdminRepository @Inject constructor(
     suspend fun isAdmin(): Boolean = configStore.config.first()?.isAdmin == true
 
     /**
+     * UserDto id of the signed-in account. kmrs smart lists allow writes by their owner or an admin,
+     * so owner checks need this id rather than the username that [ServerConfig] stores.
+     */
+    suspend fun currentUserId(): String? =
+        sessionManager.clients.value?.currentUser?.getCurrentUser()?.awaitBody()?.id?.takeIf { it.isNotBlank() }
+
+    /**
      * The same answer as [isAdmin] as a flow that follows the active session, so a capability gate does not
      * keep the role of the server the user just left after switching servers.
      */

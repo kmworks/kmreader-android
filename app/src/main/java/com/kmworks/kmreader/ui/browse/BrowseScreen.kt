@@ -561,6 +561,7 @@ fun BrowseScreen(
                 },
                 capabilities = cardCapabilities,
                 pinned = entry.pinned,
+                ownerId = entry.ownerId,
                 actions = ListEntryMenuActions(
                     onTogglePin = { viewModel.togglePinned(entryScope, entry) },
                     onEdit = { editEntry = entryScope to entry },

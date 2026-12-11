@@ -306,14 +306,16 @@ fun SmartListDetailScreen(
                             expanded = menuOpen,
                             onDismissRequest = { menuOpen = false },
                         ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.common_edit)) },
-                                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
-                                onClick = {
-                                    menuOpen = false
-                                    editOpen = true
-                                },
-                            )
+                            if (state.canManage) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.common_edit)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        editOpen = true
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.common_refresh_cover)) },
                                 leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
@@ -324,7 +326,7 @@ fun SmartListDetailScreen(
                             )
                             // Sharing (kmrs extension, admin-only): visibility + sharee picker.
                             // Only server-side real smart lists have a body to update.
-                            if (state.hasRealSmartList) {
+                            if (state.isAdmin && state.hasRealSmartList) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.smartlist_share_title)) },
                                     leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
@@ -336,7 +338,7 @@ fun SmartListDetailScreen(
                             }
                             // Only server-side real smart lists can be deleted; the local fallback
                             // data has nothing to delete, so the item is hidden
-                            if (state.hasRealSmartList) {
+                            if (state.canManage && state.hasRealSmartList) {
                                 DropdownMenuItem(
                                     text = { Text(stringResource(R.string.smartlist_delete), color = MaterialTheme.colorScheme.error) },
                                     leadingIcon = {
@@ -818,7 +820,7 @@ fun SmartListDetailScreen(
             initialVisibility = state.visibility,
             initialSharedWithUserIds = state.sharedWithUserIds,
             isEdit = true,
-            onDelete = if (state.hasRealSmartList) {
+            onDelete = if (state.canManage && state.hasRealSmartList) {
                 {
                     editOpen = false
                     deleteConfirm = true
