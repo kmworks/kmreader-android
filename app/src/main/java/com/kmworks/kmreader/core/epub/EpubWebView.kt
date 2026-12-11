@@ -134,8 +134,8 @@ data class EpubThemeConfig(
     /** Same for the footer (bottom) band. */
     val maskBottomBand: Boolean = false,
     /** True when the resolved background/foreground pair is a dark theme: enables the dark-mode
-     *  text/link rewrites and the monochrome/inline image inversion in the page JS
-     *  (iOS makeDarkTextColorOverrideCSS / readest imageClassifier parity). */
+     *  text/link rewrites, the light-publisher-background repin and the monochrome/inline image
+     *  inversion in the page JS (iOS makeDarkTextColorOverrideCSS / readest imageClassifier parity). */
     val darkTheme: Boolean = false,
 ) {
 
@@ -166,6 +166,16 @@ data class EpubThemeConfig(
 object EpubJs {
 
     const val BRIDGE = "kmBridge"
+
+    /** Luminance above which a publisher-declared neutral background counts as light enough to
+     *  be repinned to the theme background in dark mode. Pairs with the near-black text threshold
+     *  of 96 in the page JS: text at or below 96 is unreadable on a dark page, a background above
+     *  96 is too light for that page's light foreground. */
+    const val DARK_BG_LUMA_THRESHOLD = 96
+
+    /** Max channel spread that still counts as neutral (not a coloured chip/badge). Shared with
+     *  the image classifier so a coloured background and a coloured image get the same treatment. */
+    const val DARK_BG_SATURATION_THRESHOLD = 24
 
     /**
      * readerBridge pattern: scroll/resize metrics are throttled to 200ms before reporting;
@@ -488,8 +498,7 @@ object EpubJs {
             var wasAtEnd = keepPage && S.paged && S.pages > 0 && keepIdx >= S.pages - 1;
             demoteUnfragmentableBoxes();
             compensateLeadingImage();
-            classifyAllImages();
-            rewriteDarkText(S.c);
+            applyDarkRewrites(S.c);
             measure();
             S.pendingFrac = null;
             S.quiet = true;
@@ -747,8 +756,8 @@ object EpubJs {
                   measure();
                   // The scrolled branch never goes through repaginate, and the commit-time
                   // theme application may have run before the parser produced <body> — so
-                  // the dark-mode text/image rewrite must run here too (covers both modes).
-                  if (S.c && S.c.darkTheme) { classifyAllImages(); rewriteDarkText(S.c); }
+                  // the dark-mode text/background/image rewrite must run here too (covers both modes).
+                  applyDarkRewrites(S.c);
                   if (S.pendingFrac != null) {
                     var f = S.pendingFrac;
                     S.pendingFrac = null;
@@ -763,7 +772,7 @@ object EpubJs {
                   // Scrolled mode reveals before stylesheets may have landed: re-run the
                   // rewrite once they are in (idempotent — a no-op when already applied).
                   stylesReady().then(function() {
-                    if (S.ready && S.c && S.c.darkTheme) rewriteDarkText(S.c);
+                    if (S.ready) applyDarkRewrites(S.c);
                   });
                 }
                 S.ready = true;
@@ -843,7 +852,7 @@ object EpubJs {
                 opaque++;
                 var r = d[i], g = d[i + 1], b = d[i + 2];
                 var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-                if (mx - mn > 24) colored++;
+                if (mx - mn > ${EpubJs.DARK_BG_SATURATION_THRESHOLD}) colored++;
                 var luma = 0.299 * r + 0.587 * g + 0.114 * b;
                 if (luma < 96) dark++;
                 else if (luma > 200) light++;
@@ -873,8 +882,9 @@ object EpubJs {
           // coloured chips/badges. Links get the iOS dark link blue; hard-coded black text is
           // additionally caught by the computed-style rewrite pass below (attribute selectors
           // only see INLINE styles — black text from a publisher stylesheet class, like the
-          // mixed-colour title glyphs of a TOC page, needs the runtime pass); classified images
-          // are inverted.
+          // mixed-colour title glyphs of a TOC page, needs the runtime pass); a publisher class
+          // that pins its OWN light background (not an inline white one) is repinned by
+          // rewriteDarkBackgroundColor in that same pass; classified images are inverted.
           function darkModeCss(c) {
             return 'html{color-scheme:dark}'
               + 'a:link,a:link *{color:#63CAFF !important;-webkit-text-fill-color:#63CAFF !important}'
@@ -899,50 +909,84 @@ object EpubJs {
               + 'img.km-mono-img,img.km-inline-img{filter:invert(1) hue-rotate(180deg)}';
           }
 
-          // Computed-style dark-text rewrite: any element whose effective text colour is
-          // near-black gets repinned to the theme foreground. Covers stylesheet classes, inline
-          // styles and fill-colour tricks in one pass — the attribute selectors above can only
-          // see inline styles. Coloured text (pink/orange glyphs) passes the threshold and is
-          // left alone. Judge by `color` only, and DO NOT touch -webkit-text-fill-color unless
-          // the publisher set it explicitly (fill != color): fill INHERITS, so writing it on a
-          // heading would flatten every coloured span inside it to the theme foreground.
-          function rewriteDarkText(c) {
+          // Computed-style dark rewrites, one pass over the body (iOS
+          // makeDarkTextColorOverrideCSS + readest dark rewrites). Both helpers read the SAME
+          // computed style, so a repagination never walks the DOM or the cascade twice.
+          // NOTE: must be document.body — doc() is document.documentElement and
+          // documentElement.body is undefined (that early-return made this pass a
+          // silent no-op until the headless-Edge harness caught it).
+          function applyDarkRewrites(c) {
             if (!c || !c.darkTheme) return;
-            // NOTE: must be document.body — doc() is document.documentElement and
-            // documentElement.body is undefined (that early-return made this pass a
-            // silent no-op until the headless-Edge harness caught it).
             var b = document.body;
             if (!b) return;
+            classifyAllImages();
             var els = b.querySelectorAll('*');
             for (var i = 0; i < els.length; i++) {
               var el = els[i];
               var cs = getComputedStyle(el);
-              var color = cs.color || '';
-              var m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(color);
-              if (!m) continue;
-              var mx = Math.max(+m[1], +m[2], +m[3]);
-              var fill = cs.getPropertyValue('-webkit-text-fill-color');
-              if (mx > 96) {
-                // Coloured text stays — but fill INHERITS and beats color at paint time, so
-                // a rewritten (near-black) ancestor would still flatten this element through
-                // its inherited fill. Pin the element's fill to its own colour (harness:
-                // the pink/orange TOC glyphs rendered grey until pinned).
-                if (fill && fill !== color) {
-                  el.style.setProperty('-webkit-text-fill-color', color, 'important');
-                }
-                continue; // only near-black text is unreadable on a dark page
-              }
-              // Links are NOT exempt: a TOC entry whose publisher class paints it black is
-              // exactly the invisible text we are fixing (the a:link dark-blue rule loses to a
-              // higher-specificity publisher rule). Properly-blue links pass the mx check above.
-              el.style.setProperty('color', c.fg, 'important');
-              if (fill && fill !== color) {
-                el.style.setProperty('-webkit-text-fill-color', c.fg, 'important');
-              }
-              if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
-                el.style.setProperty('fill', c.fg, 'important');
-              }
+              rewriteDarkTextColor(el, cs, c);
+              rewriteDarkBackgroundColor(el, cs, c);
             }
+          }
+
+          // Any element whose effective text colour is near-black gets repinned to the theme
+          // foreground. Covers stylesheet classes, inline styles and fill-colour tricks — the
+          // attribute selectors in darkModeCss can only see inline styles. Coloured text
+          // (pink/orange glyphs) passes the threshold and is left alone. Judge by `color` only,
+          // and DO NOT touch -webkit-text-fill-color unless the publisher set it explicitly
+          // (fill != color): fill INHERITS, so writing it on a heading would flatten every
+          // coloured span inside it to the theme foreground.
+          function rewriteDarkTextColor(el, cs, c) {
+            var color = cs.color || '';
+            var m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(color);
+            if (!m) return;
+            var mx = Math.max(+m[1], +m[2], +m[3]);
+            var fill = cs.getPropertyValue('-webkit-text-fill-color');
+            if (mx > 96) {
+              // Coloured text stays — but fill INHERITS and beats color at paint time, so
+              // a rewritten (near-black) ancestor would still flatten this element through
+              // its inherited fill. Pin the element's fill to its own colour (harness:
+              // the pink/orange TOC glyphs rendered grey until pinned).
+              if (fill && fill !== color) {
+                el.style.setProperty('-webkit-text-fill-color', color, 'important');
+              }
+              return; // only near-black text is unreadable on a dark page
+            }
+            // Links are NOT exempt: a TOC entry whose publisher class paints it black is
+            // exactly the invisible text we are fixing (the a:link dark-blue rule loses to a
+            // higher-specificity publisher rule). Properly-blue links pass the mx check above.
+            el.style.setProperty('color', c.fg, 'important');
+            if (fill && fill !== color) {
+              el.style.setProperty('-webkit-text-fill-color', c.fg, 'important');
+            }
+            if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
+              el.style.setProperty('fill', c.fg, 'important');
+            }
+          }
+
+          // Light-background repin (the half darkModeCss deliberately leaves alone). The theme
+          // sheet only paints html/body, so a publisher class that pins its OWN light background
+          // survives the switch to dark: .bk in 百年孤独 declares background-color:#F1E1E4
+          // while its <p> inherits the theme foreground #E0E0E0 — ~1.05:1 contrast on the
+          // genealogy cards, invisible on the black page. Repin ONLY elements that declare a
+          // near-neutral, opaque, light background to c.bg; text colour is deliberately
+          // untouched (rewriteDarkTextColor owns it). Saturated chips/badges keep their colour,
+          // and transparent/inherited backgrounds are skipped so nested boxes are never painted
+          // over. NEVER invert the container with filter:invert(1): the text is already light,
+          // so that would just produce dark-on-dark. Background images are not touched —
+          // classified images go through the invert path in darkModeCss instead.
+          function rewriteDarkBackgroundColor(el, cs, c) {
+            var bgc = cs.backgroundColor || '';
+            var m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)(?:[,\s/]+([\d.]+))?/.exec(bgc);
+            if (!m) return;
+            var a = m[4] === undefined ? 1 : +m[4];
+            if (a < 0.9) return; // transparent / translucent: another box owns the colour
+            var r = +m[1], g = +m[2], bl = +m[3];
+            var mx = Math.max(r, g, bl), mn = Math.min(r, g, bl);
+            if (mx - mn > ${EpubJs.DARK_BG_SATURATION_THRESHOLD}) return; // coloured chip/badge
+            var luma = 0.299 * r + 0.587 * g + 0.114 * bl;
+            if (luma <= ${EpubJs.DARK_BG_LUMA_THRESHOLD}) return; // dark enough; also idempotent
+            el.style.setProperty('background-color', c.bg, 'important');
           }
 
           window.__kmApplyTheme = function(c) {
@@ -1019,7 +1063,7 @@ object EpubJs {
             // Never clobber a queued restore (a mid-load theme re-apply while pendingFrac
             // still holds the target would re-impose the half-laid-out strip's position).
             if (keep != null && S.pendingFrac == null) S.pendingFrac = keep;
-            if (c.darkTheme) { classifyAllImages(); rewriteDarkText(c); }
+            applyDarkRewrites(c);
             kickMeasure();
             report();
           };
