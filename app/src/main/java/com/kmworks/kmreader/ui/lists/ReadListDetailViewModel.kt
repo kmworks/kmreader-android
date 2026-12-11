@@ -789,6 +789,11 @@ class ReadListDetailViewModel @Inject constructor(
         _uiState.update {
             it.copy(bookDtoIds = reordered, books = orderedStableIds.mapNotNull { stableId -> rows[stableId] })
         }
+        // Diagnostic for "release snaps back": the order we commit, then whether the server took it.
+        com.kmworks.kmreader.core.logging.AppLog.i(
+            "Lists",
+            "reorder " + dtoId + " first=" + reordered.take(3) + " count=" + reordered.size,
+        )
         viewModelScope.launch {
             val ok = actionRepository.reorderReadListBooks(dtoId, reordered)
             if (!ok) {

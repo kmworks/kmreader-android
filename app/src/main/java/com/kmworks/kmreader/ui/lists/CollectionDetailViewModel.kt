@@ -728,6 +728,11 @@ class CollectionDetailViewModel @Inject constructor(
                 series = orderedStableIds.mapNotNull { stableId -> rows[stableId] },
             )
         }
+        // Diagnostic for "release snaps back": the order we commit, then whether the server took it.
+        com.kmworks.kmreader.core.logging.AppLog.i(
+            "Lists",
+            "reorder " + dtoId + " first=" + reordered.take(3) + " count=" + reordered.size,
+        )
         viewModelScope.launch {
             val ok = actionRepository.reorderCollectionSeries(dtoId, reordered)
             if (!ok) {
