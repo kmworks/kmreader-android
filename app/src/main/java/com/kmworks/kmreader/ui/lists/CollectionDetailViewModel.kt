@@ -127,7 +127,9 @@ class CollectionDetailViewModel @Inject constructor(
      *  a forced refresh of the same entry keeps it). */
     private var contentId: Int? = null
     private var currentDtoId: String? = null
-    private val _options = MutableStateFlow(defaultBrowseOptions(BrowseContentType.Series))
+    // Persisted by BrowseOptionsScope.CollectionDetail in the screen; the initial value is that
+    // scope's default (list order), so a restore never has to fight a load-time reset.
+    private val _options = MutableStateFlow(defaultListOrderOptions(BrowseContentType.Series))
     val options: StateFlow<BrowseOptions> = _options.asStateFlow()
     private var displayedOptions: BrowseOptions? = null
     /**
@@ -326,11 +328,6 @@ class CollectionDetailViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             try {
                 val collection = detailRepository.collectionDetail(dtoId)
-                if (collection != null) {
-                    if (contentId != stableId) {
-                        _options.value = defaultListOrderOptions(BrowseContentType.Series)
-                    }
-                }
                 if (collection == null) {
                     _uiState.update { it.copy(loading = false) }
                     return@launch

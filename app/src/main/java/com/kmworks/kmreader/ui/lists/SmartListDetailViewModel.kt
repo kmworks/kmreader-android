@@ -9,6 +9,7 @@ import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.BatchOperationController
 import com.kmworks.kmreader.core.data.BatchOperationOutcome
 import com.kmworks.kmreader.core.data.BookBatchActions
+import com.kmworks.kmreader.core.data.BrowseOptionsStore
 import com.kmworks.kmreader.core.data.ContentChange
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.ContentChangeKind
@@ -32,6 +33,7 @@ import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.BrowseOptionsScope
 import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.Series
@@ -54,6 +56,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -112,6 +115,7 @@ class SmartListDetailViewModel @Inject constructor(
     private val serverAdminRepository: ServerAdminRepository,
     private val serverProfileStore: ServerProfileStore,
     private val serverReachability: ServerReachability,
+    private val browseOptionsStore: BrowseOptionsStore,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SmartListDetailUiState())
@@ -414,9 +418,14 @@ class SmartListDetailViewModel @Inject constructor(
                 }
                 val target = if (detail.target == "SERIES") SmartListTarget.Series else SmartListTarget.Book
                 if (previousTarget != target) {
-                    _browseOptions.value = defaultBrowseOptions(
-                        if (target == SmartListTarget.Series) BrowseContentType.Series else BrowseContentType.Books,
-                    )
+                    // A target change switches panels; adopt that panel's remembered options instead
+                    // of resetting to defaults (the screen's PersistentBrowseOptions owns the writes).
+                    val scope = if (target == SmartListTarget.Series) {
+                        BrowseOptionsScope.SmartListSeries
+                    } else {
+                        BrowseOptionsScope.SmartListBooks
+                    }
+                    _browseOptions.value = browseOptionsStore.options(scope).first()
                 }
                 currentSearch = detail.search
                 currentTarget = target

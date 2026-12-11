@@ -83,6 +83,7 @@ import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.BrowseOptionsScope
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.BatchSelectionToolbar
@@ -110,6 +111,7 @@ import com.kmworks.kmreader.ui.components.rememberBrowseFilterSuggestions
 import com.kmworks.kmreader.ui.components.ContextMenuSheet
 import com.kmworks.kmreader.ui.components.ConfirmDeleteDialog
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.PersistentBrowseOptions
 import com.kmworks.kmreader.ui.components.AppMenuItem
 import com.kmworks.kmreader.ui.components.LibraryPinSheet
 import com.kmworks.kmreader.ui.components.SeriesGridCard
@@ -237,6 +239,20 @@ fun LibraryScreen(
     val actionAddToReadList = stringResource(R.string.menu_add_to_read_list)
 
     val state by viewModel.state.collectAsState()
+    // The tab's two panels remember their own choices. The pushed metadata-chip page (initialFilter)
+    // is a transient query: it must neither inherit nor overwrite what the library tab has saved.
+    if (initialFilter == null) {
+        PersistentBrowseOptions(
+            scope = BrowseOptionsScope.LibrarySeries,
+            options = state.seriesBrowseOptions,
+            onOptionsChange = { viewModel.setBrowseOptions(BrowseContentType.Series, it) },
+        )
+        PersistentBrowseOptions(
+            scope = BrowseOptionsScope.LibraryBooks,
+            options = state.booksBrowseOptions,
+            onOptionsChange = { viewModel.setBrowseOptions(BrowseContentType.Books, it) },
+        )
+    }
     // One capability set for every card menu on this page; the shared builders own the gating.
     val cardCapabilities = CardMenuCapabilities(
         isLocal = state.isLocal,

@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -99,6 +100,7 @@ import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.BrowseOptionsScope
 import com.kmworks.kmreader.data.ReadListDetail
 import com.kmworks.kmreader.data.ReadStatus
 import com.kmworks.kmreader.data.TriState
@@ -114,6 +116,7 @@ import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.DetailTitle
 import com.kmworks.kmreader.ui.components.formatDetailDate
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.PersistentBrowseOptions
 import com.kmworks.kmreader.ui.components.SelectionToolbar
 import com.kmworks.kmreader.ui.components.BookCardMenuActions
 import com.kmworks.kmreader.ui.components.CardMenuCapabilities
@@ -206,6 +209,7 @@ fun ReadListDetailScreen(
         )
     }
     val options by viewModel.options.collectAsState()
+    PersistentBrowseOptions(BrowseOptionsScope.ReadListDetail, options, viewModel::setOptions)
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<ReadListSelectionMode?>(null) }
     // Dragging is only meaningful when the list declares a manual order: an unordered list is sorted
@@ -1180,6 +1184,12 @@ private fun ReadListBookRow(
         }
     }
     val haptic = LocalHapticFeedback.current
+    // The drag detector outlives recompositions (restarting it on every swap would kill the gesture),
+    // so it must not capture this row's index or the visible id window: after a committed reorder the
+    // keyed row moves to a new slot while its pointer-input coroutine survives with the old snapshot.
+    // Stable holders refreshed on recomposition make the next drag start from the *current* position.
+    val latestIndex = rememberUpdatedState(index)
+    val latestIds = rememberUpdatedState(ids)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1270,7 +1280,7 @@ private fun ReadListBookRow(
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                reorder.begin(index, ids, rowHeightPx)
+                                reorder.begin(latestIndex.value, latestIds.value, rowHeightPx)
                             },
                             onDrag = { change, amount ->
                                 change.consume()

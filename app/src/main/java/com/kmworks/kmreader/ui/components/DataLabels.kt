@@ -9,7 +9,8 @@ import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.Creator
 import com.kmworks.kmreader.data.Series
-import com.kmworks.kmreader.data.listOrderTokenFor
+import com.kmworks.kmreader.data.SortCollectionOrder
+import com.kmworks.kmreader.data.SortReadListOrder
 import com.kmworks.kmreader.data.SortRelevance
 
 /**
@@ -110,16 +111,29 @@ fun seriesSortFieldLabel(field: String): String = when (field) {
     else -> field
 }
 
-/** Sort-field label of [contentType] (the series and book vocabularies share almost no tokens). */
+/**
+ * Sort-field label of [contentType] (the series and book vocabularies share almost no tokens).
+ *
+ * While a detail page loads, its panel options can briefly belong to the other catalogue -- a
+ * series-typed smart list whose navigation entry still says books, for example. Rendering that token
+ * with only one vocabulary used to print the raw server property (`metadata.titleSort`) on a chip.
+ * The other vocabulary is the fallback, and a truly unknown token falls back to a localized label
+ * instead of an implementation string.
+ */
 @Composable
-fun browseSortFieldLabel(field: String, contentType: BrowseContentType): String =
-    if (field == listOrderTokenFor(contentType)) {
-        stringResource(R.string.lists_sort_list_order)
-    } else if (field == SortRelevance) {
-        stringResource(R.string.sort_relevance)
-    } else {
-        when (contentType) {
-            BrowseContentType.Series -> seriesSortFieldLabel(field)
-            BrowseContentType.Books -> bookSortFieldLabel(field)
-        }
+fun browseSortFieldLabel(field: String, contentType: BrowseContentType): String {
+    if (field == SortCollectionOrder || field == SortReadListOrder) {
+        return stringResource(R.string.lists_sort_list_order)
     }
+    if (field == SortRelevance) return stringResource(R.string.sort_relevance)
+    val primary = when (contentType) {
+        BrowseContentType.Series -> seriesSortFieldLabel(field)
+        BrowseContentType.Books -> bookSortFieldLabel(field)
+    }
+    if (primary != field) return primary
+    val other = when (contentType) {
+        BrowseContentType.Series -> bookSortFieldLabel(field)
+        BrowseContentType.Books -> seriesSortFieldLabel(field)
+    }
+    return if (other != field) other else stringResource(R.string.sort_default)
+}

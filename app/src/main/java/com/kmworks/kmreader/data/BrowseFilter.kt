@@ -156,7 +156,6 @@ fun BrowseOptions.isSensitiveToReadingProgress(contentType: BrowseContentType): 
     return sortField == readDateSort || readStatuses.isNotEmpty()
 }
 
-/** Sort tokens of [contentType], in sheet order; the first entry is that type's default. */
 /** Sort vocabulary of an ordered collection/read list: its own sequence first, then the fields. */
 fun listOrderSortFields(contentType: BrowseContentType): List<String> =
     listOf(listOrderTokenFor(contentType)) + sortFieldsFor(contentType)
@@ -164,6 +163,56 @@ fun listOrderSortFields(contentType: BrowseContentType): List<String> =
 /** Default options of an ordered list detail: list order, the way search defaults to relevance. */
 fun defaultListOrderOptions(contentType: BrowseContentType): BrowseOptions =
     defaultBrowseOptions(contentType).copy(sortField = listOrderTokenFor(contentType))
+
+/**
+ * A filter panel whose sort and conditions survive leaving and re-entering its page (mirrors the
+ * per-context `@AppStorage` browse options of the iOS app: seriesBrowseOptions, bookBrowseOptions,
+ * collectionSeriesBrowseOptions, …).
+ *
+ * Deliberately absent: the search tab, a dashboard section detail and the library page a metadata
+ * chip pushed. Those are transient surfaces: their conditions belong to the query or the jump, not
+ * to the user's standing catalogue preferences.
+ */
+enum class BrowseOptionsScope(
+    val contentType: BrowseContentType,
+    /** Collection/read list detail panels offer (and default to) their own list order. */
+    val allowsListOrder: Boolean = false,
+) {
+    LibrarySeries(BrowseContentType.Series),
+    LibraryBooks(BrowseContentType.Books),
+    CollectionDetail(BrowseContentType.Series, allowsListOrder = true),
+    ReadListDetail(BrowseContentType.Books, allowsListOrder = true),
+    SeriesDetail(BrowseContentType.Books),
+    SmartListSeries(BrowseContentType.Series),
+    SmartListBooks(BrowseContentType.Books),
+    ;
+
+    /** Options a scope starts with when this instance never recorded a choice. */
+    val defaultOptions: BrowseOptions
+        get() = if (allowsListOrder) {
+            defaultListOrderOptions(contentType)
+        } else {
+            defaultBrowseOptions(contentType)
+        }
+
+    /** Sort vocabulary the panel of this scope offers, in sheet order. */
+    val sortFields: List<String>
+        get() = if (allowsListOrder) listOrderSortFields(contentType) else sortFieldsFor(contentType)
+}
+
+/**
+ * A stored option set as it applies to [scope]: an obsolete sort token (a legacy preset, a token from
+ * the other catalogue, relevance or a list-order field the scope does not offer) becomes that scope's
+ * default instead of reaching a server query -- or a chip -- as an unknown string.
+ */
+fun BrowseOptions.normalizedFor(scope: BrowseOptionsScope): BrowseOptions = copy(
+    sortField = normalizeSortField(
+        sortField,
+        scope.contentType,
+        allowRelevance = false,
+        allowListOrder = scope.allowsListOrder,
+    ),
+)
 
 fun sortFieldsFor(contentType: BrowseContentType): List<String> = when (contentType) {
     BrowseContentType.Series -> SeriesSortFields

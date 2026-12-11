@@ -129,7 +129,8 @@ class ReadListDetailViewModel @Inject constructor(
      *  a forced refresh of the same entry keeps it). */
     private var contentId: Int? = null
     private var currentDtoId: String? = null
-    private val _options = MutableStateFlow(defaultBrowseOptions(BrowseContentType.Books))
+    // Persisted by BrowseOptionsScope.ReadListDetail in the screen; list order is that scope's default.
+    private val _options = MutableStateFlow(defaultListOrderOptions(BrowseContentType.Books))
     val options: StateFlow<BrowseOptions> = _options.asStateFlow()
     private var displayedOptions: BrowseOptions? = null
     /**
@@ -313,10 +314,6 @@ class ReadListDetailViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             try {
                 val readList = detailRepository.readListDetail(dtoId)
-                if (readList != null && contentId != stableId) {
-                    // An ordered list opens in list order, exactly like the search tab opens in relevance.
-                    _options.value = defaultListOrderOptions(BrowseContentType.Books)
-                }
                 if (readList == null) {
                     _uiState.update { it.copy(loading = false) }
                     return@launch

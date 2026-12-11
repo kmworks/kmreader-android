@@ -136,6 +136,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.BrowseOptionsScope
 import com.kmworks.kmreader.data.AuthorRole
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SeriesStatus
@@ -173,6 +174,7 @@ import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.BatchSelectionToolbar
 import com.kmworks.kmreader.ui.components.DetailAlternateTitles
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.PersistentBrowseOptions
 import com.kmworks.kmreader.ui.components.AppMenuItem
 import com.kmworks.kmreader.ui.components.notableEntityIcon
 import com.kmworks.kmreader.ui.lists.AddToListSheet
@@ -259,8 +261,10 @@ fun SeriesDetailScreen(
         "seriesDetail",
         deviceBrowseLayoutDefault(tablet = BrowseLayout.LargeGrid),
     )
-    // Filter state (mirrors BrowseOptions; the real implementation persists per page via AppStorage)
+    // The books-of-a-series panel remembers its own sort/conditions, like the iOS
+    // @AppStorage("seriesBookBrowseOptions") view; restoring it re-runs the same query as a manual edit.
     val browseOptions by viewModel.bookBrowseOptions.collectAsState()
+    PersistentBrowseOptions(BrowseOptionsScope.SeriesDetail, browseOptions, viewModel::setBookBrowseOptions)
     // Selection state: null = selection mode off; once on, tapping a book toggles it
     // (mirrors BooksListViewForSeries selection mode)
     var selectedIds by remember { mutableStateOf<Set<Int>?>(null) }

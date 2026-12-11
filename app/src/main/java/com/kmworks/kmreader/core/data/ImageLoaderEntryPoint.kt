@@ -15,4 +15,5 @@ interface ImageLoaderEntryPoint {
     fun imageCacheStore(): ImageCacheStore
     fun imageEnhancer(): ImageEnhancer
     fun appSettingsStore(): AppSettingsStore
+    fun browseOptionsStore(): BrowseOptionsStore
 }
