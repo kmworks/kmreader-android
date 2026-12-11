@@ -190,8 +190,8 @@ fun CollectionDetailScreen(
             exitSelection()
         }
     }
-    LaunchedEffect(state.isAdmin, batchState.isRunning) {
-        if (!state.isAdmin && !batchState.isRunning && selectionMode != null) exitSelection()
+    LaunchedEffect(state.canManageMembers, batchState.isRunning) {
+        if (!state.canManageMembers && !batchState.isRunning && selectionMode != null) exitSelection()
     }
     val toggleSelectAll: () -> Unit = {
         if (!state.memberRemovalRunning && !batchState.isRunning) {
@@ -318,8 +318,7 @@ fun CollectionDetailScreen(
                     }
                 },
                 actions = {
-                    // A locally derived list has nothing to edit, pin or delete: the file owns it.
-                    if (!state.readOnly) Box {
+                    Box {
                         GlassActionButton(onClick = { menuOpen = true }, hazeState = barHazeState) {
                             Icon(Icons.Filled.MoreHoriz, contentDescription = stringResource(R.string.common_more))
                         }
@@ -408,7 +407,7 @@ fun CollectionDetailScreen(
                         SeriesToolbar(
                             selectionMode = selectionMode,
                             canBatch = state.isAdmin && state.hasSession && !offline,
-                            canManageMembers = state.isAdmin,
+                            canManageMembers = state.canManageMembers,
                             options = options,
                             loading = state.loading,
                             layout = layout,
@@ -460,7 +459,7 @@ fun CollectionDetailScreen(
                     SeriesToolbar(
                         selectionMode = selectionMode,
                         canBatch = state.isAdmin && state.hasSession && !offline,
-                        canManageMembers = state.isAdmin,
+                        canManageMembers = state.canManageMembers,
                         options = options,
                         loading = state.loading,
                         layout = layout,

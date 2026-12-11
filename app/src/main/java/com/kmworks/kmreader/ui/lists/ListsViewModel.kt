@@ -75,10 +75,11 @@ data class ListsUiState(
     /** kmrs smartLists capability; the "New Smart List" entry is hidden when the endpoint does not exist. */
     val smartListsSupported: Boolean = false,
     /**
-     * On My Device: the lists are derived from what the files declare in ComicInfo, so they can be
-     * opened and read but not renamed, re-membered or deleted. The screens hide every write.
+     * On My Device. Its lists come from the files' ComicInfo and from what the user creates here;
+     * both are editable, so this only tells the screen where an empty list set comes from — the
+     * device's own catalog, not a server that may still be filling in.
      */
-    val readOnly: Boolean = false,
+    val isLocal: Boolean = false,
 )
 
 /** Real collections / read lists / smart lists (a failing smart list hides its whole group, no error). */
@@ -199,7 +200,7 @@ class ListsViewModel @Inject constructor(
                     if (session is ActiveSession.SignedOut) {
                         resetForSignedOut()
                     } else {
-                        load(scope, pinned, readOnly = session is ActiveSession.Local)
+                        load(scope, pinned, isLocal = session is ActiveSession.Local)
                     }
                 }
         }
@@ -253,7 +254,7 @@ class ListsViewModel @Inject constructor(
                 readListsHasMore = true,
                 smartListsHasMore = true,
                 smartListsSupported = false,
-                readOnly = false,
+                isLocal = false,
             )
         }
     }
@@ -262,7 +263,7 @@ class ListsViewModel @Inject constructor(
      * Reload both strips for [scope]/[pinned]. The resolved libraryIds filter request, paging and the
      * data cache alike; smart lists are not library-scoped (same as the iOS ListsBrowseView).
      */
-    private suspend fun load(scope: String, pinned: Set<String>, readOnly: Boolean) {
+    private suspend fun load(scope: String, pinned: Set<String>, isLocal: Boolean) {
         val gen = ++generation
         loadingMoreCollections = false
         loadingMoreReadLists = false
@@ -278,7 +279,7 @@ class ListsViewModel @Inject constructor(
                 hasSession = true,
                 loading = true,
                 error = null,
-                readOnly = readOnly,
+                isLocal = isLocal,
                 libraryScope = scope,
                 pinnedIds = pinned,
                 collections = if (sameQuery) it.collections else null,
@@ -290,7 +291,7 @@ class ListsViewModel @Inject constructor(
         // unfiltered query; the raw scope resolves to "no filter" without waiting for the library list.
         // The data cache holds *server* lists; a local catalog has its own rows on disk and must not
         // be seeded from another instance's cache.
-        if (!readOnly &&
+        if (!isLocal &&
             resolveLibraryScopeIds(scope, pinned) == null &&
             _state.value.collections == null &&
             _state.value.readLists == null
@@ -348,7 +349,7 @@ class ListsViewModel @Inject constructor(
             }
             // Persist the Lists rows so the next launch can paint them before the network answers; only the
             // unfiltered set is cached, because the cache has no scope dimension shared with the library tab.
-            if (!readOnly && libraryIds == null) {
+            if (!isLocal && libraryIds == null) {
                 runCatching {
                     catalogCache.saveLists(
                         collectionEntries.take(PAGE_SIZE),
@@ -385,7 +386,7 @@ class ListsViewModel @Inject constructor(
      */
     fun refresh(): Job = viewModelScope.launch {
         val state = _state.value
-        if (state.hasSession) load(state.libraryScope, state.pinnedIds, readOnly = state.readOnly)
+        if (state.hasSession) load(state.libraryScope, state.pinnedIds, isLocal = state.isLocal)
     }
 
     /** Library scope switch of this tab (pinned/all/library:{id}); persisted so the tab remembers it across launches. */

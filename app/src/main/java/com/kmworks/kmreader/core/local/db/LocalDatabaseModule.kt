@@ -94,6 +94,25 @@ private val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+/**
+ * v3 -> v4: lists become editable.
+ *
+ * The added columns default to the v3 meaning — every list and every member came from a file — so no
+ * row has to be rewritten, and a user's first edit simply starts writing `user` rows next to them.
+ */
+private val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_collections ADD COLUMN origin TEXT NOT NULL DEFAULT 'derived'")
+        db.execSQL("ALTER TABLE local_collections ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE local_collection_series ADD COLUMN origin TEXT NOT NULL DEFAULT 'derived'")
+        db.execSQL("ALTER TABLE local_collection_series ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE local_read_lists ADD COLUMN origin TEXT NOT NULL DEFAULT 'derived'")
+        db.execSQL("ALTER TABLE local_read_lists ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE local_read_list_books ADD COLUMN origin TEXT NOT NULL DEFAULT 'derived'")
+        db.execSQL("ALTER TABLE local_read_list_books ADD COLUMN removed INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 object LocalDatabaseModule {
@@ -104,7 +123,7 @@ object LocalDatabaseModule {
         Room.databaseBuilder(context, LocalLibraryDatabase::class.java, "kmreader_local.db")
             // Deliberately no destructive fallback: a missing migration must fail loudly instead of
             // erasing the user's books, progress and bookmarks.
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
 
     @Provides

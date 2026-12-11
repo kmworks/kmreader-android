@@ -134,10 +134,14 @@ class LocalCatalogRepository @Inject constructor(
         seriesDto(LocalBrowse.SeriesRow(series, rows(seriesId)))
     }
 
-    // ---- Collections / read lists (derived from ComicInfo, read-only) ----
+    // ---- Collections / read lists ----
+    //
+    // The files declare lists (ComicInfo `<SeriesGroup>`, `<AlternateSeries>`, `<StoryArc>`) and the
+    // user can edit them: a collection is created from the picker, a member is added or taken out, a
+    // list is renamed or deleted. Reads merge both halves, so the screens never know who owns a row.
 
     /**
-     * Every collection the catalog declares (`<SeriesGroup>`), in name order.
+     * Every collection, in name order.
      *
      * A collection holds *series*, matching Komga: the field is read from one volume, but the
      * membership it implies is that volume's series. Lists are catalog-wide, so a scope only filters
@@ -146,8 +150,8 @@ class LocalCatalogRepository @Inject constructor(
     suspend fun collections(libraryIds: Collection<String>? = null): List<CollectionDto> =
         withContext(Dispatchers.IO) {
             val rows = seriesRowsById()
-            dao.collections().mapNotNull { collection ->
-                val members = membersOf(collection.collectionId, rows)
+            dao.collections().filterNot { it.deleted }.mapNotNull { collection ->
+                val members = membersOf(collection, rows)
                 if (!inScope(members.map { rows[it]?.series?.libraryId }, libraryIds)) {
                     return@mapNotNull null
                 }
@@ -162,9 +166,9 @@ class LocalCatalogRepository @Inject constructor(
     ): Paged<CollectionDto> = collections(libraryIds).pageOf(page, size) { it }
 
     suspend fun collection(collectionId: String): CollectionDto? = withContext(Dispatchers.IO) {
-        val collection = dao.collection(collectionId) ?: return@withContext null
+        val collection = dao.collection(collectionId)?.takeUnless { it.deleted } ?: return@withContext null
         val rows = seriesRowsById()
-        collectionDto(collection, membersOf(collectionId, rows), rows)
+        collectionDto(collection, membersOf(collection, rows), rows)
     }
 
     suspend fun collectionSeries(
@@ -173,8 +177,10 @@ class LocalCatalogRepository @Inject constructor(
         size: Int = 50,
         unpaged: Boolean = false,
     ): Paged<SeriesDto> = withContext(Dispatchers.IO) {
+        val collection = dao.collection(collectionId)?.takeUnless { it.deleted }
+            ?: return@withContext Paged(emptyList(), hasMore = false)
         val rows = seriesRowsById()
-        val members = membersOf(collectionId, rows).mapNotNull { rows[it]?.let(::seriesDto) }
+        val members = membersOf(collection, rows).mapNotNull { rows[it]?.let(::seriesDto) }
         if (unpaged) {
             Paged(members, hasMore = false, totalElements = members.size.toLong())
         } else {
@@ -184,21 +190,21 @@ class LocalCatalogRepository @Inject constructor(
 
     /** A series' collections, for the detail page's ownership row. */
     suspend fun collectionsOfSeries(seriesId: String): List<CollectionDto> = withContext(Dispatchers.IO) {
-        val memberships = dao.collectionSeriesForSeries(seriesId)
+        val memberships = dao.collectionSeriesForSeries(seriesId).filterNot { it.removed }
         if (memberships.isEmpty()) return@withContext emptyList()
         val rows = seriesRowsById()
         memberships.distinctBy { it.collectionId }.mapNotNull { membership ->
-            dao.collection(membership.collectionId)?.let { collection ->
-                collectionDto(collection, membersOf(collection.collectionId, rows), rows)
+            dao.collection(membership.collectionId)?.takeUnless { it.deleted }?.let { collection ->
+                collectionDto(collection, membersOf(collection, rows), rows)
             }
         }
     }
 
-    /** Every read list (`<AlternateSeries>` / `<StoryArc>`), in name order. */
+    /** Every read list, in name order. */
     suspend fun readLists(libraryIds: Collection<String>? = null): List<ReadListDto> =
         withContext(Dispatchers.IO) {
             val booksById = dao.allBooks().associateBy { it.bookId }
-            dao.readLists().mapNotNull { readList ->
+            dao.readLists().filterNot { it.deleted }.mapNotNull { readList ->
                 val entries = entriesOf(readList.readListId, booksById)
                 if (!inScope(entries.map { booksById[it]?.libraryId }, libraryIds)) return@mapNotNull null
                 readListDto(readList, entries, booksById)
@@ -212,7 +218,7 @@ class LocalCatalogRepository @Inject constructor(
     ): Paged<ReadListDto> = readLists(libraryIds).pageOf(page, size) { it }
 
     suspend fun readList(readListId: String): ReadListDto? = withContext(Dispatchers.IO) {
-        val readList = dao.readList(readListId) ?: return@withContext null
+        val readList = dao.readList(readListId)?.takeUnless { it.deleted } ?: return@withContext null
         val booksById = dao.allBooks().associateBy { it.bookId }
         readListDto(readList, entriesOf(readListId, booksById), booksById)
     }
@@ -223,9 +229,11 @@ class LocalCatalogRepository @Inject constructor(
         size: Int = 50,
         unpaged: Boolean = false,
     ): Paged<BookDto> = withContext(Dispatchers.IO) {
+        val header = dao.readList(readListId)?.takeUnless { it.deleted }
+            ?: return@withContext Paged(emptyList(), hasMore = false)
         val rows = rows().associateBy { it.book.bookId }
         val booksById = dao.allBooks().associateBy { it.bookId }
-        val members = entriesOf(readListId, booksById).mapNotNull { bookId ->
+        val members = entriesOf(header.readListId, booksById).mapNotNull { bookId ->
             rows[bookId]?.let { bookDto(it, file = dao.fileForBook(bookId)) }
         }
         if (unpaged) {
@@ -237,29 +245,83 @@ class LocalCatalogRepository @Inject constructor(
 
     /** A book's read lists, for the detail page's ownership row. */
     suspend fun readListsOfBook(bookId: String): List<ReadListDto> = withContext(Dispatchers.IO) {
-        val memberships = dao.readListBooksForBook(bookId)
+        val memberships = dao.readListBooksForBook(bookId).filterNot { it.removed }
         if (memberships.isEmpty()) return@withContext emptyList()
         val booksById = dao.allBooks().associateBy { it.bookId }
         memberships.distinctBy { it.readListId }.mapNotNull { membership ->
-            dao.readList(membership.readListId)?.let { readList ->
+            dao.readList(membership.readListId)?.takeUnless { it.deleted }?.let { readList ->
                 readListDto(readList, entriesOf(readList.readListId, booksById), booksById)
             }
         }
     }
 
-    /** Members of a collection in shelf order: an unordered collection is still browsable. */
+    // ---- List edits ----
+
+    suspend fun createCollection(name: String, ordered: Boolean, seriesIds: List<String>): CollectionDto? =
+        withContext(Dispatchers.IO) {
+            val collectionId = reconciler.createCollection(name, ordered, seriesIds) ?: return@withContext null
+            collection(collectionId)
+        }
+
+    suspend fun updateCollection(collectionId: String, name: String, ordered: Boolean): Boolean =
+        withContext(Dispatchers.IO) { reconciler.renameCollection(collectionId, name, ordered) }
+
+    suspend fun deleteCollection(collectionId: String): Boolean =
+        withContext(Dispatchers.IO) { reconciler.deleteCollection(collectionId) }
+
+    suspend fun addSeriesToCollection(collectionId: String, seriesIds: Collection<String>): Boolean =
+        withContext(Dispatchers.IO) { reconciler.addSeriesToCollection(collectionId, seriesIds) }
+
+    suspend fun removeSeriesFromCollection(collectionId: String, seriesIds: Collection<String>): Boolean =
+        withContext(Dispatchers.IO) { reconciler.removeSeriesFromCollection(collectionId, seriesIds) }
+
+    suspend fun createReadList(
+        name: String,
+        summary: String,
+        ordered: Boolean,
+        bookIds: List<String>,
+    ): ReadListDto? = withContext(Dispatchers.IO) {
+        val readListId = reconciler.createReadList(name, summary, ordered, bookIds)
+            ?: return@withContext null
+        readList(readListId)
+    }
+
+    suspend fun updateReadList(readListId: String, name: String, summary: String, ordered: Boolean): Boolean =
+        withContext(Dispatchers.IO) { reconciler.renameReadList(readListId, name, summary, ordered) }
+
+    suspend fun deleteReadList(readListId: String): Boolean =
+        withContext(Dispatchers.IO) { reconciler.deleteReadList(readListId) }
+
+    suspend fun addBooksToReadList(readListId: String, bookIds: Collection<String>): Boolean =
+        withContext(Dispatchers.IO) { reconciler.addBooksToReadList(readListId, bookIds) }
+
+    suspend fun removeBooksFromReadList(readListId: String, bookIds: Collection<String>): Boolean =
+        withContext(Dispatchers.IO) { reconciler.removeBooksFromReadList(readListId, bookIds) }
+
+    /** Members of a collection in its own order when it has one, in shelf order otherwise. */
     private suspend fun membersOf(
-        collectionId: String,
+        collection: LocalCollectionEntity,
         rows: Map<String, LocalBrowse.SeriesRow>,
-    ): List<String> = dao.collectionSeriesFor(collectionId)
-        .sortedWith(compareBy({ rows[it.seriesId]?.series?.title.orEmpty() }, { it.seriesId }))
-        .map { it.seriesId }
+    ): List<String> {
+        val ordered = collection.ordered
+        return dao.collectionSeriesFor(collection.collectionId)
+            .filterNot { it.removed }
+            .sortedWith(
+                compareBy(
+                    { if (ordered) it.sortNumber else 0f },
+                    { rows[it.seriesId]?.series?.title.orEmpty() },
+                    { it.seriesId },
+                ),
+            )
+            .map { it.seriesId }
+    }
 
     /** Members of a read list in its own order (`<AlternateNumber>` / `<StoryArcNumber>`), then by volume. */
     private suspend fun entriesOf(
         readListId: String,
         booksById: Map<String, LocalBookEntity>,
     ): List<String> = dao.readListBooksFor(readListId)
+        .filterNot { it.removed }
         .sortedWith(
             compareBy(
                 { it.sortNumber },

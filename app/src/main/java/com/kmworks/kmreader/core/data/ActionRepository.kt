@@ -143,11 +143,20 @@ class ActionRepository @Inject constructor(
      * Batch-add in selection/display order with one read-modify-write cycle. Repeating the old
      * single-series call would GET and PATCH the same collection once per selected row, multiplying
      * both requests and the chance of overwriting a concurrent membership change.
+     *
+     * On My Device the whole round trip is local: the catalog row is the list, and the write keeps the
+     * user's intent (`LocalListOrigin.USER`) so a later scan cannot derive it away.
      */
     suspend fun addSeriesToCollection(
         collectionDtoId: String,
         seriesDtoIds: Collection<String>,
     ): Boolean {
+        if (com.kmworks.kmreader.core.local.LocalIds.isCollection(collectionDtoId)) {
+            val ok = localCatalog.addSeriesToCollection(collectionDtoId, seriesDtoIds)
+            return notifyOn(ok) {
+                collectionsChanged(listOf(collectionDtoId), ContentChangeKind.MembershipChanged)
+            }
+        }
         val clients = sessionManager.clients.value ?: return false
         val current = clients.collections.getCollectionById(collectionDtoId).awaitBody() ?: return false
         val newIds = memberIdsToAppend(current.seriesIds, seriesDtoIds)
@@ -166,6 +175,12 @@ class ActionRepository @Inject constructor(
 
     /** Batch-add to a read list; keeps server order and filters already-present entries. */
     suspend fun addBooksToReadList(readListDtoId: String, bookDtoIds: List<String>): Boolean {
+        if (com.kmworks.kmreader.core.local.LocalIds.isReadList(readListDtoId)) {
+            val ok = localCatalog.addBooksToReadList(readListDtoId, bookDtoIds)
+            return notifyOn(ok) {
+                readListsChanged(listOf(readListDtoId), ContentChangeKind.MembershipChanged)
+            }
+        }
         val clients = sessionManager.clients.value ?: return false
         val current = clients.readlists.getReadListById(readListDtoId).awaitBody() ?: return false
         val newIds = memberIdsToAppend(current.bookIds, bookDtoIds)
@@ -276,6 +291,12 @@ class ActionRepository @Inject constructor(
     }
 
     suspend fun removeSeriesFromCollection(collectionDtoId: String, seriesDtoIds: List<String>): Boolean {
+        if (com.kmworks.kmreader.core.local.LocalIds.isCollection(collectionDtoId)) {
+            val ok = localCatalog.removeSeriesFromCollection(collectionDtoId, seriesDtoIds)
+            return notifyOn(ok) {
+                collectionsChanged(listOf(collectionDtoId), ContentChangeKind.MembershipChanged)
+            }
+        }
         val clients = sessionManager.clients.value ?: return false
         val current = clients.collections.getCollectionById(collectionDtoId).awaitBody() ?: return false
         val ids = current.seriesIds.filterNot { it in seriesDtoIds }
@@ -290,6 +311,12 @@ class ActionRepository @Inject constructor(
     }
 
     suspend fun removeBooksFromReadList(readListDtoId: String, bookDtoIds: List<String>): Boolean {
+        if (com.kmworks.kmreader.core.local.LocalIds.isReadList(readListDtoId)) {
+            val ok = localCatalog.removeBooksFromReadList(readListDtoId, bookDtoIds)
+            return notifyOn(ok) {
+                readListsChanged(listOf(readListDtoId), ContentChangeKind.MembershipChanged)
+            }
+        }
         val clients = sessionManager.clients.value ?: return false
         val current = clients.readlists.getReadListById(readListDtoId).awaitBody() ?: return false
         val ids = current.bookIds.filterNot { it in bookDtoIds }

@@ -190,11 +190,7 @@ fun ListsScreen(
             state = state,
             onBack = onBack,
             onOpenEntry = openEntryOf(initialGroup),
-            onEntryMenu = if (state.readOnly) {
-                null
-            } else {
-                { entry -> menuTarget = titleOf(initialGroup) to entry }
-            },
+            onEntryMenu = { entry -> menuTarget = titleOf(initialGroup) to entry },
             onLoadMore = when (initialGroup) {
                 ListsGroupKind.Collections -> viewModel::loadMoreCollections
                 ListsGroupKind.ReadLists -> viewModel::loadMoreReadLists
@@ -209,14 +205,10 @@ fun ListsScreen(
             state = state,
             groups = groups,
             snackbarHostState = snackbarHostState,
-            onOpenPinSheet = if (state.readOnly) null else ({ showPinSheet = true }),
+            onOpenPinSheet = { showPinSheet = true },
             onOpenGroup = onOpenGroup,
             onOpenEntry = { kind, entry -> openEntryOf(kind)(entry) },
-            onEntryMenu = if (state.readOnly) {
-                null
-            } else {
-                { kind, entry -> menuTarget = titleOf(kind) to entry }
-            },
+            onEntryMenu = { kind, entry -> menuTarget = titleOf(kind) to entry },
             onCreateSmartList = onCreateSmartList,
         )
     }
@@ -844,9 +836,9 @@ private fun ListsTabBody(
                         )
                     }
                 }
-                // A device catalog with nothing declared is not "no lists yet, create one": the lists
-                // come from the files, so the empty state has to say where they come from.
-                if (state.readOnly && groups.isEmpty() && !state.loading && state.error == null) {
+                // A device catalog starts empty: nothing is declared and nothing created yet, and the
+                // empty state has to say where lists come from instead of implying a sync.
+                if (state.isLocal && groups.isEmpty() && !state.loading && state.error == null) {
                     item(key = "empty-local") {
                         EmptyState(
                             title = stringResource(R.string.lists_local_empty_title),

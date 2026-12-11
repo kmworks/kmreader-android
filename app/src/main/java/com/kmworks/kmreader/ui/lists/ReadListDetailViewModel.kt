@@ -77,8 +77,11 @@ data class ReadListDetailUiState(
     val heroThumbnail: String? = null,
     /** Whether the current account is an admin (gates file deletion and member management). */
     val isAdmin: Boolean = false,
-    /** On My Device: derived from ComicInfo, so the page offers no edit, delete or membership action. */
-    val readOnly: Boolean = false,
+    /**
+     * May rename, delete and remove members. A server gates that on the admin role; On My Device has
+     * no roles and the catalog is the user's own, so it always can.
+     */
+    val canManageMembers: Boolean = false,
     /** A membership PATCH is in flight; rows are changed only after its server result arrives. */
     val memberRemovalRunning: Boolean = false,
 )
@@ -156,9 +159,11 @@ class ReadListDetailViewModel @Inject constructor(
         viewModelScope.launch {
             // Follow the active session: the admin role gates the book card menus.
             serverAdminRepository.adminStatus.collect { isAdmin ->
-                // The saved server's role is not this device's: a local read list is read-only.
+                // The saved server's role is not this device's: a local read list is managed by
+                // whoever holds the device.
+                val local = isLocalSession()
                 _uiState.update {
-                    it.copy(isAdmin = isAdmin && !isLocalSession(), readOnly = isLocalSession())
+                    it.copy(isAdmin = isAdmin && !local, canManageMembers = isAdmin || local)
                 }
             }
         }
@@ -286,7 +291,7 @@ class ReadListDetailViewModel @Inject constructor(
             _uiState.value = ReadListDetailUiState(
                 hasSession = hasSession,
                 isAdmin = isAdmin && !isLocalSession(),
-                readOnly = isLocalSession(),
+                canManageMembers = isAdmin || isLocalSession(),
             )
             _readLists.value = null
         }
@@ -382,7 +387,7 @@ class ReadListDetailViewModel @Inject constructor(
     fun removeSelectedBooks(stableIds: Set<Int>, onComplete: (Boolean) -> Unit): Boolean {
         val readListDtoId = currentDtoId ?: return false
         val state = _uiState.value
-        if (!state.isAdmin || state.memberRemovalRunning || stableIds.isEmpty()) return false
+        if (!state.canManageMembers || state.memberRemovalRunning || stableIds.isEmpty()) return false
         _uiState.update { it.copy(memberRemovalRunning = true) }
         viewModelScope.launch {
             val ok = try {
@@ -492,7 +497,9 @@ class ReadListDetailViewModel @Inject constructor(
         stableIds: Set<Int>,
         onComplete: (Boolean) -> Unit,
     ): Boolean {
-        if (!_uiState.value.isAdmin || sessionManager.clients.value == null || serverReachability.offline.value) return false
+        val local = isLocalSession()
+        if (!_uiState.value.canManageMembers || serverReachability.offline.value) return false
+        if (sessionManager.clients.value == null && !local) return false
         val readListDtoId = detailRepository.readListDtoId(entry.id) ?: return false
         val targets = targetsFor(stableIds)
         // A single PATCH cannot report an unmapped subset; retain the whole selection instead of dropping it.
@@ -695,12 +702,14 @@ class ReadListDetailViewModel @Inject constructor(
      */
     fun ensureReadListsLoaded() {
         val clients = sessionManager.clients.value
-        if (clients == null || serverReachability.offline.value) return
+        // On My Device has no client at all; its catalog is read from disk, not from a server.
+        if (clients == null && !isLocalSession()) return
+        if (serverReachability.offline.value) return
         listTargetsJob?.cancel()
         listTargetsJob = viewModelScope.launch {
             try {
                 val dtos = listRepository.readLists()
-                if (sessionManager.clients.value?.cacheNamespace != clients.cacheNamespace) return@launch
+                if (sessionManager.clients.value?.cacheNamespace != clients?.cacheNamespace) return@launch
                 // The mapper registers stableId → DTO id; hand-built entries make add calls unresolvable.
                 val entries = dtos.map { it.toListEntry() }
                 val members = entries.zip(dtos).associate { (entry, dto) ->

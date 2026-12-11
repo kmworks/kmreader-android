@@ -235,6 +235,118 @@ class LocalLibraryReconcilerTest {
     }
 
     @Test
+    fun `adding a series to a declared collection survives the next rebuild`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += bookWithGroup("a", "s1", "Favorites")
+        catalog.books += bookWithoutGroup("b", "s2")
+        catalog.seriesRows["s2"] = seriesRow("s2")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.rebuildLists()
+        val id = catalog.collectionsRows.single().collectionId
+
+        assertTrue(reconciler.addSeriesToCollection(id, listOf("s2")))
+        reconciler.rebuildLists()
+
+        assertEquals(setOf("s1", "s2"), catalog.collectionSeriesRows.map { it.seriesId }.toSet())
+        // The user's own member is recorded as theirs, so the derivation can never re-derive it away.
+        assertTrue(catalog.collectionSeriesRows.any { it.seriesId == "s2" })
+    }
+
+    @Test
+    fun `a member whose series was deleted leaves its collection`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += bookWithGroup("a", "s1", "Favorites")
+        catalog.books += bookWithoutGroup("b", "s2")
+        catalog.seriesRows["s2"] = seriesRow("s2")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.rebuildLists()
+        val id = catalog.collectionsRows.single().collectionId
+        reconciler.addSeriesToCollection(id, listOf("s2"))
+
+        catalog.books.removeAll { it.bookId == "b" }
+        reconciler.rebuildLists()
+
+        assertEquals(listOf("s1"), catalog.collectionSeriesRows.map { it.seriesId })
+    }
+
+    @Test
+    fun `creating a collection with an existing name adds to that collection`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += bookWithGroup("a", "s1", "Favorites")
+        catalog.books += bookWithoutGroup("b", "s2")
+        catalog.seriesRows["s2"] = seriesRow("s2")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.rebuildLists()
+        val declared = catalog.collectionsRows.single()
+
+        val id = reconciler.createCollection("favorites", ordered = false, seriesIds = listOf("s2"))
+
+        assertEquals(declared.collectionId, id)
+        assertEquals(1, catalog.collectionsRows.size)
+        assertEquals(setOf("s1", "s2"), catalog.collectionSeriesRows.map { it.seriesId }.toSet())
+    }
+
+    @Test
+    fun `a member removed by the user is not re-added by a rescan`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += bookWithGroup("a", "s1", "Favorites")
+        catalog.books += bookWithGroup("b", "s2", "Favorites")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.rebuildLists()
+        val id = catalog.collectionsRows.single().collectionId
+
+        assertTrue(reconciler.removeSeriesFromCollection(id, listOf("s1")))
+        reconciler.rebuildLists()
+
+        assertEquals(listOf("s2"), catalog.collectionSeriesRows.filterNot { it.removed }.map { it.seriesId })
+        assertTrue(catalog.collectionSeriesRows.any { it.seriesId == "s1" && it.removed })
+    }
+
+    @Test
+    fun `deleting a declared collection keeps a tombstone the scan cannot resurrect`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += bookWithGroup("a", "s1", "Favorites")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.rebuildLists()
+        val id = catalog.collectionsRows.single().collectionId
+
+        assertTrue(reconciler.deleteCollection(id))
+        reconciler.rebuildLists()
+
+        assertTrue(catalog.collectionsRows.single().deleted)
+        assertTrue(catalog.collectionSeriesRows.isEmpty())
+    }
+
+    @Test
+    fun `emptying a collection by removing members is refused`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += bookWithGroup("a", "s1", "Favorites")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.rebuildLists()
+        val id = catalog.collectionsRows.single().collectionId
+
+        assertFalse(reconciler.removeSeriesFromCollection(id, listOf("s1")))
+
+        assertEquals(listOf("s1"), catalog.collectionSeriesRows.filterNot { it.removed }.map { it.seriesId })
+    }
+
+    @Test
+    fun `a book removed from a declared read list stays out of it`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += arcBook("a", "1")
+        catalog.books += arcBook("b", "2")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.rebuildLists()
+        val id = catalog.readListRows.single().readListId
+
+        assertTrue(reconciler.removeBooksFromReadList(id, listOf("a")))
+        reconciler.rebuildLists()
+
+        assertEquals(listOf("b"), catalog.readListBookRows.filterNot { it.removed }.map { it.bookId })
+        assertTrue(catalog.readListBookRows.any { it.bookId == "a" && it.removed })
+    }
+
+    @Test
     fun `write gate serializes overlapping mutations`() = runBlocking {        val gate = LocalWriteGate()
         val active = AtomicInteger()
         val maxActive = AtomicInteger()
@@ -308,6 +420,25 @@ class LocalLibraryReconcilerTest {
         ),
     )
 
+    /** A book whose ComicInfo declares a `<SeriesGroup>`, which is what a collection comes from. */
+    private fun bookWithGroup(bookId: String, seriesId: String, group: String) =
+        linkedBook(bookId, seriesId = seriesId, seriesTitle = "Saga").copy(
+            metadataJson = LocalMetadataCodec.encode(
+                LocalBookMetadata(seriesTitle = "Saga", seriesGroups = listOf(group)),
+            ),
+        )
+
+    /** A book that declares no list at all, so only the user can put it in one. */
+    private fun bookWithoutGroup(bookId: String, seriesId: String) =
+        linkedBook(bookId, seriesId = seriesId, seriesTitle = "Saga")
+
+    /** A book whose ComicInfo names an `<AlternateSeries>` read list and its place in it. */
+    private fun arcBook(bookId: String, number: String) = bookWithGroup(bookId, "s1", "Favorites").copy(
+        metadataJson = LocalMetadataCodec.encode(
+            LocalBookMetadata(seriesTitle = "Saga", alternateSeries = "Arc", alternateNumber = number),
+        ),
+    )
+
     private fun linkedFile(bookId: String) = LocalBookFileEntity(
         libraryId = "local-linked-x",
         locationKey = "content://document/$bookId",
@@ -354,6 +485,8 @@ class LocalLibraryReconcilerTest {
         override suspend fun book(bookId: String): LocalBookEntity? =
             books.firstOrNull { it.bookId == bookId } ?: this.book
 
+        override suspend fun series(seriesId: String): LocalSeriesEntity? = seriesRows[seriesId]
+
         override suspend fun fileForBook(bookId: String): LocalBookFileEntity? =
             files.firstOrNull { it.bookId == bookId } ?: file
 
@@ -375,11 +508,59 @@ class LocalLibraryReconcilerTest {
 
         override suspend fun collections(): List<LocalCollectionEntity> = collectionsRows
 
+        override suspend fun collection(collectionId: String): LocalCollectionEntity? =
+            collectionsRows.firstOrNull { it.collectionId == collectionId }
+
         override suspend fun readLists(): List<LocalReadListEntity> = readListRows
+
+        override suspend fun readList(readListId: String): LocalReadListEntity? =
+            readListRows.firstOrNull { it.readListId == readListId }
 
         override suspend fun allCollectionSeries(): List<LocalCollectionSeriesEntity> = collectionSeriesRows
 
+        override suspend fun collectionSeriesFor(collectionId: String): List<LocalCollectionSeriesEntity> =
+            collectionSeriesRows.filter { it.collectionId == collectionId }
+
         override suspend fun allReadListBooks(): List<LocalReadListBookEntity> = readListBookRows
+
+        override suspend fun readListBooksFor(readListId: String): List<LocalReadListBookEntity> =
+            readListBookRows.filter { it.readListId == readListId }
+
+        override suspend fun maxCollectionSeriesSort(collectionId: String): Float? =
+            collectionSeriesFor(collectionId).maxOfOrNull { it.sortNumber }
+
+        override suspend fun maxReadListBookSort(readListId: String): Float? =
+            readListBooksFor(readListId).maxOfOrNull { it.sortNumber }
+
+        override suspend fun deleteCollectionSeries(collectionId: String) {
+            collectionSeriesRows.removeAll { it.collectionId == collectionId }
+            writes += "delete-collection-series"
+        }
+
+        override suspend fun deleteCollectionSeriesRow(collectionId: String, seriesId: String) {
+            collectionSeriesRows.removeAll { it.collectionId == collectionId && it.seriesId == seriesId }
+            writes += "delete-collection-series-row"
+        }
+
+        override suspend fun deleteCollectionRow(collectionId: String) {
+            collectionsRows.removeAll { it.collectionId == collectionId }
+            writes += "delete-collection"
+        }
+
+        override suspend fun deleteReadListBooks(readListId: String) {
+            readListBookRows.removeAll { it.readListId == readListId }
+            writes += "delete-read-list-books"
+        }
+
+        override suspend fun deleteReadListBookRow(readListId: String, bookId: String) {
+            readListBookRows.removeAll { it.readListId == readListId && it.bookId == bookId }
+            writes += "delete-read-list-book-row"
+        }
+
+        override suspend fun deleteReadListRow(readListId: String) {
+            readListRows.removeAll { it.readListId == readListId }
+            writes += "delete-read-list"
+        }
 
         override suspend fun upsertCollection(collection: LocalCollectionEntity) {
             collectionsRows.removeAll { it.collectionId == collection.collectionId }

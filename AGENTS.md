@@ -136,17 +136,26 @@ post-generation fixes in `core/api/build.gradle.kts`.
   `LocalImportManager.enqueueAll` (deduplicated against jobs still copying). While a Komga session is
   active it asks first — KMReader has no write API, so the file becomes a local book and the server is
   not touched. Never auto-switch instance after an import.
-- **Local collections and read lists are derived, and read-only**: `LocalLists.derive` maps ComicInfo
+- **Local collections and read lists are declared *and* editable**: `LocalLists.derive` maps ComicInfo
   the way Komga's `ComicInfoProvider` does — `<SeriesGroup>` puts the *series* in a collection,
   `<AlternateSeries>` + `<AlternateNumber>` and `<StoryArc>` + `<StoryArcNumber>` put the *book* in a
   read list ordered by those numbers (paired by index, one number covering every arc, none meaning
-  declaration order). `LocalLibraryReconciler.rebuildLists` wipes and re-inserts the four list tables
-  from the book rows after a scan, an import or a delete, so a removed volume cannot linger in a
-  list; the ids come from the list's name (`LocalIds.collectionIdFor` / `readListIdFor`), so a rebuild
-  keeps them. Nothing edits a local list: the file is the source of truth, `ListRepository`'s writes
-  refuse, and the Lists tab renders with `ListsUiState.readOnly` (no menu, no pins, no create) while
-  the add-to-list sheet explains the rule instead of offering a tap that can only fail. A scope still
-  filters the lists by whether a member belongs to the selected libraries.
+  declaration order). On top of that the user can create, rename, delete and re-member any list, and a
+  scan must not undo it: every list row carries an owner (`LocalListOrigin.DERIVED` / `USER`, plus
+  `deleted` on a list and `removed` on a member), and `LocalListMerge` folds the stored intent into the
+  derivation — a user-added member wins and keeps its place, a removed derived member leaves a
+  tombstone, a renamed list keeps its name (`origin = USER`), a deleted declared list stays a
+  tombstone, and a list whose declaration vanished survives only if the user put something in it.
+  `LocalLibraryReconciler.rebuildLists` writes that merge wholesale after a scan, import or delete, so
+  a removed volume cannot linger in a list; ids come from the list's name
+  (`LocalIds.collectionIdFor` / `readListIdFor`), so a rebuild keeps them — and so "create a list with
+  an existing name" means *that* list, never a twin. All writes go through the reconciler (same gate),
+  and `ListRepository` / `ActionRepository` dispatch local ids and broadcast the same
+  `ContentChange`s as the server path. Emptying a list by removing its members is refused, like Komga.
+  On the UI side the two list detail pages gate member management on `canManageMembers`
+  (`isAdmin || local`) — not on `isAdmin`, which still hides the server-only batch actions (edit
+  metadata, delete files, komf). A scope still filters lists by whether a member belongs to the
+  selected libraries.
 - **Local reading stats are their own source**: `LocalCatalogReadingStats` reads `kmreader_local.db`
   only (zero network), keeps the library filter, and reports minutes read from
   `local_reading_progress.readingTimeSeconds` — which a server cannot. `LocalReadingStats` stays the

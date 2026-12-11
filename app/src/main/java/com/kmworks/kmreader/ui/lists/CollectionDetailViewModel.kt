@@ -73,8 +73,11 @@ data class CollectionDetailUiState(
     val createdDate: String? = null,
     val lastModifiedDate: String? = null,
     val isAdmin: Boolean = false,
-    /** On My Device: derived from ComicInfo, so the page offers no edit, delete or membership action. */
-    val readOnly: Boolean = false,
+    /**
+     * May rename, delete and remove members. A server gates that on the admin role; On My Device has
+     * no roles and the catalog is the user's own, so it always can.
+     */
+    val canManageMembers: Boolean = false,
     /** komf is an admin-only server capability; no Match action is rendered without it. */
     val komfAvailable: Boolean = false,
     val memberRemovalRunning: Boolean = false,
@@ -108,7 +111,6 @@ class CollectionDetailViewModel @Inject constructor(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
-    /** On My Device: the collection is derived from ComicInfo, so nothing on this page may edit it. */
     private fun isLocalSession() = sessionManager.activeSession.value is ActiveSession.Local
 
     private val _collections = MutableStateFlow<List<ListEntry>?>(null)
@@ -155,12 +157,14 @@ class CollectionDetailViewModel @Inject constructor(
             ) { isAdmin, profile ->
                 isAdmin to (isAdmin && profile?.features?.contains(ServerFeature.Komf) == true)
             }.collect { (isAdmin, komfAvailable) ->
-                // The saved server's role is not this device's: a local collection is read-only.
-                val admin = isAdmin && !isLocalSession()
+                // The saved server's role is not this device's: a local collection is managed by
+                // whoever holds the device, and nothing on it may require a server capability.
+                val local = isLocalSession()
+                val admin = isAdmin && !local
                 _uiState.update {
                     it.copy(
                         isAdmin = admin,
-                        readOnly = isLocalSession(),
+                        canManageMembers = admin || local,
                         komfAvailable = admin && komfAvailable,
                     )
                 }
@@ -294,7 +298,7 @@ class CollectionDetailViewModel @Inject constructor(
             _uiState.value = CollectionDetailUiState(
                 hasSession = hasSession,
                 isAdmin = capabilities.first && !isLocalSession(),
-                readOnly = isLocalSession(),
+                canManageMembers = capabilities.first || isLocalSession(),
                 komfAvailable = capabilities.second,
             )
             _collections.value = null
@@ -439,12 +443,14 @@ class CollectionDetailViewModel @Inject constructor(
      */
     fun ensureCollectionsLoaded() {
         val clients = sessionManager.clients.value
-        if (clients == null || serverReachability.offline.value) return
+        // On My Device has no client at all; its catalog is read from disk, not from a server.
+        if (clients == null && !isLocalSession()) return
+        if (serverReachability.offline.value) return
         listTargetsJob?.cancel()
         listTargetsJob = viewModelScope.launch {
             try {
                 val dtos = listRepository.collections()
-                if (sessionManager.clients.value?.cacheNamespace != clients.cacheNamespace) return@launch
+                if (sessionManager.clients.value?.cacheNamespace != clients?.cacheNamespace) return@launch
                 val entries = dtos.map { it.toListEntry() }
                 val members = entries.zip(dtos).associate { (entry, dto) ->
                     entry.id to dto.seriesIds.toSet()
@@ -474,7 +480,9 @@ class CollectionDetailViewModel @Inject constructor(
         stableIds: Set<Int>,
         onComplete: (Boolean) -> Unit,
     ): Boolean {
-        if (!_uiState.value.isAdmin || sessionManager.clients.value == null || serverReachability.offline.value) return false
+        val local = isLocalSession()
+        if (!_uiState.value.canManageMembers || serverReachability.offline.value) return false
+        if (sessionManager.clients.value == null && !local) return false
         val collectionDtoId = detailRepository.collectionDtoId(entry.id) ?: return false
         val targets = targetsFor(stableIds)
         if (targets.isEmpty() || targets.size != stableIds.size) return false

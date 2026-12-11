@@ -19,6 +19,10 @@ import androidx.room.RoomDatabase
  * membership). They are rebuilt from the books table on the next scan/import, so the migration only
  * creates empty tables: a stale list is impossible, and a fresh install and an upgraded one converge
  * on the same rows.
+ *
+ * version 4 makes those lists editable: a list row records whether the file or the user owns it
+ * (`origin`, `deleted`) and a member row whether the user added or removed it. The defaults describe
+ * v3 rows exactly — everything was derived from a file — so the migration only adds columns.
  */
 @Database(
     entities = [
@@ -37,7 +41,7 @@ import androidx.room.RoomDatabase
         LocalReadListEntity::class,
         LocalReadListBookEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class LocalLibraryDatabase : RoomDatabase() {

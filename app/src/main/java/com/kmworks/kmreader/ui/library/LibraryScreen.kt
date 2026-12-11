@@ -899,7 +899,8 @@ fun LibraryScreen(
                 onMarkRead = { viewModel.markSeriesRead(series, true) },
                 onMarkUnread = { viewModel.markSeriesRead(series, false) },
                 onDownload = { viewModel.downloadSeries(series.id) },
-                onAddToCollection = if (state.isAdmin) {
+                // A local catalog is the user's own: list membership needs no server role.
+                onAddToCollection = if (state.isAdmin || state.isLocal) {
                     {
                         addTarget = series
                         addToCollectionOpen = true
@@ -907,7 +908,7 @@ fun LibraryScreen(
                 } else {
                     null
                 },
-                onAddToReadList = if (state.isAdmin) {
+                onAddToReadList = if (state.isAdmin || state.isLocal) {
                     {
                         addTarget = series
                         addToReadListOpen = true
@@ -955,7 +956,7 @@ fun LibraryScreen(
                 onMarkRead = { viewModel.markBookRead(book, true) },
                 onMarkUnread = { viewModel.markBookRead(book, false) },
                 onDownload = { viewModel.downloadBook(book) },
-                onAddToReadList = if (state.isAdmin) {
+                onAddToReadList = if (state.isAdmin || state.isLocal) {
                     {
                         addTarget = book
                         addToReadListOpen = true

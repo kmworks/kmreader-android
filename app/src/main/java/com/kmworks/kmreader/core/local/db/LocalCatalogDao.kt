@@ -245,8 +245,21 @@ abstract class LocalCatalogDao {
     @Query("DELETE FROM local_collection_series WHERE collectionId = :collectionId")
     abstract suspend fun deleteCollectionSeries(collectionId: String)
 
+    @Query("DELETE FROM local_collection_series WHERE collectionId = :collectionId AND seriesId = :seriesId")
+    abstract suspend fun deleteCollectionSeriesRow(collectionId: String, seriesId: String)
+
     @Query("DELETE FROM local_read_list_books WHERE readListId = :readListId")
     abstract suspend fun deleteReadListBooks(readListId: String)
+
+    @Query("DELETE FROM local_read_list_books WHERE readListId = :readListId AND bookId = :bookId")
+    abstract suspend fun deleteReadListBookRow(readListId: String, bookId: String)
+
+    /** Last position in a list, so a member added from the UI lands after the ones already there. */
+    @Query("SELECT MAX(sortNumber) FROM local_collection_series WHERE collectionId = :collectionId")
+    abstract suspend fun maxCollectionSeriesSort(collectionId: String): Float?
+
+    @Query("SELECT MAX(sortNumber) FROM local_read_list_books WHERE readListId = :readListId")
+    abstract suspend fun maxReadListBookSort(readListId: String): Float?
 
     /** Drop a derived list that no file declares any more. */
     @Query("DELETE FROM local_collections WHERE collectionId = :collectionId")

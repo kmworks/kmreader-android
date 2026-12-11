@@ -36,8 +36,7 @@
     <string name="local_libraries_scan_skipped">%1$d skipped (not readable or not a book)</string>
     <string name="local_libraries_managed">Imported books</string>
     <string name="lists_local_empty_title">No lists on this device</string>
-    <string name="lists_local_empty_subtitle">Collections and read lists come from the ComicInfo.xml inside your files — SeriesGroup for collections, AlternateSeries and StoryArc for read lists. Add a file that declares one, then rescan.</string>
-    <string name="lists_local_read_only_note">On this device, collections and read lists are built from what the files declare in ComicInfo (SeriesGroup, AlternateSeries, StoryArc). To change one, edit that metadata in the file and rescan.</string>
+    <string name="lists_local_empty_subtitle">A list appears when a file declares one in ComicInfo.xml (SeriesGroup for collections, AlternateSeries and StoryArc for read lists). You can also create one from any Add to Collection or Add to Read List sheet.</string>
     <string name="local_libraries_managed_subtitle">Copies in app storage</string>
 
     <!-- Open-In -->

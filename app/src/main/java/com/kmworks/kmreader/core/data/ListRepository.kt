@@ -16,10 +16,11 @@ import javax.inject.Singleton
 /**
  * Collections and read lists of the current instance; empty without a session.
  *
- * On My Device answers the same shapes from its own rows. Those lists are *derived* from what the
- * files declare in ComicInfo (`<SeriesGroup>`, `<AlternateSeries>`, `<StoryArc>`), so they are
- * read-only here: the writes below refuse instead of pretending, because a local list has no
- * storage of its own to edit — the file is the source of truth.
+ * On My Device answers the same shapes from its own rows. Those lists come from two places and both
+ * are first class: what the files declare in ComicInfo (`<SeriesGroup>`, `<AlternateSeries>`,
+ * `<StoryArc>`) and what the user creates and edits on the device. A listed write therefore dispatches
+ * to the local catalog instead of being refused, and the same content-change broadcasts tell the open
+ * screens what changed — the screens do not branch on the session at all.
  */
 @Singleton
 class ListRepository @Inject constructor(
@@ -93,8 +94,12 @@ class ListRepository @Inject constructor(
             return null
         }
         if (isLocal()) {
-            AppLog.w("Lists", "createCollection('$name') on a local catalog: lists are derived from ComicInfo")
-            return null
+            // A local list is created by name: a name a file already declares is that same list, so
+            // the picker's create flow adds to it instead of producing a twin.
+            val created = localCatalog.createCollection(name, ordered, seriesDtoIds) ?: return null
+            created.registerForScreens()
+            contentChangeBus.notify(collectionsChanged(listOf(created.id), ContentChangeKind.Created))
+            return created
         }
         val api = sessionManager.clients.value?.collections ?: return null
         return api.createCollection(
@@ -123,8 +128,10 @@ class ListRepository @Inject constructor(
             return null
         }
         if (isLocal()) {
-            AppLog.w("Lists", "createReadList('$name') on a local catalog: lists are derived from ComicInfo")
-            return null
+            val created = localCatalog.createReadList(name, summary, ordered, bookDtoIds) ?: return null
+            created.registerForScreens()
+            contentChangeBus.notify(readListsChanged(listOf(created.id), ContentChangeKind.Created))
+            return created
         }
         val api = sessionManager.clients.value?.readlists ?: return null
         return api.createReadList(
@@ -138,7 +145,11 @@ class ListRepository @Inject constructor(
 
     /** Rename a collection (PATCH api/v1/collections/{id}, 204 without a body — see [awaitSuccess]). */
     suspend fun updateCollection(dtoId: String, name: String, ordered: Boolean): Boolean {
-        if (isLocal()) return false
+        if (isLocal()) {
+            val ok = localCatalog.updateCollection(dtoId, name, ordered)
+            if (!ok) AppLog.w("Lists", "rename collection '$dtoId' was refused")
+            return notifyOn(ok) { collectionsChanged(listOf(dtoId), ContentChangeKind.MetadataChanged) }
+        }
         val api = sessionManager.clients.value?.collections ?: return false
         val ok = api.updateCollectionById(dtoId, CollectionUpdateDto(name = name, ordered = ordered))
             .awaitSuccess()
@@ -147,7 +158,11 @@ class ListRepository @Inject constructor(
 
     /** Delete a collection (DELETE api/v1/collections/{id}, 204 without a body — see [awaitSuccess]). */
     suspend fun deleteCollection(dtoId: String): Boolean {
-        if (isLocal()) return false
+        if (isLocal()) {
+            return notifyOn(localCatalog.deleteCollection(dtoId)) {
+                collectionsChanged(listOf(dtoId), ContentChangeKind.Deleted)
+            }
+        }
         val api = sessionManager.clients.value?.collections ?: return false
         val ok = api.deleteCollectionById(dtoId).awaitSuccess()
         return notifyOn(ok) { collectionsChanged(listOf(dtoId), ContentChangeKind.Deleted) }
@@ -155,7 +170,11 @@ class ListRepository @Inject constructor(
 
     /** Rename a read list (PATCH api/v1/readlists/{id}, 204 without a body — see [awaitSuccess]). */
     suspend fun updateReadList(dtoId: String, name: String, summary: String, ordered: Boolean): Boolean {
-        if (isLocal()) return false
+        if (isLocal()) {
+            val ok = localCatalog.updateReadList(dtoId, name, summary, ordered)
+            if (!ok) AppLog.w("Lists", "rename read list '$dtoId' was refused")
+            return notifyOn(ok) { readListsChanged(listOf(dtoId), ContentChangeKind.MetadataChanged) }
+        }
         val api = sessionManager.clients.value?.readlists ?: return false
         val ok = api.updateReadListById(
             dtoId,
@@ -166,7 +185,11 @@ class ListRepository @Inject constructor(
 
     /** Delete a read list (DELETE api/v1/readlists/{id}, 204 without a body — see [awaitSuccess]). */
     suspend fun deleteReadList(dtoId: String): Boolean {
-        if (isLocal()) return false
+        if (isLocal()) {
+            return notifyOn(localCatalog.deleteReadList(dtoId)) {
+                readListsChanged(listOf(dtoId), ContentChangeKind.Deleted)
+            }
+        }
         val api = sessionManager.clients.value?.readlists ?: return false
         val ok = api.deleteReadListById(dtoId).awaitSuccess()
         return notifyOn(ok) { readListsChanged(listOf(dtoId), ContentChangeKind.Deleted) }

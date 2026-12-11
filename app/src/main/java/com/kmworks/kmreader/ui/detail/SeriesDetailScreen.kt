@@ -613,7 +613,8 @@ fun SeriesDetailScreen(
                                     },
                                 )
                             }
-                            if (state.isAdmin) {
+                            // A local catalog is the user's own: adding a series to a list needs no role.
+                            if (state.isAdmin || state.isLocal) {
                                 AppMenuItem(
                                     text = stringResource(R.string.series_add_to_collection),
                                     leadingIcon = {
@@ -1047,7 +1048,7 @@ fun SeriesDetailScreen(
                 onMarkRead = { viewModel.markBooksRead(setOf(target.id), true) },
                 onMarkUnread = { viewModel.markBooksRead(setOf(target.id), false) },
                 onDownload = { viewModel.downloadBooks(setOf(target.id)) },
-                onAddToReadList = if (state.isAdmin) {
+                onAddToReadList = if (state.isAdmin || state.isLocal) {
                     {
                         viewModel.ensureReadListsLoaded()
                         addMenuBookToReadListOpen = true

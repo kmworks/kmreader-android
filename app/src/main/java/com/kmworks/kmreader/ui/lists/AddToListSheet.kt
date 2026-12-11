@@ -27,9 +27,7 @@ import com.kmworks.kmreader.ui.components.AppModalDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,13 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.kmworks.kmreader.R
-import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
-import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.ui.components.AppFormTextField
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
@@ -51,7 +46,6 @@ import com.kmworks.kmreader.ui.components.MiuixPanelHeader
 import com.kmworks.kmreader.ui.components.MiuixPanelSection
 import com.kmworks.kmreader.ui.theme.AppUiStyle
 import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
-import dagger.hilt.android.EntryPointAccessors
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -85,60 +79,11 @@ fun AddToListSheet(
         onDone: (ListEntry?) -> Unit,
     ) -> Unit)? = null,
 ) {
-    // On My Device: its collections and read lists exist because a file declares them in ComicInfo.
-    // There is no write to perform, so the picker explains that instead of offering a tap that can
-    // only fail. Read through the same entry point the cover loader uses, because a composable has
-    // no constructor to inject into.
-    val context = LocalContext.current
-    val entryPoint = remember(context) {
-        EntryPointAccessors.fromApplication(
-            context.applicationContext,
-            ImageLoaderEntryPoint::class.java,
-        )
-    }
-    val sessionManager = remember(entryPoint) { entryPoint.sessionManager() }
-    val activeSession by sessionManager.activeSession.collectAsState()
-    val localSession = activeSession is ActiveSession.Local
-
-    val showCreateCollection = !localSession &&
-        onCreateCollection != null && selection.seriesIds.isNotEmpty()
-    val showCreateReadList = !localSession && onCreateReadList != null &&
+    // A read list is a book list and a collection is a series list, so each picker offers only the
+    // creation that can be seeded with what the user selected (Komga rejects empty bodies).
+    val showCreateCollection = onCreateCollection != null && selection.seriesIds.isNotEmpty()
+    val showCreateReadList = onCreateReadList != null &&
         (selection.bookIds.isNotEmpty() || selection.seriesIds.isNotEmpty())
-
-    if (localSession) {
-        AppModalDialog(onDismissRequest = onDismiss) {
-            Column(
-                modifier = Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.lists_add_to_list_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.common_close))
-                    }
-                }
-                Text(
-                    text = stringResource(R.string.lists_local_read_only_note),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp),
-                )
-                TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-                    Text(stringResource(R.string.common_close))
-                }
-            }
-        }
-        return
-    }
 
     // Create sub-flow: "readlist" / "collection" / null. A failed create keeps the sheet open with an error
     // instead of silently returning to the picker (the request used to fail with an invisible HTTP 400).

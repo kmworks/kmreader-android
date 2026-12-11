@@ -356,7 +356,8 @@ internal fun BookDetailBody(
                         },
                     )
                 }
-                if (state.isAdmin) {
+                // A local catalog is the user's own: adding a book to a read list needs no role.
+                if (state.isAdmin || state.isLocal) {
                     AppMenuItem(
                         text = stringResource(R.string.book_add_to_readlist),
                         leadingIcon = { Icon(Icons.Outlined.PlaylistAdd, contentDescription = null) },
