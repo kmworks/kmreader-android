@@ -30,12 +30,14 @@ object LocalEpub {
     /** Total spine bytes read while testing the comic heuristic. */
     private const val MAX_SPINE_BYTES = 8 * 1024 * 1024
 
-    /** A comic page carries (almost) no text; Komga/Apple use the same 15-character threshold. */
+    /**
+     * Body text a comic page may still carry, matching Komga's default
+     * `komga.epub-divina-letter-count-threshold` (15) — the value iOS' `LocalEpubDivinaAnalyzer` also
+     * uses. A page above it is prose, and the DIVINA reader cannot render prose.
+     */
     private const val MAX_PAGE_TEXT = 15
 
     private const val CONTAINER_PATH = "META-INF/container.xml"
-
-    private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif")
 
     /** One spine entry: what the reading order points at, and how it is encoded. */
     data class SpineItem(val href: String, val mediaType: String)
@@ -53,6 +55,8 @@ object LocalEpub {
         val coverHref: String? = null,
         val readingProgression: String? = null,
         val spine: List<SpineItem> = emptyList(),
+        /** Normalized `href` → declared media type, so a page image can be checked against the manifest. */
+        val manifestMediaTypes: Map<String, String> = emptyMap(),
         /** Rights management is present: the file is refused rather than half-read. */
         val drmProtected: Boolean = false,
     ) {
@@ -70,26 +74,42 @@ object LocalEpub {
     /**
      * The image href of every spine page when the file is a comic, else an empty list.
      *
-     * The test is the one Komga and Apple use: every spine document is a page with at most a few
-     * characters of text and exactly one manifest image. Anything else (a novel, a picture book with
-     * captions, an SVG page the DIVINA reader cannot decode) keeps the EPUB reader.
+     * The test is Komga's divina detection (`EpubExtractor.getDivinaPages`) as iOS'
+     * `LocalEpubDivinaAnalyzer` mirrors it: every spine item is one page — either the item is
+     * itself an image, or its XHTML document carries at most [MAX_PAGE_TEXT] characters of body
+     * text and resolves to exactly one image that the manifest declares as a raster image and the
+     * archive actually holds. A single prose page disqualifies the whole file. Anything else (a
+     * novel, a picture book with captions, an SVG page the DIVINA reader cannot decode) keeps the
+     * EPUB reader.
      */
     fun comicPageHrefs(file: File): List<String> = runCatching {
         ZipFile(file).use { zip ->
             val pkg = parseFromZip(zip) ?: return@use emptyList()
             if (pkg.drmProtected || pkg.spine.isEmpty()) return@use emptyList()
-            val hrefs = mutableListOf<String>()
+            val archive = archiveEntries(zip)
+            if (archive.isEmpty()) return@use emptyList()
+            // Two spine entries for one document are not two pages: the page count would no longer
+            // match the spine, and Komga's detector gives up in exactly that case.
+            if (pkg.spine.distinctBy { it.href }.size != pkg.spine.size) return@use emptyList()
+
+            val pages = ArrayList<String>(pkg.spine.size)
             var budget = MAX_SPINE_BYTES
             for (item in pkg.spine) {
-                if (!item.mediaType.contains("html", ignoreCase = true)) return@use emptyList()
+                val entryName = archive[lookupKey(item.href)] ?: return@use emptyList()
+                if (item.mediaType.startsWith("image", ignoreCase = true)) {
+                    // A spine item that is itself an image is one page, with no XHTML in between.
+                    if (isSvg(item.mediaType)) return@use emptyList()
+                    pages += entryName
+                    continue
+                }
                 val data = readEntry(zip, item.href, budget) ?: return@use emptyList()
                 budget -= data.size
                 if (budget <= 0) return@use emptyList()
-                val image = singlePageImage(item.href, data.decodeToString())
+                val image = singlePageImage(item.href, data.decodeToString(), archive, pkg)
                     ?: return@use emptyList()
-                hrefs += image
+                pages += image
             }
-            hrefs
+            pages
         }
     }.getOrElse { error ->
         AppLog.w(TAG, "comic test of ${file.name} failed: ${error.message}")
@@ -221,6 +241,7 @@ object LocalEpub {
             coverHref = cover,
             readingProgression = readingProgression,
             spine = spine,
+            manifestMediaTypes = items.values.associate { lookupKey(it.href) to it.mediaType },
         )
     }
 
@@ -263,22 +284,54 @@ object LocalEpub {
     }
 
     /**
-     * The single image of one spine page, or null when the page is not a bare image.
+     * The archive entry of the single image on one spine page, or null when the page is not a bare
+     * image.
      *
-     * Text is measured after parsing the HTML, so markup, entities and CSS do not count as content;
-     * an SVG page is rejected because DIVINA renders bitmaps only.
+     * Text is measured after parsing the document, so markup, entities and CSS do not count as
+     * content — the same measurement iOS makes. An `<img>` and an `<svg><image xlink:href>` both
+     * point at a page image (compositors emit either); the manifest still has to declare it as a
+     * raster image, and SVG is refused because DIVINA decodes bitmaps only.
      */
-    private fun singlePageImage(spineHref: String, html: String): String? {
+    private fun singlePageImage(
+        spineHref: String,
+        html: String,
+        archive: Map<String, String>,
+        pkg: Package,
+    ): String? {
         val document = runCatching { Jsoup.parse(html) }.getOrNull() ?: return null
-        val text = document.body()?.text()?.trim().orEmpty()
+        val text = document.body().text()
         if (text.length > MAX_PAGE_TEXT) return null
-        val images = document.select("img[src]")
-        if (images.size != 1) return null
-        val src = images[0].attr("src").trim()
-        if (src.isEmpty() || src.startsWith("http", ignoreCase = true) || src.startsWith("data:")) return null
-        val href = combine(spineHref.substringBeforeLast('/', ""), src)
-        return href.takeIf { it.substringAfterLast('.', "").lowercase() in IMAGE_EXTENSIONS }
+        val pageDir = spineHref.substringBeforeLast('/', "")
+        val sources = ArrayList<String>()
+        for (image in document.select("img[src]")) sources += image.attr("src")
+        for (image in document.select("svg > image")) sources += image.attr("xlink:href")
+        val resolved = sources.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("http", ignoreCase = true) && !it.startsWith("data:") }
+            .map { combine(pageDir, it) }
+            .distinct()
+            .toList()
+        if (resolved.size != 1) return null
+        val href = resolved.single()
+        val mediaType = pkg.manifestMediaTypes[lookupKey(href)] ?: return null
+        if (!mediaType.startsWith("image/", ignoreCase = true) || isSvg(mediaType)) return null
+        return archive[lookupKey(href)]
     }
+
+    private fun isSvg(mediaType: String): Boolean = mediaType.equals("image/svg+xml", ignoreCase = true)
+
+    /** Every archive entry by normalized path, keeping the original name for exact extraction. */
+    private fun archiveEntries(zip: ZipFile): Map<String, String> {
+        val index = HashMap<String, String>()
+        for (entry in zip.entries()) {
+            if (entry.isDirectory) continue
+            val key = lookupKey(entry.name)
+            if (key.isNotEmpty() && key !in index) index[key] = entry.name
+        }
+        return index
+    }
+
+    private fun lookupKey(path: String): String = EpubHref.normalize(path).lowercase()
 
     // ---- Zip helpers ----
 
