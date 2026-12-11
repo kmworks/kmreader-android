@@ -758,6 +758,10 @@ class ReadListDetailViewModel @Inject constructor(
      * Only the loaded rows moved: their slots in the full membership are filled in the new sequence,
      * so a list longer than one page never loses the members it has not paged in yet. The write is one
      * read-modify-write (a local renumber, or a single PATCH), not one request per moved row.
+     *
+     * Like the kmrs webui's `EditReadListBooks`, the write carries the *whole* ordered `bookIds`
+     * array: kmrs numbers members by their index in that array. An unchanged membership set is not a
+     * no-op — only an unchanged sequence is (the webui's `dirty` check compares `saved[i] !== id`).
      */
     fun reorderBooks(orderedStableIds: List<Int>, originalStableIds: List<Int> = orderedStableIds) {
         val dtoId = currentDtoId ?: return
@@ -766,25 +770,23 @@ class ReadListDetailViewModel @Inject constructor(
             return
         }
         val full = _uiState.value.bookDtoIds
-        val dtoByStable = full.associateBy { StableIds.book(it) }
-        val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
-        if (moved.size != orderedStableIds.size) {
+        // Resolve slots against the untouched membership; see [projectMemberOrder] for why the
+        // lookup must not run on the mutable result.
+        val reordered = projectMemberOrder(
+            full = full,
+            orderedStableIds = orderedStableIds,
+            originalStableIds = originalStableIds,
+            stableOf = StableIds::book,
+        )
+        if (reordered == null) {
             // A silent no-op here is exactly "release snaps back with no explanation": say why.
             com.kmworks.kmreader.core.logging.AppLog.w(
-                "Lists",
-                "reorder aborted: ${orderedStableIds.size - moved.size} member ids not in the DTO membership",
+                "Lists", "reorder aborted: drag window does not match the DTO membership",
             )
             return
         }
-        // The dragged rows move within the membership: the slots they occupied before the drag are
-        // filled with their new sequence, so a paged or filtered view reorders the whole list too.
-        val reordered = full.toMutableList()
-        originalStableIds.forEachIndexed { slot, stableId ->
-            val index = reordered.indexOfFirst { StableIds.book(it) == stableId }
-            if (index >= 0) reordered[index] = moved[slot]
-        }
         if (reordered == full) {
-            com.kmworks.kmreader.core.logging.AppLog.w("Lists", "reorder aborted: full membership unchanged")
+            com.kmworks.kmreader.core.logging.AppLog.w("Lists", "reorder aborted: order unchanged")
             return
         }
         // Optimistic: the release must not snap the rows back while the write is in flight. A failed

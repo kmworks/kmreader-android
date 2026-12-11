@@ -699,8 +699,12 @@ class CollectionDetailViewModel @Inject constructor(
 
     /**
      * Commit the member order a drag produced, in stable ids of the visible window. Only those slots
-     * move within the full membership, so a paged collection keeps the series it never loaded. See
-     * [ActionRepository.reorderCollectionSeries] for the write.
+     * move within the full membership, so a paged collection keeps the series it never loaded.
+     *
+     * Like the kmrs webui's `EditCollectionMembers`, the write carries the *whole* ordered
+     * `seriesIds` array: kmrs numbers members by their index in that array. An unchanged membership
+     * set is not a no-op — only an unchanged sequence is (the webui's `dirty` check compares
+     * `saved[i] !== id`). See [ActionRepository.reorderCollectionSeries] for the write.
      */
     fun reorderSeries(orderedStableIds: List<Int>, originalStableIds: List<Int> = orderedStableIds) {
         val dtoId = currentDtoId ?: return
@@ -709,25 +713,23 @@ class CollectionDetailViewModel @Inject constructor(
             return
         }
         val full = _uiState.value.seriesDtoIds
-        val dtoByStable = full.associateBy { StableIds.series(it) }
-        val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
-        if (moved.size != orderedStableIds.size) {
+        // Resolve slots against the untouched membership; see [projectMemberOrder] for why the
+        // lookup must not run on the mutable result.
+        val reordered = projectMemberOrder(
+            full = full,
+            orderedStableIds = orderedStableIds,
+            originalStableIds = originalStableIds,
+            stableOf = StableIds::series,
+        )
+        if (reordered == null) {
             // A silent no-op here is exactly "release snaps back with no explanation": say why.
             com.kmworks.kmreader.core.logging.AppLog.w(
-                "Lists",
-                "reorder aborted: ${orderedStableIds.size - moved.size} member ids not in the DTO membership",
+                "Lists", "reorder aborted: drag window does not match the DTO membership",
             )
             return
         }
-        // The dragged rows move within the membership: the slots they occupied before the drag are
-        // filled with their new sequence, so a paged or filtered view reorders the whole list too.
-        val reordered = full.toMutableList()
-        originalStableIds.forEachIndexed { slot, stableId ->
-            val index = reordered.indexOfFirst { StableIds.series(it) == stableId }
-            if (index >= 0) reordered[index] = moved[slot]
-        }
         if (reordered == full) {
-            com.kmworks.kmreader.core.logging.AppLog.w("Lists", "reorder aborted: full membership unchanged")
+            com.kmworks.kmreader.core.logging.AppLog.w("Lists", "reorder aborted: order unchanged")
             return
         }
         // Optimistic, like the read list: no snap-back on release, and a failed write restores the

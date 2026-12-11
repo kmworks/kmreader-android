@@ -188,3 +188,97 @@ class MemberReorderStateTest {
         assertNull(committed)
     }
 }
+
+/** Slot projection: the visible drag order must reach the PATCH payload in the right slots. */
+class MemberOrderProjectionTest {
+    private val stableOf: (String) -> Int = { it.removePrefix("S").toInt() }
+    private val full = (0 until 50).map { "S$it" }
+
+    private fun dragged(start: Int, end: Int, count: Int = full.size): Pair<List<Int>, List<Int>> {
+        val original = (0 until count).toList()
+        val ordered = original.toMutableList().also { it.add(end, it.removeAt(start)) }
+        return original to ordered
+    }
+
+    @Test
+    fun `a full-membership drag writes the dragged order, not the unchanged membership`() {
+        val (original, ordered) = dragged(0, 1)
+        val result = projectMemberOrder(full, ordered, original, stableOf)
+
+        assertEquals(full.toMutableList().also { it.add(1, it.removeAt(0)) }, result)
+    }
+
+    @Test
+    fun `a long drag across the whole membership does not cancel itself out`() {
+        val (original, ordered) = dragged(0, 24)
+        val result = projectMemberOrder(full, ordered, original, stableOf)
+
+        assertEquals((1..24).map { "S$it" } + "S0" + (25..49).map { "S$it" }, result)
+    }
+
+    @Test
+    fun `every single-row drag reaches the payload as that exact permutation`() {
+        for (start in full.indices) {
+            for (end in full.indices) {
+                val (original, ordered) = dragged(start, end)
+                assertEquals(
+                    "start=$start end=$end",
+                    ordered.map { "S$it" },
+                    projectMemberOrder(full, ordered, original, stableOf),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `every partial-window drag reorders exactly the slots that window occupied`() {
+        val window = (10..14).toList()
+        for (start in window.indices) {
+            for (end in window.indices) {
+                val ordered = window.toMutableList().also { it.add(end, it.removeAt(start)) }
+                val expected = full.toMutableList().also { result ->
+                    ordered.forEachIndexed { offset, id -> result[10 + offset] = "S$id" }
+                }
+                assertEquals(
+                    "start=$start end=$end",
+                    expected,
+                    projectMemberOrder(full, ordered, window, stableOf),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a partial window reorders only the slots it occupied`() {
+        val original = (10..14).toList()
+        val ordered = listOf(12, 10, 11, 13, 14)
+        val result = projectMemberOrder(full, ordered, original, stableOf)
+
+        assertEquals(
+            full.toMutableList().also {
+                listOf("S12", "S10", "S11", "S13", "S14").forEachIndexed { offset, id ->
+                    it[10 + offset] = id
+                }
+            },
+            result,
+        )
+    }
+
+    @Test
+    fun `an unknown member id is reported instead of silently dropped`() {
+        assertNull(projectMemberOrder(full, listOf(0, 999), listOf(0, 1), stableOf))
+        assertNull(projectMemberOrder(full, listOf(0, 1), listOf(0, 999), stableOf))
+    }
+
+    @Test
+    fun `mismatched or oversized drag windows are rejected`() {
+        assertNull(projectMemberOrder(full, listOf(0, 1), listOf(0, 1, 2), stableOf))
+        assertNull(projectMemberOrder(full, (0 until 51).toList(), (0 until 51).toList(), stableOf))
+    }
+
+    @Test
+    fun `an unchanged sequence is returned for the caller to treat as a no-op`() {
+        val original = (0 until 50).toList()
+        assertEquals(full, projectMemberOrder(full, original, original, stableOf))
+    }
+}

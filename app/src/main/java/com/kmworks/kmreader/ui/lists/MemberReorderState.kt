@@ -253,3 +253,36 @@ internal class MemberReorderState(
         order = null
     }
 }
+
+/**
+ * Project a drag of the visible window onto the full, ordered DTO membership that a PATCH must carry.
+ *
+ * The slot indices come from [full] **before** any write: looking them up on the mutable result while
+ * it is being changed makes later lookups hit already-rewritten slots, cancelling the move out (the
+ * server then receives the original order and the rows snap back on release).
+ *
+ * Returns null when the drag window does not describe a valid slice of the membership (an unknown
+ * id, or mismatched window sizes), so callers can report the reason instead of dropping the gesture.
+ */
+internal fun <T> projectMemberOrder(
+    full: List<T>,
+    orderedStableIds: List<Int>,
+    originalStableIds: List<Int>,
+    stableOf: (T) -> Int,
+): List<T>? {
+    if (orderedStableIds.size != originalStableIds.size || orderedStableIds.size > full.size) return null
+    val byStable = full.associateBy(stableOf)
+    val moved = orderedStableIds.map { byStable[it] ?: return null }
+    if (orderedStableIds.size == full.size) {
+        // The visible window is the entire membership: its order is authoritative, exactly like the
+        // webui's full `seriesIds` / `bookIds` array that gets PATCHed. kmrs numbers members by their
+        // index in that array, so no slot mapping is needed (or wanted) here.
+        return moved
+    }
+    // Slots belong to the membership before the drag; resolve them from the untouched [full] once.
+    val slotOf = full.withIndex().associate { stableOf(it.value) to it.index }
+    val slots = originalStableIds.map { slotOf[it] ?: return null }
+    val reordered = full.toMutableList()
+    slots.forEachIndexed { position, slot -> reordered[slot] = moved[position] }
+    return reordered
+}
