@@ -213,6 +213,11 @@ class ActionRepository @Inject constructor(
 
     /** Refresh book metadata (POST /api/v1/books/{bookId}/metadata/refresh, admin). */
     suspend fun refreshBookMetadata(bookDtoId: String): Boolean {
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
+            // On My Device this is a real operation: re-read the file and rebuild the cover.
+            val ok = localCatalog.refreshBookMetadata(bookDtoId)
+            return notifyOn(ok) { booksChanged(listOf(bookDtoId), ContentChangeKind.MetadataChanged) }
+        }
         val clients = sessionManager.clients.value ?: return false
         val ok = clients.books.bookRefreshMetadata(bookDtoId).awaitSuccess()
         return notifyOn(ok) { booksChanged(listOf(bookDtoId), ContentChangeKind.MetadataChanged) }

@@ -698,6 +698,28 @@ class LocalLibraryReconciler @Inject constructor(
         true
     }
 
+    /**
+     * Re-read a book's file and refresh its catalog metadata and page count. A user's edit still
+     * wins: an edited row keeps its metadata, only the file-derived facts are refreshed.
+     */
+    suspend fun refreshBookMetadata(bookId: String, metadata: LocalBookMetadata, pageCount: Int): Boolean = exclusive {
+        val book = catalog.book(bookId) ?: return@exclusive false
+        val effective = if (book.metadataEdited) LocalMetadataCodec.decode(book.metadataJson) else metadata
+        catalog.transaction {
+            catalog.upsertBook(
+                book.copy(
+                    pageCount = if (pageCount > 0) pageCount else book.pageCount,
+                    title = effective.title.ifBlank { effective.seriesTitle }.ifBlank { book.title },
+                    metadataJson = LocalMetadataCodec.encode(effective),
+                    lastModifiedAtMs = System.currentTimeMillis(),
+                ),
+            )
+            catalog.deleteBookMetadata(bookId)
+            catalog.upsertMetadata(metadataIndexFor(bookId, effective))
+        }
+        true
+    }
+
     /** Apply a user's series-level metadata edit; null fields in [metadata] keep the derived value. */
     suspend fun updateSeriesMetadata(seriesId: String, metadata: LocalSeriesMetadata): Boolean = exclusive {
         val series = catalog.series(seriesId) ?: return@exclusive false

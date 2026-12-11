@@ -301,7 +301,7 @@ fun DashboardScreen(
                 downloaded = false,
                 onMarkRead = { viewModel.markSeriesRead(series, true) },
                 onMarkUnread = { viewModel.markSeriesRead(series, false) },
-                onDownload = { viewModel.downloadSeries(series.id) },
+                onDownload = if (state.isLocal) null else ({ viewModel.downloadSeries(series.id) }),
                 // A local catalog is the user's own: list membership needs no server role.
                 onAddToCollection = if (state.isAdmin || state.isLocal) {
                     {
@@ -358,7 +358,7 @@ fun DashboardScreen(
                 onOpenDetails = { onOpenBook(book) },
                 onMarkRead = { viewModel.markBookRead(book, true) },
                 onMarkUnread = { viewModel.markBookRead(book, false) },
-                onDownload = { viewModel.downloadBook(book) },
+                onDownload = if (state.isLocal) null else ({ viewModel.downloadBook(book) }),
                 onAddToReadList = if (state.isAdmin || state.isLocal) {
                     {
                         addTarget = book
@@ -369,7 +369,7 @@ fun DashboardScreen(
                 },
                 onEdit = if (state.isAdmin) ({ editBook = book }) else null,
                 onAnalyze = if (state.isAdmin) ({ viewModel.analyzeBook(book.id) {} }) else null,
-                onRefresh = if (state.isAdmin) ({ viewModel.refreshBookMetadata(book.id) {} }) else null,
+                onRefresh = if (state.isAdmin || state.isLocal) ({ viewModel.refreshBookMetadata(book.id) {} }) else null,
                 onShare = {
                     viewModel.bookWebUrl(book.id)?.let { url -> shareText(context, url) }
                 },

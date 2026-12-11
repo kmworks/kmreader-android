@@ -68,6 +68,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.compose.ui.graphics.Brush
+import com.kmworks.kmreader.ui.components.LocalCardDisplay
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
 import com.kmworks.kmreader.core.settings.AppSettingsStore
@@ -619,17 +621,21 @@ private fun ListStrip(
     }
 }
 
-/** List entry card: cover placeholder + title + count (the grouping target for smart
- *  lists, which carry no count of their own); pinned entries carry a pin badge. */
+/**
+ * List entry card: cover + title + count, sharing the grid cards' display options — when the user
+ * overlays text on covers, a list entry draws its title on the cover too, never a special layout.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ListEntryCard(
+internal fun ListEntryCard(
     entry: ListEntry,
     onClick: () -> Unit,
     /** null when the list is read-only (On My Device): there is no menu a local list could honour. */
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val display = LocalCardDisplay.current
+    val textOnCover = !display.coverOnly && display.textOverlay
     Column(
         modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
@@ -645,6 +651,31 @@ private fun ListEntryCard(
                 modifier = Modifier.matchParentSize(),
                 followThumbnailPreference = true,
             )
+            if (textOnCover) {
+                // Same overlay treatment as SeriesGridCard: scrim, then the text on top of the cover.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
+                            ),
+                        ),
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             if (entry.pinned) {
                 Icon(
                     Icons.Filled.PushPin,
@@ -657,13 +688,15 @@ private fun ListEntryCard(
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = entry.title,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (!textOnCover && !display.coverOnly) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         // A smart list is a saved query, not a container: the server never reports how many
         // entries it holds, so a "%d items" line here would read "0 items" forever. Show what
         // the list groups by instead; its own page carries the item counts and timestamps.
