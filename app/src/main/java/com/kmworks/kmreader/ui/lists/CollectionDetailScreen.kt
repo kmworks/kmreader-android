@@ -72,6 +72,8 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.BrowseContentType
@@ -873,9 +875,11 @@ private fun SeriesListRow(
     ids: List<Int> = emptyList(),
 ) {
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .memberDragged(reorder?.draggingId == series.id, reorder?.dragOffsetY ?: 0f)
             .onGloballyPositioned { rowHeightPx = it.size.height.toFloat() }
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -926,7 +930,10 @@ private fun SeriesListRow(
                     // gesture right there — which is what made the handle impossible to drag.
                     .pointerInput(reorder) {
                         detectDragGesturesAfterLongPress(
-                            onDragStart = { reorder.begin(index, ids) },
+                            onDragStart = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                reorder.begin(index, ids)
+                            },
                             onDrag = { change, amount ->
                                 change.consume()
                                 reorder.drag(amount.y, rowHeightPx)

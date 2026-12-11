@@ -692,18 +692,44 @@ class CollectionDetailViewModel @Inject constructor(
         val dtoId = currentDtoId ?: return
         if (!_uiState.value.canManageMembers) return
         val full = _uiState.value.seriesDtoIds
-        val visible = _uiState.value.series.orEmpty().map { it.id }
-        if (visible.size != orderedStableIds.size) return
         val dtoByStable = full.associateBy { StableIds.series(it) }
-        val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
-        if (moved.size != visible.size) return
-        val reordered = full.toMutableList()
-        visible.forEachIndexed { slot, stableId ->
-            val index = reordered.indexOfFirst { StableIds.series(it) == stableId }
-            if (index >= 0) reordered[index] = moved[slot]
+        val visible = _uiState.value.series.orEmpty().map { it.id }
+        val reordered = when {
+            orderedStableIds.size == full.size -> orderedStableIds.mapNotNull { dtoByStable[it] }
+            visible.size == orderedStableIds.size -> {
+                val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
+                if (moved.size != visible.size) return
+                full.toMutableList().also { result ->
+                    visible.forEachIndexed { slot, stableId ->
+                        val index = result.indexOfFirst { StableIds.series(it) == stableId }
+                        if (index >= 0) result[index] = moved[slot]
+                    }
+                }
+            }
+            else -> return
         }
-        if (reordered == full) return
-        viewModelScope.launch { actionRepository.reorderCollectionSeries(dtoId, reordered) }
+        if (reordered.size != full.size || reordered == full) return
+        // Optimistic, like the read list: no snap-back on release, and a failed write restores the
+        // real order through a reload instead of leaving the dragged sequence on screen.
+        val rows = _uiState.value.series.orEmpty().associateBy { it.id }
+        _uiState.update {
+            it.copy(
+                seriesDtoIds = reordered,
+                series = orderedStableIds.mapNotNull { stableId -> rows[stableId] },
+            )
+        }
+        viewModelScope.launch {
+            val ok = actionRepository.reorderCollectionSeries(dtoId, reordered)
+            if (!ok) {
+                _events.emit(
+                    context.getString(
+                        R.string.common_action_failed_retry,
+                        context.getString(R.string.lists_reorder_action),
+                    ),
+                )
+                reloadDetail()
+            }
+        }
     }
 
     /**

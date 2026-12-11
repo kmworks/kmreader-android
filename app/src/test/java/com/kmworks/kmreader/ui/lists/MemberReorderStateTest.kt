@@ -52,6 +52,25 @@ class MemberReorderStateTest {
     }
 
     @Test
+    fun `the dragged row follows the whole travel and resets on release`() {
+        val state = MemberReorderState { }
+
+        state.begin(index = 0, ids = listOf(1, 2, 3))
+        state.drag(amountY = 30f, rowHeightPx = 60f)
+        assertEquals(30f, state.dragOffsetY)
+        state.drag(amountY = 30f, rowHeightPx = 60f)
+
+        assertEquals(60f, state.dragOffsetY)
+        assertEquals(1, state.draggingId)
+        assertEquals(listOf(2, 1, 3), state.order)
+
+        state.end()
+
+        assertEquals(0f, state.dragOffsetY)
+        assertNull(state.draggingId)
+    }
+
+    @Test
     fun `a row cannot be dragged past either end`() {
         var committed: List<Int>? = null
         val state = MemberReorderState { committed = it }

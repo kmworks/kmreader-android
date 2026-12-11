@@ -755,18 +755,44 @@ class ReadListDetailViewModel @Inject constructor(
         val dtoId = currentDtoId ?: return
         if (!_uiState.value.canManageMembers) return
         val full = _uiState.value.bookDtoIds
-        val visible = _uiState.value.books.orEmpty().map { it.id }
-        if (visible.size != orderedStableIds.size) return
         val dtoByStable = full.associateBy { StableIds.book(it) }
-        val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
-        if (moved.size != visible.size) return
-        val reordered = full.toMutableList()
-        visible.forEachIndexed { slot, stableId ->
-            val index = reordered.indexOfFirst { StableIds.book(it) == stableId }
-            if (index >= 0) reordered[index] = moved[slot]
+        val visible = _uiState.value.books.orEmpty().map { it.id }
+        val reordered = when {
+            // Every member is on screen: the drag already produced the complete new membership.
+            orderedStableIds.size == full.size -> orderedStableIds.mapNotNull { dtoByStable[it] }
+            // Only the loaded window moved: fill its slots in the full membership with the new
+            // sequence, so a list longer than one page keeps the members it never paged in.
+            visible.size == orderedStableIds.size -> {
+                val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
+                if (moved.size != visible.size) return
+                full.toMutableList().also { result ->
+                    visible.forEachIndexed { slot, stableId ->
+                        val index = result.indexOfFirst { StableIds.book(it) == stableId }
+                        if (index >= 0) result[index] = moved[slot]
+                    }
+                }
+            }
+            else -> return
         }
-        if (reordered == full) return
-        viewModelScope.launch { actionRepository.reorderReadListBooks(dtoId, reordered) }
+        if (reordered.size != full.size || reordered == full) return
+        // Optimistic: the release must not snap the rows back while the write is in flight. A failed
+        // write restores the real order with a reload instead of leaving a phantom sequence behind.
+        val rows = _uiState.value.books.orEmpty().associateBy { it.id }
+        _uiState.update {
+            it.copy(bookDtoIds = reordered, books = orderedStableIds.mapNotNull { stableId -> rows[stableId] })
+        }
+        viewModelScope.launch {
+            val ok = actionRepository.reorderReadListBooks(dtoId, reordered)
+            if (!ok) {
+                _events.emit(
+                    context.getString(
+                        R.string.common_action_failed_retry,
+                        context.getString(R.string.lists_reorder_action),
+                    ),
+                )
+                reloadBooks()
+            }
+        }
     }
 
     /**
