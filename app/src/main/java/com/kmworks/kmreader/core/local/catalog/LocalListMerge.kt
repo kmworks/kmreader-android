@@ -84,8 +84,15 @@ object LocalListMerge {
             }
             val storedRows = rows[list.collectionId].orEmpty()
             val merged = linkedMapOf<String, LocalCollectionSeriesEntity>()
+            val nextSort = (storedRows.maxOfOrNull { it.sortNumber } ?: 0f) + 1f
             list.seriesIds.forEach { seriesId ->
-                merged[seriesId] = LocalCollectionSeriesEntity(list.collectionId, seriesId)
+                merged[seriesId] = LocalCollectionSeriesEntity(
+                    collectionId = list.collectionId,
+                    seriesId = seriesId,
+                    // A position the user gave this series is kept; a series the file newly declares
+                    // lands after the members already placed, not on top of them.
+                    sortNumber = storedRows.firstOrNull { it.seriesId == seriesId }?.sortNumber ?: nextSort,
+                )
             }
             storedRows.filter { it.origin == LocalListOrigin.USER && !it.removed }
                 .forEach { merged[it.seriesId] = it }
@@ -96,7 +103,9 @@ object LocalListMerge {
             val tombstones = storedRows.filter { it.removed && it.seriesId !in merged }
             val owned = header?.takeIf { it.origin == LocalListOrigin.USER }
             val name = owned?.name ?: list.name
-            val ordered = owned?.ordered ?: false
+            // Drag ordering marks the list ordered without renaming it, so that flag is kept for a
+            // derived header too — otherwise a rescan would silently undo the manual order.
+            val ordered = owned?.ordered ?: header?.ordered ?: false
             val mergedHeader = LocalCollectionEntity(
                 collectionId = list.collectionId,
                 name = name,

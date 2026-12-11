@@ -298,6 +298,13 @@ class LocalCatalogRepository @Inject constructor(
     suspend fun removeBooksFromReadList(readListId: String, bookIds: Collection<String>): Boolean =
         withContext(Dispatchers.IO) { reconciler.removeBooksFromReadList(readListId, bookIds) }
 
+    /** The member order a drag produced; the whole membership, in its new sequence. */
+    suspend fun reorderCollection(collectionId: String, seriesIds: List<String>): Boolean =
+        withContext(Dispatchers.IO) { reconciler.reorderCollection(collectionId, seriesIds) }
+
+    suspend fun reorderReadList(readListId: String, bookIds: List<String>): Boolean =
+        withContext(Dispatchers.IO) { reconciler.reorderReadList(readListId, bookIds) }
+
     /** Members of a collection in its own order when it has one, in shelf order otherwise. */
     private suspend fun membersOf(
         collection: LocalCollectionEntity,

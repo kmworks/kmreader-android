@@ -67,6 +67,11 @@ import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
 import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.mutableFloatStateOf
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.BrowseContentType
@@ -129,6 +134,10 @@ fun CollectionDetailScreen(
     val options by viewModel.options.collectAsState()
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<CollectionSelectionMode?>(null) }
+    // Drag ordering belongs to member management, and to the list layout: a grid cell has no single
+    // vertical axis to drag along, so the handle is only offered where the order is a column.
+    val memberReorder = remember { MemberReorderState { ids -> viewModel.reorderSeries(ids) } }
+    val reordering = selectionMode == CollectionSelectionMode.Members && layout == BrowseLayout.List
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var batchEditOpen by remember { mutableStateOf(false) }
     var batchDeleteOpen by remember { mutableStateOf(false) }
@@ -423,6 +432,7 @@ fun CollectionDetailScreen(
                             layout = layout,
                             selecting = selectionMode != null,
                             selected = selected,
+                            reorder = memberReorder.takeIf { reordering },
                             onOpenSeries = onOpenSeries,
                             onToggleSelect = toggleSelected,
                         )
@@ -475,6 +485,7 @@ fun CollectionDetailScreen(
                         layout = layout,
                         selecting = selectionMode != null,
                         selected = selected,
+                        reorder = memberReorder.takeIf { reordering },
                         onOpenSeries = onOpenSeries,
                         onToggleSelect = toggleSelected,
                     )
@@ -758,6 +769,7 @@ private fun SeriesContent(
     layout: BrowseLayout,
     selecting: Boolean,
     selected: Set<Int>,
+    reorder: MemberReorderState?,
     onOpenSeries: (Series) -> Unit,
     onToggleSelect: (Int) -> Unit,
 ) {
@@ -773,15 +785,23 @@ private fun SeriesContent(
         return
     }
     when (layout) {
-        BrowseLayout.List -> Column {
-            series.forEach { item ->
-                SeriesListRow(
-                    series = item,
-                    selected = if (selecting) item.id in selected else null,
-                    onClick = {
-                        if (selecting) onToggleSelect(item.id) else onOpenSeries(item)
-                    },
-                )
+        BrowseLayout.List -> {
+            val byId = series.associateBy { it.id }
+            // While a drag runs, its own order wins: a reload mid-gesture must not fight it.
+            val ordered = reorder?.order?.mapNotNull { byId[it] } ?: series
+            Column {
+                ordered.forEachIndexed { index, item ->
+                    SeriesListRow(
+                        series = item,
+                        selected = if (selecting) item.id in selected else null,
+                        onClick = {
+                            if (selecting) onToggleSelect(item.id) else onOpenSeries(item)
+                        },
+                        reorder = reorder,
+                        index = index,
+                        ids = series.map { it.id },
+                    )
+                }
             }
         }
 
@@ -824,10 +844,15 @@ private fun SeriesListRow(
     series: Series,
     selected: Boolean?,
     onClick: () -> Unit,
+    reorder: MemberReorderState? = null,
+    index: Int = 0,
+    ids: List<Int> = emptyList(),
 ) {
+    var rowHeightPx by remember { mutableFloatStateOf(0f) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowHeightPx = it.size.height.toFloat() }
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -862,6 +887,26 @@ private fun SeriesListRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
+            )
+        }
+        if (reorder != null) {
+            Icon(
+                Icons.Filled.DragHandle,
+                contentDescription = stringResource(R.string.lists_reorder_hint),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .pointerInput(series.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { reorder.begin(index, ids) },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                reorder.drag(amount.y, rowHeightPx)
+                            },
+                            onDragEnd = { reorder.end() },
+                            onDragCancel = { reorder.end() },
+                        )
+                    },
             )
         }
     }

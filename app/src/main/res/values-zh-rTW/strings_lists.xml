@@ -91,4 +91,5 @@
     <string name="smartlist_save_failed">儲存失敗</string>
     <!-- 加入列表選擇器：新建收藏/閱讀列表失敗（沒有可作為初始內容的條目，或伺服器拒絕了請求）。 -->
     <string name="lists_create_failed">建立列表失敗。</string>
+    <string name="lists_reorder_hint">長按拖動調整順序</string>
 </resources>

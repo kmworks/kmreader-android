@@ -92,4 +92,5 @@
     <string name="smartlist_save_failed">Could not save changes</string>
     <!-- Add-to-list picker: creating a collection/read list failed (no ids to seed it, or the server refused it). -->
     <string name="lists_create_failed">Could not create the list.</string>
+    <string name="lists_reorder_hint">Long-press and drag to reorder</string>
 </resources>

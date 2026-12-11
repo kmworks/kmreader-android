@@ -745,6 +745,31 @@ class ReadListDetailViewModel @Inject constructor(
     }
 
     /**
+     * Commit the member order a drag produced, in stable ids of the visible window.
+     *
+     * Only the loaded rows moved: their slots in the full membership are filled in the new sequence,
+     * so a list longer than one page never loses the members it has not paged in yet. The write is one
+     * read-modify-write (a local renumber, or a single PATCH), not one request per moved row.
+     */
+    fun reorderBooks(orderedStableIds: List<Int>) {
+        val dtoId = currentDtoId ?: return
+        if (!_uiState.value.canManageMembers) return
+        val full = _uiState.value.bookDtoIds
+        val visible = _uiState.value.books.orEmpty().map { it.id }
+        if (visible.size != orderedStableIds.size) return
+        val dtoByStable = full.associateBy { StableIds.book(it) }
+        val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
+        if (moved.size != visible.size) return
+        val reordered = full.toMutableList()
+        visible.forEachIndexed { slot, stableId ->
+            val index = reordered.indexOfFirst { StableIds.book(it) == stableId }
+            if (index >= 0) reordered[index] = moved[slot]
+        }
+        if (reordered == full) return
+        viewModelScope.launch { actionRepository.reorderReadListBooks(dtoId, reordered) }
+    }
+
+    /**
      * Rename/reorder the read list (PATCH api/v1/readlists/{id}). The new values are applied to the
      * state here so the content-change broadcast can be patched instead of forcing a reload.
      */

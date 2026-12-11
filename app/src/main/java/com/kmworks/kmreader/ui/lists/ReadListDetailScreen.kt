@@ -71,6 +71,12 @@ import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
 import com.kmworks.kmreader.ui.components.hasScrolled
 import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.mutableFloatStateOf
+import com.kmworks.kmreader.ui.components.BookGridCard
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
@@ -164,9 +170,13 @@ fun ReadListDetailScreen(
     )
     val sourceBooks = state.books ?: emptyList()
     val (layout, setLayout) = rememberPersistentBrowseLayout("readListDetail", BrowseLayout.List)
+    // Drag ordering belongs to member management, and to the list layout: a grid cell has no single
+    // vertical axis to drag along, so the handle is only offered where the order is a column.
+    val memberReorder = remember { MemberReorderState { ids -> viewModel.reorderBooks(ids) } }
     val options by viewModel.options.collectAsState()
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<ReadListSelectionMode?>(null) }
+    val reordering = selectionMode == ReadListSelectionMode.Members && layout == BrowseLayout.List
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var batchEditOpen by remember { mutableStateOf(false) }
     var batchEditLoading by remember { mutableStateOf(false) }
@@ -474,6 +484,8 @@ fun ReadListDetailScreen(
                             loading = state.loading,
                             selecting = selectionMode != null,
                             selected = selected,
+                            layout = layout,
+                            reorder = memberReorder.takeIf { reordering },
                             onRead = onRead,
                             onToggleSelect = toggleSelected,
                             onMenu = { menuBook = it },
@@ -533,6 +545,8 @@ fun ReadListDetailScreen(
                         loading = state.loading,
                         selecting = selectionMode != null,
                         selected = selected,
+                        layout = layout,
+                        reorder = memberReorder.takeIf { reordering },
                         onRead = onRead,
                         onToggleSelect = toggleSelected,
                         onMenu = { menuBook = it },
@@ -989,6 +1003,8 @@ private fun ReadListBookList(
     loading: Boolean,
     selecting: Boolean,
     selected: Set<Int>,
+    layout: BrowseLayout,
+    reorder: MemberReorderState?,
     onRead: (Book) -> Unit,
     onToggleSelect: (Int) -> Unit,
     onMenu: (Book) -> Unit,
@@ -1004,17 +1020,52 @@ private fun ReadListBookList(
         }
         return
     }
-    Column {
-        books.forEachIndexed { index, book ->
-            ReadListBookRow(
-                index = index,
-                book = book,
-                selected = if (selecting) book.id in selected else null,
-                onClick = {
-                    if (selecting) onToggleSelect(book.id) else onRead(book)
-                },
-                onMenu = if (selecting) null else ({ onMenu(book) }),
-            )
+    if (layout == BrowseLayout.List) {
+        val byId = books.associateBy { it.id }
+        // While a drag runs, its own order wins: a reload landing mid-gesture must not fight it.
+        val ordered = reorder?.order?.mapNotNull { byId[it] } ?: books
+        Column {
+            ordered.forEachIndexed { index, book ->
+                ReadListBookRow(
+                    index = index,
+                    book = book,
+                    selected = if (selecting) book.id in selected else null,
+                    onClick = {
+                        if (selecting) onToggleSelect(book.id) else onRead(book)
+                    },
+                    onMenu = if (selecting) null else ({ onMenu(book) }),
+                    reorder = reorder,
+                    ids = books.map { it.id },
+                )
+            }
+        }
+        return
+    }
+    // Grid and large grid: the same member cards the series page uses, in list order.
+    val minCell = if (layout == BrowseLayout.LargeGrid) 160 else 108
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+    ) {
+        val columns = maxOf(2, ((maxWidth + 12.dp) / (minCell.dp + 12.dp)).toInt())
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            books.chunked(columns).forEach { rowBooks ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    rowBooks.forEach { book ->
+                        BookGridCard(
+                            book = book,
+                            onClick = {
+                                if (selecting) onToggleSelect(book.id) else onRead(book)
+                            },
+                            onLongClick = if (selecting) null else ({ onMenu(book) }),
+                            modifier = Modifier.weight(1f),
+                            selected = selecting && book.id in selected,
+                        )
+                    }
+                    repeat(columns - rowBooks.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
@@ -1027,10 +1078,14 @@ private fun ReadListBookRow(
     selected: Boolean?,
     onMenu: (() -> Unit)? = null,
     onClick: () -> Unit,
+    reorder: MemberReorderState? = null,
+    ids: List<Int> = emptyList(),
 ) {
+    var rowHeightPx by remember { mutableFloatStateOf(0f) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .onGloballyPositioned { rowHeightPx = it.size.height.toFloat() }
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1097,6 +1152,26 @@ private fun ReadListBookRow(
             IconButton(onClick = onMenu) {
                 Icon(Icons.Filled.MoreHoriz, contentDescription = stringResource(R.string.common_more))
             }
+        }
+        if (reorder != null) {
+            Icon(
+                Icons.Filled.DragHandle,
+                contentDescription = stringResource(R.string.lists_reorder_hint),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .pointerInput(book.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { reorder.begin(index, ids) },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                reorder.drag(amount.y, rowHeightPx)
+                            },
+                            onDragEnd = { reorder.end() },
+                            onDragCancel = { reorder.end() },
+                        )
+                    },
+            )
         }
     }
 }

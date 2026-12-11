@@ -329,6 +329,42 @@ class ActionRepository @Inject constructor(
         return notifyOn(ok) { readListsChanged(listOf(readListDtoId), ContentChangeKind.MembershipChanged) }
     }
 
+    /**
+     * Commit a manual member order (drag reordering). The caller sends the *whole* membership in its
+     * new sequence, which is what Komga's PATCH takes and what a local list renumbers from. A local
+     * collection also becomes ordered: its manual sequence would mean nothing otherwise.
+     */
+    suspend fun reorderCollectionSeries(collectionDtoId: String, seriesDtoIds: List<String>): Boolean {
+        if (com.kmworks.kmreader.core.local.LocalIds.isCollection(collectionDtoId)) {
+            val ok = localCatalog.reorderCollection(collectionDtoId, seriesDtoIds)
+            return notifyOn(ok) {
+                collectionsChanged(listOf(collectionDtoId), ContentChangeKind.MembershipChanged)
+            }
+        }
+        val clients = sessionManager.clients.value ?: return false
+        val ok = clients.collections
+            .updateCollectionById(collectionDtoId, CollectionUpdateDto(seriesIds = seriesDtoIds, ordered = true))
+            .awaitSuccess()
+        if (ok && sessionManager.clients.value !== clients) return false
+        return notifyOn(ok) { collectionsChanged(listOf(collectionDtoId), ContentChangeKind.MembershipChanged) }
+    }
+
+    /** Commit a read list's manual order. See [reorderCollectionSeries]. */
+    suspend fun reorderReadListBooks(readListDtoId: String, bookDtoIds: List<String>): Boolean {
+        if (com.kmworks.kmreader.core.local.LocalIds.isReadList(readListDtoId)) {
+            val ok = localCatalog.reorderReadList(readListDtoId, bookDtoIds)
+            return notifyOn(ok) {
+                readListsChanged(listOf(readListDtoId), ContentChangeKind.MembershipChanged)
+            }
+        }
+        val clients = sessionManager.clients.value ?: return false
+        val ok = clients.readlists
+            .updateReadListById(readListDtoId, ReadListUpdateDto(bookIds = bookDtoIds, ordered = true))
+            .awaitSuccess()
+        if (ok && sessionManager.clients.value !== clients) return false
+        return notifyOn(ok) { readListsChanged(listOf(readListDtoId), ContentChangeKind.MembershipChanged) }
+    }
+
     /** Do not publish an old account's completed write into a newly active account's screens. */
     private fun ensureCurrentSession(clients: ApiClients) {
         if (sessionManager.clients.value !== clients) {

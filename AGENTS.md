@@ -156,6 +156,14 @@ post-generation fixes in `core/api/build.gradle.kts`.
   (`isAdmin || local`) — not on `isAdmin`, which still hides the server-only batch actions (edit
   metadata, delete files, komf). A scope still filters lists by whether a member belongs to the
   selected libraries.
+- **Local member queries must read the conditions**: a collection/read list detail pins its membership
+  through `extraConditions` (`collectionId` / `readListId`) in `browseSeriesPage` / `browseBooksPage`,
+  so the local branch of those two methods has to answer `collectionSeries` / `readListBooks` — a
+  plain `seriesPage` / `booksPage` there answers with the *whole shelf*. Drag ordering lives in
+  member-management mode, list layout only (`MemberReorderState`): the gesture owns the visible order
+  until release, then one write commits the full membership (`ActionRepository.reorderCollectionSeries`
+  / `reorderReadListBooks`). Locally that renumbers `sortNumber`, marks the moved members `USER` and
+  the collection `ordered`, which is exactly why a later derivation keeps the manual sequence.
 - **Local reading stats are their own source**: `LocalCatalogReadingStats` reads `kmreader_local.db`
   only (zero network), keeps the library filter, and reports minutes read from
   `local_reading_progress.readingTimeSeconds` — which a server cannot. `LocalReadingStats` stays the

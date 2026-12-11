@@ -623,6 +623,49 @@ class LocalLibraryReconciler @Inject constructor(
         true
     }
 
+    /**
+     * Re-number a collection after a drag. The members the user placed become theirs ([LocalListOrigin.USER]),
+     * so the next derivation keeps the manual order instead of re-sorting the file's membership.
+     */
+    suspend fun reorderCollection(collectionId: String, orderedSeriesIds: List<String>): Boolean = exclusive {
+        val header = catalog.collection(collectionId) ?: return@exclusive false
+        if (header.deleted) return@exclusive false
+        val rows = catalog.collectionSeriesFor(collectionId).filter { !it.removed }.associateBy { it.seriesId }
+        if (rows.isEmpty() || orderedSeriesIds.size != rows.size) return@exclusive false
+        if (orderedSeriesIds.any { it !in rows }) return@exclusive false
+        val now = System.currentTimeMillis()
+        catalog.transaction {
+            catalog.upsertCollectionSeries(
+                orderedSeriesIds.mapIndexed { index, seriesId ->
+                    rows.getValue(seriesId).copy(sortNumber = index.toFloat(), origin = LocalListOrigin.USER)
+                },
+            )
+            catalog.upsertCollection(
+                header.copy(ordered = true, lastModifiedAtMs = now),
+            )
+        }
+        true
+    }
+
+    /** Re-number a read list after a drag; same ownership rule as [reorderCollection]. */
+    suspend fun reorderReadList(readListId: String, orderedBookIds: List<String>): Boolean = exclusive {
+        val header = catalog.readList(readListId) ?: return@exclusive false
+        if (header.deleted) return@exclusive false
+        val rows = catalog.readListBooksFor(readListId).filter { !it.removed }.associateBy { it.bookId }
+        if (rows.isEmpty() || orderedBookIds.size != rows.size) return@exclusive false
+        if (orderedBookIds.any { it !in rows }) return@exclusive false
+        val now = System.currentTimeMillis()
+        catalog.transaction {
+            catalog.upsertReadListBooks(
+                orderedBookIds.mapIndexed { index, bookId ->
+                    rows.getValue(bookId).copy(sortNumber = index.toFloat(), origin = LocalListOrigin.USER)
+                },
+            )
+            catalog.upsertReadList(header.copy(ordered = true, lastModifiedAtMs = now))
+        }
+        true
+    }
+
     /** Append members in the order given, after everything already in the list. Returns how many were added. */
     private suspend fun addCollectionSeriesLocked(
         collectionId: String,

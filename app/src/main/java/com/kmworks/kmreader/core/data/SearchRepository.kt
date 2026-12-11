@@ -370,6 +370,16 @@ class SearchRepository @Inject constructor(
         unpaged: Boolean? = null,
     ): Paged<Series>? {
         if (isLocal()) {
+            // A collection detail pins its membership through a condition, exactly like the server
+            // query: without this branch the local browse would answer with the whole shelf.
+            extraConditions.conditionValue("collectionId")?.let { collectionId ->
+                return localCatalog.collectionSeries(
+                    collectionId,
+                    page = page,
+                    size = size,
+                    unpaged = unpaged == true,
+                ).toUiSeriesPage()
+            }
             return localCatalog.seriesPage(page, size, options, libraryIds = libraryIds).toUiSeriesPage()
         }
         val api = listSearchApi() ?: return null
@@ -397,6 +407,16 @@ class SearchRepository @Inject constructor(
         unpaged: Boolean? = null,
     ): Paged<Book>? {
         if (isLocal()) {
+            // A read list detail pins its membership the same way a server query does; answering with
+            // the whole shelf here is what made a local read list show every book on the device.
+            extraConditions.conditionValue("readListId")?.let { readListId ->
+                return localCatalog.readListBooks(
+                    readListId,
+                    page = page,
+                    size = size,
+                    unpaged = unpaged == true,
+                ).toUiBookPage()
+            }
             // The series detail asks for every volume at once (unpaged): a local page cut at the default
             // size would silently hide the volumes past it, with no paging affordance to reach them.
             val localSize = if (unpaged == true) Int.MAX_VALUE else size

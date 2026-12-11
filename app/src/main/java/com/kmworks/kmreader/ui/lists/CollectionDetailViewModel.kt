@@ -684,6 +684,29 @@ class CollectionDetailViewModel @Inject constructor(
     }
 
     /**
+     * Commit the member order a drag produced, in stable ids of the visible window. Only those slots
+     * move within the full membership, so a paged collection keeps the series it never loaded. See
+     * [ActionRepository.reorderCollectionSeries] for the write.
+     */
+    fun reorderSeries(orderedStableIds: List<Int>) {
+        val dtoId = currentDtoId ?: return
+        if (!_uiState.value.canManageMembers) return
+        val full = _uiState.value.seriesDtoIds
+        val visible = _uiState.value.series.orEmpty().map { it.id }
+        if (visible.size != orderedStableIds.size) return
+        val dtoByStable = full.associateBy { StableIds.series(it) }
+        val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
+        if (moved.size != visible.size) return
+        val reordered = full.toMutableList()
+        visible.forEachIndexed { slot, stableId ->
+            val index = reordered.indexOfFirst { StableIds.series(it) == stableId }
+            if (index >= 0) reordered[index] = moved[slot]
+        }
+        if (reordered == full) return
+        viewModelScope.launch { actionRepository.reorderCollectionSeries(dtoId, reordered) }
+    }
+
+    /**
      * Rename/reorder the collection (PATCH api/v1/collections/{id}). The new values are applied to
      * the state here so the content-change broadcast can be patched instead of forcing a reload.
      */

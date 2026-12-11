@@ -347,6 +347,43 @@ class LocalLibraryReconcilerTest {
     }
 
     @Test
+    fun `drag ordering a read list survives the next derivation`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += arcBook("a", "1")
+        catalog.books += arcBook("b", "2")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.rebuildLists()
+        val id = catalog.readListRows.single().readListId
+
+        assertTrue(reconciler.reorderReadList(id, listOf("b", "a")))
+        reconciler.rebuildLists()
+
+        assertEquals(
+            listOf("b", "a"),
+            catalog.readListBookRows.filterNot { it.removed }.sortedBy { it.sortNumber }.map { it.bookId },
+        )
+    }
+
+    @Test
+    fun `drag ordering makes a collection ordered and keeps its sequence`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += bookWithGroup("a", "s1", "Favorites")
+        catalog.books += bookWithGroup("b", "s2", "Favorites")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.rebuildLists()
+        val id = catalog.collectionsRows.single().collectionId
+
+        assertTrue(reconciler.reorderCollection(id, listOf("s2", "s1")))
+        reconciler.rebuildLists()
+
+        assertTrue(catalog.collectionsRows.single().ordered)
+        assertEquals(
+            listOf("s2", "s1"),
+            catalog.collectionSeriesRows.filterNot { it.removed }.sortedBy { it.sortNumber }.map { it.seriesId },
+        )
+    }
+
+    @Test
     fun `write gate serializes overlapping mutations`() = runBlocking {        val gate = LocalWriteGate()
         val active = AtomicInteger()
         val maxActive = AtomicInteger()
