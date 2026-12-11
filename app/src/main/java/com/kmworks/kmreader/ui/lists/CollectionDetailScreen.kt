@@ -79,6 +79,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.runtime.SideEffect
 import com.kmworks.kmreader.R
@@ -157,12 +158,12 @@ fun CollectionDetailScreen(
     // Same declaration as Komga: an unordered collection is sorted by title, so dragging it would
     // not stick. Enable Ordered in Edit to arrange it manually.
     val density = LocalDensity.current
-    val configuration = LocalConfiguration.current
+    val windowInfo = LocalWindowInfo.current
     // The edge is the *screen's* edge, not a container's: that is where the user drags to, and it
     // does not depend on any container reporting its window coordinates correctly.
-    LaunchedEffect(memberReorder, configuration) {
+    LaunchedEffect(memberReorder, windowInfo) {
         memberReorder.edgeThresholdPx = with(density) { 88.dp.toPx() }
-        memberReorder.updateViewport(top = 0f, bottom = with(density) { configuration.screenHeightDp.dp.toPx() })
+        memberReorder.updateViewport(top = 0f, bottom = windowInfo.containerSize.height.toFloat())
     }
     // Settle back into the slot on release: the row keeps its elevation while it animates down, so
     // letting go does not look like the row jumped.
