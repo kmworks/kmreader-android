@@ -175,7 +175,10 @@ class LocalCatalogRepository @Inject constructor(
         page: Int = 0,
         size: Int = 50,
         libraryIds: Collection<String>? = null,
-    ): Paged<CollectionDto> = collections(libraryIds).pageOf(page, size) { it }
+        term: String = "",
+    ): Paged<CollectionDto> = collections(libraryIds)
+        .filter { term.isBlank() || it.name.contains(term.trim(), ignoreCase = true) }
+        .pageOf(page, size) { it }
 
     suspend fun collection(collectionId: String): CollectionDto? = withContext(Dispatchers.IO) {
         val collection = dao.collection(collectionId)?.takeUnless { it.deleted } ?: return@withContext null
@@ -237,7 +240,10 @@ class LocalCatalogRepository @Inject constructor(
         page: Int = 0,
         size: Int = 50,
         libraryIds: Collection<String>? = null,
-    ): Paged<ReadListDto> = readLists(libraryIds).pageOf(page, size) { it }
+        term: String = "",
+    ): Paged<ReadListDto> = readLists(libraryIds)
+        .filter { term.isBlank() || it.name.contains(term.trim(), ignoreCase = true) }
+        .pageOf(page, size) { it }
 
     suspend fun readList(readListId: String): ReadListDto? = withContext(Dispatchers.IO) {
         val readList = dao.readList(readListId)?.takeUnless { it.deleted } ?: return@withContext null

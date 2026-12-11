@@ -154,7 +154,7 @@ class SearchRepository @Inject constructor(
         size: Int = 20,
     ): Paged<SampleData.ListEntry> {
         if (isLocal()) {
-            val result = localCatalog.readListsPage(page = page, size = size, libraryIds = libraryIds)
+            val result = localCatalog.readListsPage(page = page, size = size, libraryIds = libraryIds, term = term)
             return Paged(
                 result.items.map { it.toListEntry() },
                 result.hasMore,
@@ -185,7 +185,7 @@ class SearchRepository @Inject constructor(
         size: Int = 20,
     ): Paged<SampleData.ListEntry> {
         if (isLocal()) {
-            val result = localCatalog.collectionsPage(page = page, size = size, libraryIds = libraryIds)
+            val result = localCatalog.collectionsPage(page = page, size = size, libraryIds = libraryIds, term = term)
             return Paged(
                 result.items.map { it.toListEntry() },
                 result.hasMore,
