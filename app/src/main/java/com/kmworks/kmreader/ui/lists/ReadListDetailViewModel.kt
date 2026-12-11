@@ -4,7 +4,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
-import com.kmworks.kmreader.data.SortListOrder
+import com.kmworks.kmreader.data.listOrderTokenFor
 import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.data.defaultListOrderOptions
 import com.kmworks.kmreader.data.listOrderSortFields
@@ -148,7 +148,7 @@ class ReadListDetailViewModel @Inject constructor(
                     page = page,
                     size = size,
                     extraConditions = listOf(leafCondition("readListId", "is", dtoId)),
-                    sortOverride = readListSortOverride(currentOptions),
+                    sortOverride = null,
                 )
             }
         },
@@ -315,11 +315,7 @@ class ReadListDetailViewModel @Inject constructor(
                 val readList = detailRepository.readListDetail(dtoId)
                 if (readList != null && contentId != stableId) {
                     // An ordered list opens in list order, exactly like the search tab opens in relevance.
-                    _options.value = if (readList.ordered) {
-                        defaultListOrderOptions(BrowseContentType.Books)
-                    } else {
-                        defaultBrowseOptions(BrowseContentType.Books)
-                    }
+                    _options.value = defaultListOrderOptions(BrowseContentType.Books)
                 }
                 if (readList == null) {
                     _uiState.update { it.copy(loading = false) }
@@ -335,13 +331,6 @@ class ReadListDetailViewModel @Inject constructor(
                     readList.bookIds
                 }
                 registerMembers(memberIds)
-                // An ordered list is shown in its own order, not in the browse query's default sort:
-                // after a drag the DTO is the sequence the user just committed.
-                val orderedBooks = if (_options.value.sortField == SortListOrder) {
-                    books.inListOrder(memberIds, { it.id }, StableIds::book)
-                } else {
-                    books
-                }
                 _uiState.update {
                     it.copy(
                         loading = false,
@@ -350,7 +339,7 @@ class ReadListDetailViewModel @Inject constructor(
                         ordered = readList.ordered,
                         createdDate = readList.createdDate,
                         lastModifiedDate = readList.lastModifiedDate,
-                        books = orderedBooks,
+                        books = books,
                         bookDtoIds = memberIds,
                         hasMore = booksFeed.hasMore,
                         heroThumbnail = detailRepository.readListThumbnailUrl(dtoId),
@@ -900,7 +889,3 @@ class ReadListDetailViewModel @Inject constructor(
         const val PAGE_SIZE = 50
     }
 }
-
-/** Empty means no sort query at all (preserve manual read-list order); null means use the selected book sort. */
-internal fun readListSortOverride(options: BrowseOptions): List<String>? =
-    if (options.sortField == SortListOrder) emptyList() else null

@@ -133,7 +133,15 @@ val SeriesSortFields = listOf(
  */
 const val SortRelevance = "relevance"
 
-const val SortListOrder = "list.order"
+/** Komga's real list-order sort properties (kmrs webui: collection.number / readList.number). */
+const val SortCollectionOrder = "collection.number"
+const val SortReadListOrder = "readList.number"
+
+/** The list-order sort property of [contentType]'s list detail page. */
+fun listOrderTokenFor(contentType: BrowseContentType): String = when (contentType) {
+    BrowseContentType.Series -> SortCollectionOrder
+    BrowseContentType.Books -> SortReadListOrder
+}
 
 /**
  * Whether a pure reading-progress change can alter membership or ordering, mirroring
@@ -151,11 +159,11 @@ fun BrowseOptions.isSensitiveToReadingProgress(contentType: BrowseContentType): 
 /** Sort tokens of [contentType], in sheet order; the first entry is that type's default. */
 /** Sort vocabulary of an ordered collection/read list: its own sequence first, then the fields. */
 fun listOrderSortFields(contentType: BrowseContentType): List<String> =
-    listOf(SortListOrder) + sortFieldsFor(contentType)
+    listOf(listOrderTokenFor(contentType)) + sortFieldsFor(contentType)
 
 /** Default options of an ordered list detail: list order, the way search defaults to relevance. */
 fun defaultListOrderOptions(contentType: BrowseContentType): BrowseOptions =
-    defaultBrowseOptions(contentType).copy(sortField = SortListOrder)
+    defaultBrowseOptions(contentType).copy(sortField = listOrderTokenFor(contentType))
 
 fun sortFieldsFor(contentType: BrowseContentType): List<String> = when (contentType) {
     BrowseContentType.Series -> SeriesSortFields
@@ -209,7 +217,7 @@ fun normalizeSortField(
     val fields = sortFieldsFor(contentType)
     // List order, like relevance, belongs only to the panels that offer it (collection/read list
     // detail pages); anywhere else it falls back to the catalogue default, exactly like relevance.
-    if (field == SortListOrder) return if (allowListOrder) field else fields.first()
+    if (field == listOrderTokenFor(contentType)) return if (allowListOrder) field else fields.first()
     // Relevance is not part of the catalogue vocabulary: only the search tab's panel, which lists it,
     // keeps it; a catalogue panel falls back to its own default field
     if (field == SortRelevance) return if (allowRelevance) field else fields.first()
@@ -261,7 +269,7 @@ fun resetOptionsFor(contentType: BrowseContentType, sortFields: List<String>): B
  * direction picker is hidden for it (mirrors supportsDirection of SeriesSortField).
  */
 fun supportsSortDirection(field: String, contentType: BrowseContentType): Boolean =
-    field != SortRelevance && field != SortListOrder &&
+    field != SortRelevance &&
         !(contentType == BrowseContentType.Series && field == "random")
 
 /**

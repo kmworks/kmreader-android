@@ -33,7 +33,9 @@ import com.kmworks.kmreader.core.local.importer.LocalMetadataCache
 import com.kmworks.kmreader.core.local.reconcile.LocalLibraryReconciler
 import com.kmworks.kmreader.core.local.session.LocalInstance
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.ReadStatus
+import com.kmworks.kmreader.data.listOrderTokenFor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.time.Instant
@@ -192,8 +194,14 @@ class LocalCatalogRepository @Inject constructor(
             ?: return@withContext Paged(emptyList(), hasMore = false)
         val rows = seriesRowsById()
         val memberRows = membersOf(collection, rows).mapNotNull { rows[it] }
-        // An explicit sort choice wins over the list's own sequence; List order (null) keeps it.
-        val orderedRows = if (options == null) memberRows else LocalBrowse.series(memberRows, options, "")
+        // List order is Komga's `collection.number` property and has a direction; any other field
+        // sorts with the normal catalogue rules.
+        val orderedRows = when {
+            options == null -> memberRows
+            options.sortField == listOrderTokenFor(BrowseContentType.Series) ->
+                if (options.sortAscending) memberRows else memberRows.asReversed()
+            else -> LocalBrowse.series(memberRows, options, "")
+        }
         val members = orderedRows.map(::seriesDto)
         if (unpaged) {
             Paged(members, hasMore = false, totalElements = members.size.toLong())
@@ -250,7 +258,12 @@ class LocalCatalogRepository @Inject constructor(
         // Reuse the rows just read instead of querying the whole table a second time.
         val booksById = rows.mapValues { it.value.book }
         val memberRows = entriesOf(header, booksById).mapNotNull { rows[it] }
-        val orderedRows = if (options == null) memberRows else LocalBrowse.books(memberRows, options, "", null)
+        val orderedRows = when {
+            options == null -> memberRows
+            options.sortField == listOrderTokenFor(BrowseContentType.Books) ->
+                if (options.sortAscending) memberRows else memberRows.asReversed()
+            else -> LocalBrowse.books(memberRows, options, "", null)
+        }
         val members = orderedRows.map { bookDto(it, file = dao.fileForBook(it.book.bookId)) }
         if (unpaged) {
             Paged(members, hasMore = false, totalElements = members.size.toLong())

@@ -105,7 +105,7 @@ import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.ReadStatus
 import com.kmworks.kmreader.data.SavedFilter
 import com.kmworks.kmreader.data.SeriesStatus
-import com.kmworks.kmreader.data.SortListOrder
+import com.kmworks.kmreader.data.listOrderTokenFor
 import com.kmworks.kmreader.data.SortRelevance
 import com.kmworks.kmreader.data.TriState
 import com.kmworks.kmreader.data.filterKey
@@ -360,7 +360,7 @@ fun BrowseFilterChipFlow(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             strokeWidth = 2.dp,
                         )
-                    } else if (!listOrder && supportsSortDirection(options.sortField, contentType)) {
+                    } else if (supportsSortDirection(options.sortField, contentType)) {
                         Icon(
                             if (options.sortAscending) Icons.Filled.KeyboardArrowUp
                             else Icons.Filled.KeyboardArrowDown,
@@ -652,7 +652,7 @@ fun BrowseOptionsSheet(
                 initialOptions.sortField,
                 contentType,
                 allowRelevance = SortRelevance in sortFields,
-                allowListOrder = SortListOrder in sortFields,
+                allowListOrder = sortFields.contains(listOrderTokenFor(contentType)),
             ),
         )
     }
