@@ -61,6 +61,11 @@ post-generation fixes in `core/api/build.gradle.kts`.
   not a non-null `ServerConfig` or `clients != null`. Local Mode has the fixed `LocalInstance.ID`
   and never builds `ApiClients`, so it cannot reach the saved Komga server. The Komga credentials
   stay in DataStore while Local is active: returning to the server must not need a new login.
+- **Per-instance preferences key on the session, not on the saved Komga config**: `AppSettingsStore` and
+  `FilterPresetStore` read `serverConfig.activeSession` through `ActiveSession.instanceStorageKey()`.
+  A Komga session keeps its historical key, On My Device gets `local#…`. Reading `serverConfig.config`
+  instead stored a local library scope in the preserved server's namespace, so switching instances
+  showed the other one's library ids and overwrote its remembered choice.
 - **Two session flows, and which one a content load may use**: `activeSession` flips the moment
   DataStore publishes a configuration; `SessionManager.clients` is rebuilt from that same write a
   moment later, and a Local → server switch starts from *no* client at all. Every repository reads

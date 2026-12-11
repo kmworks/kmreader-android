@@ -47,7 +47,7 @@ class FilterPresetStore @Inject constructor(
     private val legacyKey = stringPreferencesKey("presets_json")
     private val legacyAdoptedKey = booleanPreferencesKey("presets_legacy_adopted")
 
-    val presets: Flow<List<SavedFilter>> = serverConfig.config
+    val presets: Flow<List<SavedFilter>> = serverConfig.activeSession
         .map { it.instanceStorageKey() }
         .distinctUntilChanged()
         .flatMapLatest { instance ->
@@ -117,7 +117,7 @@ class FilterPresetStore @Inject constructor(
         ?.let { runCatching { json.decodeFromString<List<SavedFilter>>(it) }.getOrDefault(emptyList()) }
         ?: emptyList()
 
-    private suspend fun currentInstanceKey(): String = serverConfig.config.first().instanceStorageKey()
+    private suspend fun currentInstanceKey(): String = serverConfig.activeSession.first().instanceStorageKey()
 
     /** Preset list of one instance; `@` never occurs in an instance key, so names cannot collide. */
     private fun prefKey(instance: String): Preferences.Key<String> =

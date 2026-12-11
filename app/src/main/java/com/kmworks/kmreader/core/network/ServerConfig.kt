@@ -76,6 +76,20 @@ fun serverInstanceKey(namespace: String): String {
 /** [serverInstanceKey] of this configuration's identity (empty while no server is configured). */
 fun ServerConfig?.instanceStorageKey(): String = this?.let { serverInstanceKey(it.cacheNamespace) }.orEmpty()
 
+/**
+ * Instance key of the **active session**, for per-instance preferences (library scope, pins, presets).
+ *
+ * A Komga session keeps exactly the key it always had, so existing preferences are untouched. On My
+ * Device gets its own key: it deliberately preserves the Komga configuration while active, so keying
+ * preferences on that configuration wrote a local choice into the server's namespace — switching
+ * between the two then showed the other instance's library ids and overwrote its remembered scope.
+ */
+fun ActiveSession.instanceStorageKey(): String = when (this) {
+    is ActiveSession.Komga -> config.instanceStorageKey()
+    is ActiveSession.Local -> serverInstanceKey(LocalInstance.cacheNamespace(instanceId))
+    ActiveSession.SignedOut -> ""
+}
+
 private val Context.serverConfigStore by preferencesDataStore(name = "server_config")
 
 /** Persistence of the instance configuration (DataStore). */
