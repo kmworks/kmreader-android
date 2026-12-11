@@ -88,6 +88,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.combinedClickable
+import com.kmworks.kmreader.ui.components.CoverArt
+import com.kmworks.kmreader.ui.components.collectionContextMenuItems
+import com.kmworks.kmreader.ui.components.readListContextMenuItems
+import com.kmworks.kmreader.ui.lists.CollectionEditSheet
+import com.kmworks.kmreader.ui.lists.ReadListEditSheet
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.data.BrowseContentType
@@ -146,6 +152,8 @@ fun BrowseScreen(
     var scopeMenuOpen by remember { mutableStateOf(false) }
     var showPinSheet by remember { mutableStateOf(false) }
     var menuBook by remember { mutableStateOf<Book?>(null) }
+    var menuEntry by remember { mutableStateOf<Pair<SearchScope, SampleData.ListEntry>?>(null) }
+    var editEntry by remember { mutableStateOf<Pair<SearchScope, SampleData.ListEntry>?>(null) }
     // Results grid layout (list/grid/large grid, persisted per page, mirroring iOS per-page layout memory):
     // large grid on tablets, the normal grid on phones
     val (resultsLayout, setResultsLayout) = rememberPersistentBrowseLayout(
@@ -410,6 +418,64 @@ fun BrowseScreen(
             onDismiss = { menuBook = null },
         )
     }
+    // Long-press on a collection/read list result: pin, or open the same editor the Lists tab uses.
+    menuEntry?.let { (entryScope, entry) ->
+        ContextMenuSheet(
+            items = if (entryScope == SearchScope.Collections) {
+                collectionContextMenuItems(
+                    pinned = entry.pinned,
+                    onTogglePin = {
+                        viewModel.togglePinned(entryScope, entry)
+                        menuEntry = null
+                    },
+                    onEdit = {
+                        editEntry = entryScope to entry
+                        menuEntry = null
+                    },
+                )
+            } else {
+                readListContextMenuItems(
+                    pinned = entry.pinned,
+                    onTogglePin = {
+                        viewModel.togglePinned(entryScope, entry)
+                        menuEntry = null
+                    },
+                    onEdit = {
+                        editEntry = entryScope to entry
+                        menuEntry = null
+                    },
+                )
+            },
+            onDismiss = { menuEntry = null },
+        )
+    }
+    editEntry?.let { (entryScope, entry) ->
+        if (entryScope == SearchScope.Collections) {
+            CollectionEditSheet(
+                onSave = { name, ordered ->
+                    viewModel.saveCollection(entry, name, ordered) { ok -> if (ok) editEntry = null }
+                },
+                onDismiss = { editEntry = null },
+                initialName = entry.title,
+                initialOrdered = entry.ordered ?: false,
+                isEdit = true,
+                onDelete = { viewModel.deleteCollection(entry) { ok -> if (ok) editEntry = null } },
+            )
+        } else {
+            ReadListEditSheet(
+                onSave = { name, summary, ordered ->
+                    viewModel.saveReadList(entry, name, summary, ordered) { ok -> if (ok) editEntry = null }
+                },
+                onDismiss = { editEntry = null },
+                initialName = entry.title,
+                initialSummary = entry.summary.orEmpty(),
+                initialOrdered = entry.ordered ?: true,
+                isEdit = true,
+                onDelete = { viewModel.deleteReadList(entry) { ok -> if (ok) editEntry = null } },
+            )
+        }
+    }
+
     // Pin-editing sheet (mirrors iOS LibraryPickerSheet)
     if (showPinSheet) {
         LibraryPinSheet(
@@ -440,6 +506,7 @@ private fun SearchResults(
     onOpenBook: (Book) -> Unit,
     onOpenReadList: (Int) -> Unit,
     onOpenCollection: (Int) -> Unit,
+    onEntryLongClick: (SearchScope, SampleData.ListEntry) -> Unit = { _, _ -> },
     onLoadMore: () -> Unit,
     onLoadMoreKind: (SearchScope) -> Unit,
     onReadBook: (Book) -> Unit = {},
@@ -542,7 +609,7 @@ private fun SearchResults(
                     )
                 }
             } else {
-                if (state.series.isNotEmpty()) {
+                if (state.series.isNotEmpty() && (scope == SearchScope.All || scope == SearchScope.Series)) {
                     item(key = "header-series", span = { GridItemSpan(maxLineSpan) }) {
                         ResultSectionHeader(stringResource(R.string.common_series))
                     }
@@ -569,7 +636,7 @@ private fun SearchResults(
                         }
                     }
                 }
-                if (state.books.isNotEmpty()) {
+                if (state.books.isNotEmpty() && (scope == SearchScope.All || scope == SearchScope.Books)) {
                     item(key = "header-books", span = { GridItemSpan(maxLineSpan) }) {
                         ResultSectionHeader(stringResource(R.string.browse_scope_books))
                     }
@@ -599,7 +666,7 @@ private fun SearchResults(
                     }
                 }
                 // Collections before read lists, matching the lists tab's group order.
-                if (state.collections.isNotEmpty()) {
+                if (state.collections.isNotEmpty() && (scope == SearchScope.All || scope == SearchScope.Collections)) {
                     item(key = "header-collections", span = { GridItemSpan(maxLineSpan) }) {
                         ResultSectionHeader(stringResource(R.string.browse_scope_collections))
                     }
@@ -612,10 +679,11 @@ private fun SearchResults(
                             entry = entry,
                             icon = Icons.Filled.CollectionsBookmark,
                             onClick = { onOpenCollection(entry.id) },
+                            onLongClick = { onEntryLongClick(SearchScope.Collections, entry) },
                         )
                     }
                 }
-                if (state.readLists.isNotEmpty()) {
+                if (state.readLists.isNotEmpty() && (scope == SearchScope.All || scope == SearchScope.ReadLists)) {
                     item(key = "header-readlists", span = { GridItemSpan(maxLineSpan) }) {
                         ResultSectionHeader(stringResource(R.string.browse_scope_readlists))
                     }
@@ -1069,19 +1137,26 @@ private fun SearchListCard(entry: SampleData.ListEntry, icon: ImageVector, onCli
 
 /** Read list / collection result row: icon + title + count; tapping opens the detail page. */
 @Composable
-private fun SearchListRow(entry: SampleData.ListEntry, icon: ImageVector, onClick: () -> Unit) {
+private fun SearchListRow(
+    entry: SampleData.ListEntry,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        // A list has a cover like any book: the first member's, local file or server thumbnail.
+        CoverArt(
+            title = entry.title,
+            hue = entry.hue,
+            stableId = entry.id,
+            modifier = Modifier.size(40.dp).clip(RoundedCornerShape(4.dp)),
+            followThumbnailPreference = true,
         )
         Spacer(Modifier.width(12.dp))
         Column {

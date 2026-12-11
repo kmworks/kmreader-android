@@ -11,7 +11,7 @@ class MemberReorderStateTest {
     @Test
     fun `dragging one row height swaps with the neighbour and commits on release`() {
         var committed: List<Int>? = null
-        val state = MemberReorderState(onCommit = { committed = it })
+        val state = MemberReorderState(onCommit = { _, current -> committed = current })
 
         state.begin(index = 0, ids = listOf(1, 2, 3))
         state.drag(amountY = 80f, rowHeightPx = 60f)
@@ -32,7 +32,7 @@ class MemberReorderStateTest {
     @Test
     fun `a multi-row drag keeps following the dragged row`() {
         var committed: List<Int>? = null
-        val state = MemberReorderState(onCommit = { committed = it })
+        val state = MemberReorderState(onCommit = { _, current -> committed = current })
 
         state.begin(index = 0, ids = listOf(1, 2, 3))
         state.drag(amountY = 130f, rowHeightPx = 60f)
@@ -46,7 +46,7 @@ class MemberReorderStateTest {
     @Test
     fun `a drag that returns to the start commits nothing`() {
         var commits = 0
-        val state = MemberReorderState(onCommit = { commits++ })
+        val state = MemberReorderState(onCommit = { _, _ -> commits++ })
 
         state.begin(index = 1, ids = listOf(1, 2, 3))
         state.drag(amountY = 80f, rowHeightPx = 60f)
@@ -59,7 +59,7 @@ class MemberReorderStateTest {
 
     @Test
     fun `the dragged row follows the whole travel and resets on release`() {
-        val state = MemberReorderState(onCommit = { })
+        val state = MemberReorderState(onCommit = { _, _ -> })
 
         state.begin(index = 0, ids = listOf(1, 2, 3))
         state.drag(amountY = 30f, rowHeightPx = 60f)
@@ -79,7 +79,7 @@ class MemberReorderStateTest {
 
     @Test
     fun `a swap does not push the row away from the finger`() {
-        val state = MemberReorderState(onCommit = { })
+        val state = MemberReorderState(onCommit = { _, _ -> })
 
         state.begin(index = 0, ids = listOf(1, 2, 3))
         state.drag(amountY = 80f, rowHeightPx = 60f)
@@ -91,7 +91,7 @@ class MemberReorderStateTest {
 
     @Test
     fun `settling keeps the same visual position it was released at`() {
-        val state = MemberReorderState(onCommit = { })
+        val state = MemberReorderState(onCommit = { _, _ -> })
         state.begin(index = 0, ids = listOf(1, 2, 3))
         state.drag(amountY = 80f, rowHeightPx = 60f)
         val releasedAt = state.displayOffsetY
@@ -104,7 +104,7 @@ class MemberReorderStateTest {
 
     @Test
     fun `holding the finger near an edge asks for auto scroll`() {
-        val state = MemberReorderState(onCommit = { })
+        val state = MemberReorderState(onCommit = { _, _ -> })
         state.updateViewport(top = 100f, bottom = 900f)
         state.edgeThresholdPx = 100f
 
@@ -124,7 +124,7 @@ class MemberReorderStateTest {
     @Test
     fun `a row cannot be dragged past either end`() {
         var committed: List<Int>? = null
-        val state = MemberReorderState(onCommit = { committed = it })
+        val state = MemberReorderState(onCommit = { _, current -> committed = current })
 
         state.begin(index = 0, ids = listOf(1, 2))
         state.drag(amountY = -300f, rowHeightPx = 60f)

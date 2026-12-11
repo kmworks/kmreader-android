@@ -1049,7 +1049,7 @@ fun SeriesDetailScreen(
                 onOpenDetails = { onOpenBook(target) },
                 onMarkRead = { viewModel.markBooksRead(setOf(target.id), true) },
                 onMarkUnread = { viewModel.markBooksRead(setOf(target.id), false) },
-                onDownload = { viewModel.downloadBooks(setOf(target.id)) },
+                onDownload = if (state.isLocal) null else ({ viewModel.downloadBooks(setOf(target.id)) }),
                 onAddToReadList = if (state.isAdmin || state.isLocal) {
                     {
                         viewModel.ensureReadListsLoaded()

@@ -698,27 +698,28 @@ class CollectionDetailViewModel @Inject constructor(
      * move within the full membership, so a paged collection keeps the series it never loaded. See
      * [ActionRepository.reorderCollectionSeries] for the write.
      */
-    fun reorderSeries(orderedStableIds: List<Int>) {
+    fun reorderSeries(orderedStableIds: List<Int>, originalStableIds: List<Int> = orderedStableIds) {
         val dtoId = currentDtoId ?: return
         if (!_uiState.value.canManageMembers) return
         val full = _uiState.value.seriesDtoIds
         val dtoByStable = full.associateBy { StableIds.series(it) }
-        val visible = _uiState.value.series.orEmpty().map { it.id }
-        val reordered = when {
-            orderedStableIds.size == full.size -> orderedStableIds.mapNotNull { dtoByStable[it] }
-            visible.size == orderedStableIds.size -> {
-                val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
-                if (moved.size != visible.size) return
-                full.toMutableList().also { result ->
-                    visible.forEachIndexed { slot, stableId ->
-                        val index = result.indexOfFirst { StableIds.series(it) == stableId }
-                        if (index >= 0) result[index] = moved[slot]
-                    }
-                }
-            }
-            else -> return
+        val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
+        if (moved.size != orderedStableIds.size) {
+            // A silent no-op here is exactly "release snaps back with no explanation": say why.
+            com.kmworks.kmreader.core.logging.AppLog.w(
+                "Lists",
+                "reorder aborted: ${orderedStableIds.size - moved.size} member ids not in the DTO membership",
+            )
+            return
         }
-        if (reordered.size != full.size || reordered == full) return
+        // The dragged rows move within the membership: the slots they occupied before the drag are
+        // filled with their new sequence, so a paged or filtered view reorders the whole list too.
+        val reordered = full.toMutableList()
+        originalStableIds.forEachIndexed { slot, stableId ->
+            val index = reordered.indexOfFirst { StableIds.series(it) == stableId }
+            if (index >= 0) reordered[index] = moved[slot]
+        }
+        if (reordered == full) return
         // Optimistic, like the read list: no snap-back on release, and a failed write restores the
         // real order through a reload instead of leaving the dragged sequence on screen.
         val rows = _uiState.value.series.orEmpty().associateBy { it.id }
