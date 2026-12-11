@@ -179,6 +179,82 @@ abstract class LocalCatalogDao {
     @Query("DELETE FROM local_sources WHERE libraryId = :libraryId")
     abstract suspend fun deleteSourceRow(libraryId: String)
 
+    // ---- Derived lists (ComicInfo SeriesGroup / AlternateSeries / StoryArc) ----
+
+    @Query("SELECT * FROM local_collections ORDER BY name")
+    abstract suspend fun collections(): List<LocalCollectionEntity>
+
+    @Query("SELECT * FROM local_collections WHERE collectionId = :collectionId")
+    abstract suspend fun collection(collectionId: String): LocalCollectionEntity?
+
+    @Query("SELECT * FROM local_collection_series")
+    abstract suspend fun allCollectionSeries(): List<LocalCollectionSeriesEntity>
+
+    @Query("SELECT * FROM local_collection_series WHERE collectionId = :collectionId")
+    abstract suspend fun collectionSeriesFor(collectionId: String): List<LocalCollectionSeriesEntity>
+
+    @Query("SELECT * FROM local_collection_series WHERE seriesId = :seriesId")
+    abstract suspend fun collectionSeriesForSeries(seriesId: String): List<LocalCollectionSeriesEntity>
+
+    @Query("SELECT * FROM local_read_list_books WHERE readListId = :readListId")
+    abstract suspend fun readListBooksFor(readListId: String): List<LocalReadListBookEntity>
+
+    @Query("SELECT * FROM local_read_list_books WHERE bookId = :bookId")
+    abstract suspend fun readListBooksForBook(bookId: String): List<LocalReadListBookEntity>
+
+    @Query("SELECT * FROM local_collections WHERE name = :name")
+    abstract suspend fun collectionByName(name: String): LocalCollectionEntity?
+
+    @Query("SELECT * FROM local_read_lists ORDER BY name")
+    abstract suspend fun readLists(): List<LocalReadListEntity>
+
+    @Query("SELECT * FROM local_read_lists WHERE readListId = :readListId")
+    abstract suspend fun readList(readListId: String): LocalReadListEntity?
+
+    @Query("SELECT * FROM local_read_lists WHERE name = :name")
+    abstract suspend fun readListByName(name: String): LocalReadListEntity?
+
+    @Query("SELECT * FROM local_read_list_books")
+    abstract suspend fun allReadListBooks(): List<LocalReadListBookEntity>
+
+    @Upsert
+    abstract suspend fun upsertCollection(collection: LocalCollectionEntity)
+
+    @Upsert
+    abstract suspend fun upsertCollectionSeries(entries: List<LocalCollectionSeriesEntity>)
+
+    @Upsert
+    abstract suspend fun upsertReadList(readList: LocalReadListEntity)
+
+    @Upsert
+    abstract suspend fun upsertReadListBooks(entries: List<LocalReadListBookEntity>)
+
+    @Query("DELETE FROM local_collections")
+    abstract suspend fun deleteAllCollections()
+
+    @Query("DELETE FROM local_collection_series")
+    abstract suspend fun deleteAllCollectionSeries()
+
+    @Query("DELETE FROM local_read_lists")
+    abstract suspend fun deleteAllReadLists()
+
+    @Query("DELETE FROM local_read_list_books")
+    abstract suspend fun deleteAllReadListBooks()
+
+    /** One collection membership row; used when a book's declared groups change. */
+    @Query("DELETE FROM local_collection_series WHERE collectionId = :collectionId")
+    abstract suspend fun deleteCollectionSeries(collectionId: String)
+
+    @Query("DELETE FROM local_read_list_books WHERE readListId = :readListId")
+    abstract suspend fun deleteReadListBooks(readListId: String)
+
+    /** Drop a derived list that no file declares any more. */
+    @Query("DELETE FROM local_collections WHERE collectionId = :collectionId")
+    abstract suspend fun deleteCollectionRow(collectionId: String)
+
+    @Query("DELETE FROM local_read_lists WHERE readListId = :readListId")
+    abstract suspend fun deleteReadListRow(readListId: String)
+
     /**
      * Remove every row owned by one book in a single transaction. The caller deletes the original
      * file first: a failure there must leave the catalog row intact for the next safe reconcile.

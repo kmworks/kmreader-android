@@ -25,6 +25,75 @@ private val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+/**
+ * v2 -> v3: the derived lists (ComicInfo `SeriesGroup` / `AlternateSeries` / `StoryArc`).
+ *
+ * Only empty tables are created. Every row of them is a projection of `local_books`, and the first
+ * scan or import after the upgrade rebuilds them, so nothing has to be back-filled here — and a list
+ * that the files no longer declare can never survive the migration as a stale extra.
+ */
+private val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `local_collections` (
+                `collectionId` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `ordered` INTEGER NOT NULL,
+                `sourceKind` TEXT NOT NULL,
+                `createdAtMs` INTEGER NOT NULL,
+                `lastModifiedAtMs` INTEGER NOT NULL,
+                PRIMARY KEY(`collectionId`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_collections_name` ON `local_collections` (`name`)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `local_collection_series` (
+                `collectionId` TEXT NOT NULL,
+                `seriesId` TEXT NOT NULL,
+                `sortNumber` REAL NOT NULL,
+                PRIMARY KEY(`collectionId`, `seriesId`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_local_collection_series_seriesId`" +
+                " ON `local_collection_series` (`seriesId`)",
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `local_read_lists` (
+                `readListId` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `summary` TEXT NOT NULL,
+                `ordered` INTEGER NOT NULL,
+                `sourceKind` TEXT NOT NULL,
+                `createdAtMs` INTEGER NOT NULL,
+                `lastModifiedAtMs` INTEGER NOT NULL,
+                PRIMARY KEY(`readListId`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_read_lists_name` ON `local_read_lists` (`name`)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `local_read_list_books` (
+                `readListId` TEXT NOT NULL,
+                `bookId` TEXT NOT NULL,
+                `sortNumber` REAL NOT NULL,
+                PRIMARY KEY(`readListId`, `bookId`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_local_read_list_books_bookId`" +
+                " ON `local_read_list_books` (`bookId`)",
+        )
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 object LocalDatabaseModule {
@@ -35,7 +104,7 @@ object LocalDatabaseModule {
         Room.databaseBuilder(context, LocalLibraryDatabase::class.java, "kmreader_local.db")
             // Deliberately no destructive fallback: a missing migration must fail loudly instead of
             // erasing the user's books, progress and bookmarks.
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
 
     @Provides

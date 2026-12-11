@@ -2,7 +2,11 @@ package com.kmworks.kmreader.core.local.reconcile
 
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
+import com.kmworks.kmreader.core.local.db.LocalCollectionEntity
+import com.kmworks.kmreader.core.local.db.LocalCollectionSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalMetadataIndexEntity
+import com.kmworks.kmreader.core.local.db.LocalReadListBookEntity
+import com.kmworks.kmreader.core.local.db.LocalReadListEntity
 import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
 import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceEntity
@@ -334,6 +338,10 @@ class LocalLibraryReconcilerTest {
         val seriesRows = mutableMapOf<String, LocalSeriesEntity>()
         val progressRows = mutableListOf<LocalReadingProgressEntity>()
         val sourceRows = mutableListOf<LocalSourceEntity>()
+        val collectionsRows = mutableListOf<LocalCollectionEntity>()
+        val collectionSeriesRows = mutableListOf<LocalCollectionSeriesEntity>()
+        val readListRows = mutableListOf<LocalReadListEntity>()
+        val readListBookRows = mutableListOf<LocalReadListBookEntity>()
 
         override suspend fun <T> transaction(block: suspend () -> T): T {
             transactions++
@@ -362,6 +370,68 @@ class LocalLibraryReconcilerTest {
             seriesRows.values.filter { it.libraryId == libraryId }
 
         override suspend fun allProgress(): List<LocalReadingProgressEntity> = progressRows
+
+        override suspend fun allBooks(): List<LocalBookEntity> = books
+
+        override suspend fun collections(): List<LocalCollectionEntity> = collectionsRows
+
+        override suspend fun readLists(): List<LocalReadListEntity> = readListRows
+
+        override suspend fun allCollectionSeries(): List<LocalCollectionSeriesEntity> = collectionSeriesRows
+
+        override suspend fun allReadListBooks(): List<LocalReadListBookEntity> = readListBookRows
+
+        override suspend fun upsertCollection(collection: LocalCollectionEntity) {
+            collectionsRows.removeAll { it.collectionId == collection.collectionId }
+            collectionsRows += collection
+            writes += "collection"
+        }
+
+        override suspend fun upsertCollectionSeries(entries: List<LocalCollectionSeriesEntity>) {
+            entries.forEach { entry ->
+                collectionSeriesRows.removeAll {
+                    it.collectionId == entry.collectionId && it.seriesId == entry.seriesId
+                }
+                collectionSeriesRows += entry
+            }
+            writes += "collection-series"
+        }
+
+        override suspend fun upsertReadList(readList: LocalReadListEntity) {
+            readListRows.removeAll { it.readListId == readList.readListId }
+            readListRows += readList
+            writes += "read-list"
+        }
+
+        override suspend fun upsertReadListBooks(entries: List<LocalReadListBookEntity>) {
+            entries.forEach { entry ->
+                readListBookRows.removeAll {
+                    it.readListId == entry.readListId && it.bookId == entry.bookId
+                }
+                readListBookRows += entry
+            }
+            writes += "read-list-books"
+        }
+
+        override suspend fun deleteAllCollections() {
+            collectionsRows.clear()
+            writes += "clear-collections"
+        }
+
+        override suspend fun deleteAllCollectionSeries() {
+            collectionSeriesRows.clear()
+            writes += "clear-collection-series"
+        }
+
+        override suspend fun deleteAllReadLists() {
+            readListRows.clear()
+            writes += "clear-read-lists"
+        }
+
+        override suspend fun deleteAllReadListBooks() {
+            readListBookRows.clear()
+            writes += "clear-read-list-books"
+        }
 
         override suspend fun upsertBook(book: LocalBookEntity) {
             this.book = book

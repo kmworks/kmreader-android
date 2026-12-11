@@ -14,6 +14,11 @@ import androidx.room.RoomDatabase
  *
  * version 2 added `local_sources.oneshotLibrary` (a linked folder can stop grouping by
  * sub-directory); the default reproduces the v1 rule, so no row needs rewriting.
+ *
+ * version 3 adds the derived lists (`local_collections` + membership, `local_read_lists` +
+ * membership). They are rebuilt from the books table on the next scan/import, so the migration only
+ * creates empty tables: a stale list is impossible, and a fresh install and an upgraded one converge
+ * on the same rows.
  */
 @Database(
     entities = [
@@ -27,8 +32,12 @@ import androidx.room.RoomDatabase
         LocalEpubPositionEntity::class,
         LocalEpubBookmarkEntity::class,
         LocalImportJobEntity::class,
+        LocalCollectionEntity::class,
+        LocalCollectionSeriesEntity::class,
+        LocalReadListEntity::class,
+        LocalReadListBookEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class LocalLibraryDatabase : RoomDatabase() {

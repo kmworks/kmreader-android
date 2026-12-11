@@ -192,6 +192,74 @@ data class LocalEpubBookmarkEntity(
     val modifiedAtMs: Long,
 )
 
+/** What declared a derived list: `series-group` / `alternate-series` / `story-arc` in ComicInfo. */
+object LocalListSourceKind {
+    const val SERIES_GROUP = "series-group"
+    const val ALTERNATE_SERIES = "alternate-series"
+    const val STORY_ARC = "story-arc"
+}
+
+/**
+ * A collection derived from ComicInfo `<SeriesGroup>`. Komga's collections hold *series*, not books,
+ * so membership is a series id even though the field is read from one volume's metadata.
+ *
+ * Lists are catalog-wide rather than per library: Komga keys an imported list on its name, and the
+ * same name in two linked folders is one collection there too.
+ */
+@Entity(
+    tableName = "local_collections",
+    primaryKeys = ["collectionId"],
+    indices = [Index("name")],
+)
+data class LocalCollectionEntity(
+    val collectionId: String,
+    val name: String,
+    val ordered: Boolean = false,
+    val sourceKind: String = LocalListSourceKind.SERIES_GROUP,
+    val createdAtMs: Long,
+    val lastModifiedAtMs: Long,
+)
+
+@Entity(
+    tableName = "local_collection_series",
+    primaryKeys = ["collectionId", "seriesId"],
+    indices = [Index("seriesId")],
+)
+data class LocalCollectionSeriesEntity(
+    val collectionId: String,
+    val seriesId: String,
+    /** Position inside an ordered collection; 0 for the unordered ones ComicInfo produces. */
+    val sortNumber: Float = 0f,
+)
+
+/** A read list derived from ComicInfo `<AlternateSeries>` or `<StoryArc>`; holds books, in order. */
+@Entity(
+    tableName = "local_read_lists",
+    primaryKeys = ["readListId"],
+    indices = [Index("name")],
+)
+data class LocalReadListEntity(
+    val readListId: String,
+    val name: String,
+    val summary: String = "",
+    val ordered: Boolean = true,
+    val sourceKind: String = LocalListSourceKind.ALTERNATE_SERIES,
+    val createdAtMs: Long,
+    val lastModifiedAtMs: Long,
+)
+
+@Entity(
+    tableName = "local_read_list_books",
+    primaryKeys = ["readListId", "bookId"],
+    indices = [Index("bookId")],
+)
+data class LocalReadListBookEntity(
+    val readListId: String,
+    val bookId: String,
+    /** `<AlternateNumber>` / `<StoryArcNumber>`: the list's own order, not the series number. */
+    val sortNumber: Float = 0f,
+)
+
 object LocalImportState {
     const val QUEUED = "queued"
     const val COPYING = "copying"

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.BatchOperationController
 import com.kmworks.kmreader.core.data.BatchOperationOutcome
@@ -76,6 +77,8 @@ data class ReadListDetailUiState(
     val heroThumbnail: String? = null,
     /** Whether the current account is an admin (gates file deletion and member management). */
     val isAdmin: Boolean = false,
+    /** On My Device: derived from ComicInfo, so the page offers no edit, delete or membership action. */
+    val readOnly: Boolean = false,
     /** A membership PATCH is in flight; rows are changed only after its server result arrives. */
     val memberRemovalRunning: Boolean = false,
 )
@@ -107,6 +110,9 @@ class ReadListDetailViewModel @Inject constructor(
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    /** On My Device: the read list is derived from ComicInfo, so nothing on this page may edit it. */
+    private fun isLocalSession() = sessionManager.activeSession.value is ActiveSession.Local
 
     private val _readLists = MutableStateFlow<List<ListEntry>?>(null)
     val readLists: StateFlow<List<ListEntry>?> = _readLists.asStateFlow()
@@ -150,7 +156,10 @@ class ReadListDetailViewModel @Inject constructor(
         viewModelScope.launch {
             // Follow the active session: the admin role gates the book card menus.
             serverAdminRepository.adminStatus.collect { isAdmin ->
-                _uiState.update { it.copy(isAdmin = isAdmin) }
+                // The saved server's role is not this device's: a local read list is read-only.
+                _uiState.update {
+                    it.copy(isAdmin = isAdmin && !isLocalSession(), readOnly = isLocalSession())
+                }
             }
         }
         observeContentChanges()
@@ -268,17 +277,22 @@ class ReadListDetailViewModel @Inject constructor(
         loadedId = stableId
         val gen = ++generation
         val clients = sessionManager.clients.value
+        val hasSession = clients != null || isLocalSession()
         val dtoId = detailRepository.readListDtoId(stableId)
         loadJob?.cancel()
         if (contentId != stableId) {
             val isAdmin = _uiState.value.isAdmin
             displayedOptions = null
-            _uiState.value = ReadListDetailUiState(hasSession = clients != null, isAdmin = isAdmin)
+            _uiState.value = ReadListDetailUiState(
+                hasSession = hasSession,
+                isAdmin = isAdmin && !isLocalSession(),
+                readOnly = isLocalSession(),
+            )
             _readLists.value = null
         }
         currentDtoId = dtoId
-        if (clients == null || dtoId == null) {
-            _uiState.update { it.copy(hasSession = clients != null, loading = false) }
+        if (!hasSession || dtoId == null) {
+            _uiState.update { it.copy(hasSession = hasSession, loading = false) }
             return
         }
         // A reload of the same read list keeps the rows and pages it already loaded; the loading flag alone must

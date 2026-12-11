@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.BatchOperationController
 import com.kmworks.kmreader.core.data.BatchOperationOutcome
@@ -72,6 +73,8 @@ data class CollectionDetailUiState(
     val createdDate: String? = null,
     val lastModifiedDate: String? = null,
     val isAdmin: Boolean = false,
+    /** On My Device: derived from ComicInfo, so the page offers no edit, delete or membership action. */
+    val readOnly: Boolean = false,
     /** komf is an admin-only server capability; no Match action is rendered without it. */
     val komfAvailable: Boolean = false,
     val memberRemovalRunning: Boolean = false,
@@ -104,6 +107,9 @@ class CollectionDetailViewModel @Inject constructor(
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
+
+    /** On My Device: the collection is derived from ComicInfo, so nothing on this page may edit it. */
+    private fun isLocalSession() = sessionManager.activeSession.value is ActiveSession.Local
 
     private val _collections = MutableStateFlow<List<ListEntry>?>(null)
     val collections: StateFlow<List<ListEntry>?> = _collections.asStateFlow()
@@ -149,7 +155,15 @@ class CollectionDetailViewModel @Inject constructor(
             ) { isAdmin, profile ->
                 isAdmin to (isAdmin && profile?.features?.contains(ServerFeature.Komf) == true)
             }.collect { (isAdmin, komfAvailable) ->
-                _uiState.update { it.copy(isAdmin = isAdmin, komfAvailable = komfAvailable) }
+                // The saved server's role is not this device's: a local collection is read-only.
+                val admin = isAdmin && !isLocalSession()
+                _uiState.update {
+                    it.copy(
+                        isAdmin = admin,
+                        readOnly = isLocalSession(),
+                        komfAvailable = admin && komfAvailable,
+                    )
+                }
             }
         }
         observeContentChanges()
@@ -271,21 +285,23 @@ class CollectionDetailViewModel @Inject constructor(
         loadedId = stableId
         val gen = ++generation
         val clients = sessionManager.clients.value
+        val hasSession = clients != null || isLocalSession()
         val dtoId = detailRepository.collectionDtoId(stableId)
         loadJob?.cancel()
         if (contentId != stableId) {
             val capabilities = _uiState.value.let { it.isAdmin to it.komfAvailable }
             displayedOptions = null
             _uiState.value = CollectionDetailUiState(
-                hasSession = clients != null,
-                isAdmin = capabilities.first,
+                hasSession = hasSession,
+                isAdmin = capabilities.first && !isLocalSession(),
+                readOnly = isLocalSession(),
                 komfAvailable = capabilities.second,
             )
             _collections.value = null
         }
         currentDtoId = dtoId
-        if (clients == null || dtoId == null) {
-            _uiState.update { it.copy(hasSession = clients != null, loading = false) }
+        if (!hasSession || dtoId == null) {
+            _uiState.update { it.copy(hasSession = hasSession, loading = false) }
             return
         }
         // A reload of the same collection keeps the rows and the pages it already loaded; the loading flag alone

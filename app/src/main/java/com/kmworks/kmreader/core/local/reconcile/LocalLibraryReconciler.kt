@@ -1,11 +1,17 @@
 package com.kmworks.kmreader.core.local.reconcile
 
 import androidx.room.withTransaction
+import com.kmworks.kmreader.core.local.catalog.LocalLists
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
+import com.kmworks.kmreader.core.local.db.LocalCollectionEntity
+import com.kmworks.kmreader.core.local.db.LocalCollectionSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalLibraryDatabase
+import com.kmworks.kmreader.core.local.db.LocalListSourceKind
 import com.kmworks.kmreader.core.local.db.LocalMetadataIndexEntity
+import com.kmworks.kmreader.core.local.db.LocalReadListBookEntity
+import com.kmworks.kmreader.core.local.db.LocalReadListEntity
 import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
 import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceEntity
@@ -29,6 +35,11 @@ interface LocalCatalogStore {
     suspend fun booksForLibrary(libraryId: String): List<LocalBookEntity>
     suspend fun seriesForLibrary(libraryId: String): List<LocalSeriesEntity>
     suspend fun allProgress(): List<LocalReadingProgressEntity>
+    suspend fun allBooks(): List<LocalBookEntity>
+    suspend fun collections(): List<LocalCollectionEntity>
+    suspend fun readLists(): List<LocalReadListEntity>
+    suspend fun allCollectionSeries(): List<LocalCollectionSeriesEntity>
+    suspend fun allReadListBooks(): List<LocalReadListBookEntity>
 
     suspend fun upsertBook(book: LocalBookEntity)
     suspend fun upsertFile(file: LocalBookFileEntity)
@@ -39,6 +50,14 @@ interface LocalCatalogStore {
     suspend fun deleteSeriesForLibrary(libraryId: String)
     suspend fun deleteSeriesSourcesForLibrary(libraryId: String)
     suspend fun deleteSourceRow(libraryId: String)
+    suspend fun upsertCollection(collection: LocalCollectionEntity)
+    suspend fun upsertCollectionSeries(entries: List<LocalCollectionSeriesEntity>)
+    suspend fun upsertReadList(readList: LocalReadListEntity)
+    suspend fun upsertReadListBooks(entries: List<LocalReadListBookEntity>)
+    suspend fun deleteAllCollections()
+    suspend fun deleteAllCollectionSeries()
+    suspend fun deleteAllReadLists()
+    suspend fun deleteAllReadListBooks()
 }
 
 class RoomLocalCatalogStore @Inject constructor(
@@ -66,6 +85,16 @@ class RoomLocalCatalogStore @Inject constructor(
 
     override suspend fun allProgress(): List<LocalReadingProgressEntity> = dao.allProgress()
 
+    override suspend fun allBooks(): List<LocalBookEntity> = dao.allBooks()
+
+    override suspend fun collections(): List<LocalCollectionEntity> = dao.collections()
+
+    override suspend fun readLists(): List<LocalReadListEntity> = dao.readLists()
+
+    override suspend fun allCollectionSeries(): List<LocalCollectionSeriesEntity> = dao.allCollectionSeries()
+
+    override suspend fun allReadListBooks(): List<LocalReadListBookEntity> = dao.allReadListBooks()
+
     override suspend fun upsertBook(book: LocalBookEntity) = dao.upsertBook(book)
     override suspend fun upsertFile(file: LocalBookFileEntity) = dao.upsertFile(file)
     override suspend fun upsertSeries(series: LocalSeriesEntity) = dao.upsertSeries(series)
@@ -77,6 +106,22 @@ class RoomLocalCatalogStore @Inject constructor(
         dao.deleteSeriesSourcesForLibrary(libraryId)
 
     override suspend fun deleteSourceRow(libraryId: String) = dao.deleteSourceRow(libraryId)
+
+    override suspend fun upsertCollection(collection: LocalCollectionEntity) =
+        dao.upsertCollection(collection)
+
+    override suspend fun upsertCollectionSeries(entries: List<LocalCollectionSeriesEntity>) =
+        dao.upsertCollectionSeries(entries)
+
+    override suspend fun upsertReadList(readList: LocalReadListEntity) = dao.upsertReadList(readList)
+
+    override suspend fun upsertReadListBooks(entries: List<LocalReadListBookEntity>) =
+        dao.upsertReadListBooks(entries)
+
+    override suspend fun deleteAllCollections() = dao.deleteAllCollections()
+    override suspend fun deleteAllCollectionSeries() = dao.deleteAllCollectionSeries()
+    override suspend fun deleteAllReadLists() = dao.deleteAllReadLists()
+    override suspend fun deleteAllReadListBooks() = dao.deleteAllReadListBooks()
 }
 
 /** File operations kept separate from the catalog so a database transaction never wraps I/O. */
@@ -180,6 +225,9 @@ class LocalLibraryReconciler @Inject constructor(
         if (!originals.delete(original)) return@exclusive false
 
         catalog.transaction { catalog.deleteBookCascade(bookId) }
+        // A deleted book must not stay a member of a read list, and a series that lost its last
+        // volume must not keep its collection.
+        rebuildListsLocked()
         true
     }
 
@@ -240,6 +288,94 @@ class LocalLibraryReconciler @Inject constructor(
         }
     }
 
+    /**
+     * Re-derive the collections and read lists the catalog's ComicInfo declares.
+     *
+     * Entirely rebuilt rather than patched: a list is a projection of the book rows, so a wipe-and-
+     * insert can never leave a deleted volume in a read list or a stale collection behind. The id is
+     * derived from the list's name, so a rebuild keeps every id — the screens' mapped stable ids and
+     * the pinned sets survive it.
+     */
+    suspend fun rebuildLists() = exclusive { rebuildListsLocked() }
+
+    private suspend fun rebuildListsLocked() {
+        val books = catalog.allBooks()
+        val previousCollections = catalog.collections().associateBy { it.collectionId }
+        val previousReadLists = catalog.readLists().associateBy { it.readListId }
+        // Empty catalog and empty tables: nothing to derive and nothing to clear.
+        if (books.isEmpty() && previousCollections.isEmpty() && previousReadLists.isEmpty()) return
+        val derived = LocalLists.derive(books)
+        // A foreground rescan usually changes nothing. Rewriting the tables anyway would rewrite
+        // every row's timestamp on each pass, which the "last modified" label would show as "today"
+        // forever; an unchanged derivation therefore leaves the rows (and their dates) alone.
+        if (derived.matches(catalog, previousCollections, previousReadLists)) return
+        val now = System.currentTimeMillis()
+        catalog.transaction {
+            catalog.deleteAllCollectionSeries()
+            catalog.deleteAllReadListBooks()
+            catalog.deleteAllCollections()
+            catalog.deleteAllReadLists()
+            derived.collections.forEach { collection ->
+                val previous = previousCollections[collection.collectionId]
+                catalog.upsertCollection(
+                    LocalCollectionEntity(
+                        collectionId = collection.collectionId,
+                        name = collection.name,
+                        ordered = false,
+                        sourceKind = LocalListSourceKind.SERIES_GROUP,
+                        createdAtMs = previous?.createdAtMs ?: now,
+                        lastModifiedAtMs = now,
+                    ),
+                )
+                catalog.upsertCollectionSeries(
+                    collection.seriesIds.map { LocalCollectionSeriesEntity(collection.collectionId, it) },
+                )
+            }
+            derived.readLists.forEach { readList ->
+                val previous = previousReadLists[readList.readListId]
+                catalog.upsertReadList(
+                    LocalReadListEntity(
+                        readListId = readList.readListId,
+                        name = readList.name,
+                        ordered = true,
+                        sourceKind = readList.sourceKind,
+                        createdAtMs = previous?.createdAtMs ?: now,
+                        lastModifiedAtMs = now,
+                    ),
+                )
+                catalog.upsertReadListBooks(
+                    readList.entries.map {
+                        LocalReadListBookEntity(readList.readListId, it.bookId, it.sortNumber)
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * True when the rows already in the catalog are exactly what the derivation produced. Members
+     * are compared as sets: the stored order carries no meaning a rebuild could violate.
+     */
+    private suspend fun LocalLists.Derived.matches(
+        catalog: LocalCatalogStore,
+        previousCollections: Map<String, LocalCollectionEntity>,
+        previousReadLists: Map<String, LocalReadListEntity>,
+    ): Boolean {
+        if (previousCollections.keys != collections.map { it.collectionId }.toSet()) return false
+        if (previousReadLists.keys != readLists.map { it.readListId }.toSet()) return false
+        val storedMembers = catalog.allCollectionSeries().groupBy({ it.collectionId }) { it.seriesId }
+        if (collections.any { collection ->
+                storedMembers[collection.collectionId].orEmpty().toSet() != collection.seriesIds.toSet()
+            }
+        ) {
+            return false
+        }
+        val storedEntries = catalog.allReadListBooks().groupBy({ it.readListId }) { it.bookId }
+        return readLists.all { readList ->
+            storedEntries[readList.readListId].orEmpty().toSet() == readList.entries.map { it.bookId }.toSet()
+        }
+    }
+
     /** Remove a linked library: its rows only. The folder and every file in it stay untouched. */
     suspend fun deleteLinkedLibrary(libraryId: String) = exclusive {
         catalog.filesForLibrary(libraryId).map { it.bookId }.distinct().forEach { bookId ->
@@ -248,5 +384,6 @@ class LocalLibraryReconciler @Inject constructor(
         catalog.deleteSeriesForLibrary(libraryId)
         catalog.deleteSeriesSourcesForLibrary(libraryId)
         catalog.deleteSourceRow(libraryId)
+        rebuildListsLocked()
     }
 }

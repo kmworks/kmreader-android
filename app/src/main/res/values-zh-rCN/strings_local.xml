@@ -34,6 +34,9 @@
     <string name="local_libraries_scan_result">新增 %1$d 本，移除 %2$d 本</string>
     <string name="local_libraries_scan_skipped">跳过 %1$d 个（无法读取或不是书籍）</string>
     <string name="local_libraries_managed">已导入书籍</string>
+    <string name="lists_local_empty_title">本机没有列表</string>
+    <string name="lists_local_empty_subtitle">收藏与阅读列表来自文件内的 ComicInfo.xml：收藏读取 SeriesGroup，阅读列表读取 AlternateSeries 与 StoryArc。加入声明了这些字段的文件后重新扫描即可。</string>
+    <string name="lists_local_read_only_note">本机的收藏与阅读列表由文件内的 ComicInfo 生成（SeriesGroup、AlternateSeries、StoryArc）。要修改请改文件里的元数据后重新扫描，这里不能直接编辑。</string>
     <string name="local_libraries_managed_subtitle">应用存储中的副本</string>
 
     <!-- Open-In -->

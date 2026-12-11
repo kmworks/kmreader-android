@@ -223,6 +223,9 @@ class LocalLinkedLibraryManager @Inject constructor(
                 )
             }
             reconciler.rebuildSeries(libraryId)
+            // ComicInfo lists follow the rows: a restructure can move a volume to another series,
+            // which changes the series a `<SeriesGroup>` collection holds.
+            reconciler.rebuildLists()
             dao.upsertSource(
                 dao.source(libraryId)?.copy(
                     scanState = LocalSourceScanState.IDLE,
@@ -392,6 +395,7 @@ class LocalLinkedLibraryManager @Inject constructor(
             touched += bookId
         }
         reconciler.rebuildSeries(libraryId)
+        reconciler.rebuildLists()
         val now = System.currentTimeMillis()
         dao.upsertSource(
             dao.source(libraryId)?.copy(
@@ -401,7 +405,8 @@ class LocalLinkedLibraryManager @Inject constructor(
             ) ?: source.copy(scanState = LocalSourceScanState.IDLE, lastScanAtMs = now),
         )
         _scanning.value = _scanning.value - libraryId
-        if (added > 0 || removed.isNotEmpty()) {
+        // A re-read volume can be the first to declare a list, so `updated` belongs here too.
+        if (added > 0 || updated > 0 || removed.isNotEmpty()) {
             contentChangeBus.notify(
                 ContentChange.Books(touched, ContentChangeKind.Touched, libraryId = libraryId),
             )
@@ -461,7 +466,10 @@ class LocalLinkedLibraryManager @Inject constructor(
         val existing = dao.file(libraryId, locationKey)
         if (existing != null &&
             existing.sizeBytes == entry.sizeBytes &&
-            existing.lastModifiedMs == entry.lastModifiedMs
+            existing.lastModifiedMs == entry.lastModifiedMs &&
+            // A row parsed by an older build is not "unchanged": the parser may now read metadata the
+            // row does not carry (`ComicInfo` list fields), and only a re-read can add it.
+            existing.metadataParserVersion >= PARSER_VERSION
         ) {
             // Unchanged: the row is the answer, and the file is not read again.
             return Ingest(IngestStatus.UNCHANGED, existing.bookId)
@@ -535,16 +543,14 @@ class LocalLinkedLibraryManager @Inject constructor(
             epubDivinaCompatible = analysis.epubDivinaCompatible,
             createdAtMs = entry.lastModifiedMs.takeIf { it > 0 } ?: now,
             lastModifiedAtMs = entry.lastModifiedMs.takeIf { it > 0 } ?: now,
+            // `copy`, not a fresh row: every field a file declared survives, the ComicInfo list
+            // fields (`SeriesGroup` / `AlternateSeries` / `StoryArc`) included — they are what the
+            // derived collections and read lists are built from.
             metadataJson = LocalMetadataCodec.encode(
-                LocalBookMetadata(
+                metadata.copy(
                     title = title,
                     seriesTitle = declaredSeries,
                     number = number,
-                    summary = metadata.summary,
-                    writers = metadata.writers,
-                    genres = metadata.genres,
-                    publisher = metadata.publisher,
-                    year = metadata.year,
                 ),
             ),
             metadataParserVersion = PARSER_VERSION,
@@ -823,7 +829,8 @@ class LocalLinkedLibraryManager @Inject constructor(
     private companion object {
         const val TAG = "LocalLinked"
         const val LINKED_PREFIX = "local-linked-"
-        const val PARSER_VERSION = 2
+        /** 3 reads ComicInfo's list fields (`SeriesGroup` / `AlternateSeries` / `StoryArc`). */
+        const val PARSER_VERSION = 3
 
         /** `local_series_sources.sourceKind` for a series derived from a sub-directory. */
         const val SERIES_SOURCE_FOLDER = "folder"

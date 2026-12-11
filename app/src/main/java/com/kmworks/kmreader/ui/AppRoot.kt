@@ -343,19 +343,18 @@ fun AppRoot(
 
     // On My Device is an instance like any other: same tab skeleton, same screens. The repository
     // layer answers local ids from kmreader_local.db, so a local book traverses the library grid, the
-    // detail page and the reader through the exact code the server uses. What a device-only library
-    // genuinely cannot have is a tab: downloads are already local, and collections/read lists live
-    // on a server, so both stay out of the bar instead of opening an empty page.
+    // detail page and the reader through the exact code the server uses. Only the downloads tab stays
+    // out of the bar — everything there is already on the device — while Lists is offered because the
+    // catalog derives collections and read lists from the ComicInfo its files declare.
     val activeSession by rootViewModel.activeSession.collectAsStateWithLifecycle()
     val localSession = activeSession is ActiveSession.Local
 
     var tab by remember { mutableStateOf(AppTab.Home) }
-    // On My Device keeps the shelves and the search tab. Collections and read lists are server
-    // objects with no local backing, and downloads are already on the device, so neither tab is
-    // offered rather than opening a page that can only say "nothing here".
+    // On My Device keeps the shelves, the search tab and Lists: its lists are derived from what the
+    // files declare, so the tab has real content. Downloads stays out — it is the same shelf.
     val visibleTabs = remember(localSession) {
         if (localSession) {
-            listOf(AppTab.Home, AppTab.Library, AppTab.Browse)
+            listOf(AppTab.Home, AppTab.Library, AppTab.Lists, AppTab.Browse)
         } else {
             AppTab.entries.toList()
         }

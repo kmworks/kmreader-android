@@ -318,7 +318,8 @@ fun CollectionDetailScreen(
                     }
                 },
                 actions = {
-                    Box {
+                    // A locally derived list has nothing to edit, pin or delete: the file owns it.
+                    if (!state.readOnly) Box {
                         GlassActionButton(onClick = { menuOpen = true }, hazeState = barHazeState) {
                             Icon(Icons.Filled.MoreHoriz, contentDescription = stringResource(R.string.common_more))
                         }

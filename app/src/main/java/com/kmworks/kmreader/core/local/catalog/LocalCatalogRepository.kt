@@ -4,9 +4,11 @@ import com.kmworks.kmreader.core.api.model.AuthorDto
 import com.kmworks.kmreader.core.api.model.BookDto
 import com.kmworks.kmreader.core.api.model.BookMetadataAggregationDto
 import com.kmworks.kmreader.core.api.model.BookMetadataDto
+import com.kmworks.kmreader.core.api.model.CollectionDto
 import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.api.model.MediaDto
 import com.kmworks.kmreader.core.api.model.PageDto
+import com.kmworks.kmreader.core.api.model.ReadListDto
 import com.kmworks.kmreader.core.api.model.ReadProgressDto
 import com.kmworks.kmreader.core.api.model.SeriesDto
 import com.kmworks.kmreader.core.api.model.SeriesMetadataDto
@@ -18,8 +20,10 @@ import com.kmworks.kmreader.core.local.content.LocalPageProvider
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
+import com.kmworks.kmreader.core.local.db.LocalCollectionEntity
 import com.kmworks.kmreader.core.local.db.LocalImportJobDao
 import com.kmworks.kmreader.core.local.db.LocalImportJobEntity
+import com.kmworks.kmreader.core.local.db.LocalReadListEntity
 import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
 import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.importer.LocalBookMetadata
@@ -129,6 +133,194 @@ class LocalCatalogRepository @Inject constructor(
         val series = dao.series(seriesId) ?: return@withContext null
         seriesDto(LocalBrowse.SeriesRow(series, rows(seriesId)))
     }
+
+    // ---- Collections / read lists (derived from ComicInfo, read-only) ----
+
+    /**
+     * Every collection the catalog declares (`<SeriesGroup>`), in name order.
+     *
+     * A collection holds *series*, matching Komga: the field is read from one volume, but the
+     * membership it implies is that volume's series. Lists are catalog-wide, so a scope only filters
+     * which of them have a member in the selected libraries.
+     */
+    suspend fun collections(libraryIds: Collection<String>? = null): List<CollectionDto> =
+        withContext(Dispatchers.IO) {
+            val rows = seriesRowsById()
+            dao.collections().mapNotNull { collection ->
+                val members = membersOf(collection.collectionId, rows)
+                if (!inScope(members.map { rows[it]?.series?.libraryId }, libraryIds)) {
+                    return@mapNotNull null
+                }
+                collectionDto(collection, members, rows)
+            }
+        }
+
+    suspend fun collectionsPage(
+        page: Int = 0,
+        size: Int = 50,
+        libraryIds: Collection<String>? = null,
+    ): Paged<CollectionDto> = collections(libraryIds).pageOf(page, size) { it }
+
+    suspend fun collection(collectionId: String): CollectionDto? = withContext(Dispatchers.IO) {
+        val collection = dao.collection(collectionId) ?: return@withContext null
+        val rows = seriesRowsById()
+        collectionDto(collection, membersOf(collectionId, rows), rows)
+    }
+
+    suspend fun collectionSeries(
+        collectionId: String,
+        page: Int = 0,
+        size: Int = 50,
+        unpaged: Boolean = false,
+    ): Paged<SeriesDto> = withContext(Dispatchers.IO) {
+        val rows = seriesRowsById()
+        val members = membersOf(collectionId, rows).mapNotNull { rows[it]?.let(::seriesDto) }
+        if (unpaged) {
+            Paged(members, hasMore = false, totalElements = members.size.toLong())
+        } else {
+            members.pageOf(page, size) { it }
+        }
+    }
+
+    /** A series' collections, for the detail page's ownership row. */
+    suspend fun collectionsOfSeries(seriesId: String): List<CollectionDto> = withContext(Dispatchers.IO) {
+        val memberships = dao.collectionSeriesForSeries(seriesId)
+        if (memberships.isEmpty()) return@withContext emptyList()
+        val rows = seriesRowsById()
+        memberships.distinctBy { it.collectionId }.mapNotNull { membership ->
+            dao.collection(membership.collectionId)?.let { collection ->
+                collectionDto(collection, membersOf(collection.collectionId, rows), rows)
+            }
+        }
+    }
+
+    /** Every read list (`<AlternateSeries>` / `<StoryArc>`), in name order. */
+    suspend fun readLists(libraryIds: Collection<String>? = null): List<ReadListDto> =
+        withContext(Dispatchers.IO) {
+            val booksById = dao.allBooks().associateBy { it.bookId }
+            dao.readLists().mapNotNull { readList ->
+                val entries = entriesOf(readList.readListId, booksById)
+                if (!inScope(entries.map { booksById[it]?.libraryId }, libraryIds)) return@mapNotNull null
+                readListDto(readList, entries, booksById)
+            }
+        }
+
+    suspend fun readListsPage(
+        page: Int = 0,
+        size: Int = 50,
+        libraryIds: Collection<String>? = null,
+    ): Paged<ReadListDto> = readLists(libraryIds).pageOf(page, size) { it }
+
+    suspend fun readList(readListId: String): ReadListDto? = withContext(Dispatchers.IO) {
+        val readList = dao.readList(readListId) ?: return@withContext null
+        val booksById = dao.allBooks().associateBy { it.bookId }
+        readListDto(readList, entriesOf(readListId, booksById), booksById)
+    }
+
+    suspend fun readListBooks(
+        readListId: String,
+        page: Int = 0,
+        size: Int = 50,
+        unpaged: Boolean = false,
+    ): Paged<BookDto> = withContext(Dispatchers.IO) {
+        val rows = rows().associateBy { it.book.bookId }
+        val booksById = dao.allBooks().associateBy { it.bookId }
+        val members = entriesOf(readListId, booksById).mapNotNull { bookId ->
+            rows[bookId]?.let { bookDto(it, file = dao.fileForBook(bookId)) }
+        }
+        if (unpaged) {
+            Paged(members, hasMore = false, totalElements = members.size.toLong())
+        } else {
+            members.pageOf(page, size) { it }
+        }
+    }
+
+    /** A book's read lists, for the detail page's ownership row. */
+    suspend fun readListsOfBook(bookId: String): List<ReadListDto> = withContext(Dispatchers.IO) {
+        val memberships = dao.readListBooksForBook(bookId)
+        if (memberships.isEmpty()) return@withContext emptyList()
+        val booksById = dao.allBooks().associateBy { it.bookId }
+        memberships.distinctBy { it.readListId }.mapNotNull { membership ->
+            dao.readList(membership.readListId)?.let { readList ->
+                readListDto(readList, entriesOf(readList.readListId, booksById), booksById)
+            }
+        }
+    }
+
+    /** Members of a collection in shelf order: an unordered collection is still browsable. */
+    private suspend fun membersOf(
+        collectionId: String,
+        rows: Map<String, LocalBrowse.SeriesRow>,
+    ): List<String> = dao.collectionSeriesFor(collectionId)
+        .sortedWith(compareBy({ rows[it.seriesId]?.series?.title.orEmpty() }, { it.seriesId }))
+        .map { it.seriesId }
+
+    /** Members of a read list in its own order (`<AlternateNumber>` / `<StoryArcNumber>`), then by volume. */
+    private suspend fun entriesOf(
+        readListId: String,
+        booksById: Map<String, LocalBookEntity>,
+    ): List<String> = dao.readListBooksFor(readListId)
+        .sortedWith(
+            compareBy(
+                { it.sortNumber },
+                { booksById[it.bookId]?.numberSort ?: 0f },
+                { it.bookId },
+            ),
+        )
+        .map { it.bookId }
+
+    private fun inScope(libraries: List<String?>, libraryIds: Collection<String>?): Boolean {
+        if (libraryIds.isNullOrEmpty()) return true
+        return libraries.any { it != null && it in libraryIds }
+    }
+
+    private fun collectionDto(
+        collection: LocalCollectionEntity,
+        members: List<String>,
+        rows: Map<String, LocalBrowse.SeriesRow>,
+    ): CollectionDto {
+        // A locally derived list has no thumbnail endpoint: its cover is the first member's, which
+        // the cover registry already knows as a file.
+        LocalCoverRegistry.put(
+            collection.collectionId,
+            members.firstNotNullOfOrNull { seriesId -> rows[seriesId]?.let(::seriesCover) },
+        )
+        return CollectionDto(
+            id = collection.collectionId,
+            name = collection.name,
+            ordered = collection.ordered,
+            seriesIds = members,
+            createdDate = iso(collection.createdAtMs),
+            lastModifiedDate = iso(collection.lastModifiedAtMs),
+        )
+    }
+
+    private fun readListDto(
+        readList: LocalReadListEntity,
+        members: List<String>,
+        booksById: Map<String, LocalBookEntity>,
+    ): ReadListDto {
+        LocalCoverRegistry.put(
+            readList.readListId,
+            members.firstNotNullOfOrNull { bookId ->
+                booksById[bookId]?.let { pages.existingCoverFile(bookId) }
+            },
+        )
+        return ReadListDto(
+            id = readList.readListId,
+            name = readList.name,
+            summary = readList.summary,
+            ordered = readList.ordered,
+            bookIds = members,
+            createdDate = iso(readList.createdAtMs),
+            lastModifiedDate = iso(readList.lastModifiedAtMs),
+        )
+    }
+
+    /** Series rows keyed by id, with their volumes — the shape a collection grid needs. */
+    private suspend fun seriesRowsById(): Map<String, LocalBrowse.SeriesRow> =
+        seriesRows().associateBy { it.series.seriesId }
+
 
     // ---- Home tab feeds (the same section names the server dashboard uses) ----
 

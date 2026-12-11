@@ -126,6 +126,9 @@ class DetailRepository @Inject constructor(
     }
 
     suspend fun collectionDetail(dtoId: String): CollectionDto? {
+        if (com.kmworks.kmreader.core.local.LocalIds.isCollection(dtoId)) {
+            return localCatalog.collection(dtoId)
+        }
         val api = sessionManager.clients.value?.collections ?: return null
         return api.getCollectionById(dtoId).awaitBody()
     }
@@ -138,6 +141,9 @@ class DetailRepository @Inject constructor(
         size: Int = 50,
         unpaged: Boolean = false,
     ): Paged<SeriesDto> {
+        if (com.kmworks.kmreader.core.local.LocalIds.isCollection(dtoId)) {
+            return localCatalog.collectionSeries(dtoId, page = page, size = size, unpaged = unpaged)
+        }
         val clients = sessionManager.clients.value ?: return Paged(emptyList(), hasMore = false)
         val api = LocalApiFactory.create(clients, CollectionSeriesApi::class.java)
         val body = api.getSeriesByCollectionId(
@@ -151,6 +157,9 @@ class DetailRepository @Inject constructor(
     }
 
     suspend fun readListDetail(dtoId: String): ReadListDto? {
+        if (com.kmworks.kmreader.core.local.LocalIds.isReadList(dtoId)) {
+            return localCatalog.readList(dtoId)
+        }
         val api = sessionManager.clients.value?.readlists ?: return null
         return api.getReadListById(dtoId).awaitBody()
     }
@@ -162,6 +171,9 @@ class DetailRepository @Inject constructor(
         size: Int = 50,
         unpaged: Boolean = false,
     ): Paged<BookDto> {
+        if (com.kmworks.kmreader.core.local.LocalIds.isReadList(dtoId)) {
+            return localCatalog.readListBooks(dtoId, page = page, size = size, unpaged = unpaged)
+        }
         val clients = sessionManager.clients.value ?: return Paged(emptyList(), hasMore = false)
         val api = LocalApiFactory.create(clients, ReadlistBooksApi::class.java)
         val body = api.getBooksByReadListId(
@@ -176,12 +188,18 @@ class DetailRepository @Inject constructor(
 
     /** Collections containing the series (empty on failure — ownership display must not block the detail). */
     suspend fun seriesCollections(dtoId: String): List<CollectionDto> {
+        if (com.kmworks.kmreader.core.local.LocalIds.isSeries(dtoId)) {
+            return localCatalog.collectionsOfSeries(dtoId)
+        }
         val api = sessionManager.clients.value?.series ?: return emptyList()
         return api.getCollectionsBySeriesId(dtoId).awaitBody().orEmpty()
     }
 
     /** Read lists containing the book (empty on failure — ownership display must not block the detail). */
     suspend fun bookReadLists(dtoId: String): List<ReadListDto> {
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
+            return localCatalog.readListsOfBook(dtoId)
+        }
         val api = sessionManager.clients.value?.books ?: return emptyList()
         return api.getReadListsByBookId(dtoId).awaitBody().orEmpty()
     }

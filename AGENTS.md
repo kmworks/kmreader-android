@@ -136,6 +136,17 @@ post-generation fixes in `core/api/build.gradle.kts`.
   `LocalImportManager.enqueueAll` (deduplicated against jobs still copying). While a Komga session is
   active it asks first — KMReader has no write API, so the file becomes a local book and the server is
   not touched. Never auto-switch instance after an import.
+- **Local collections and read lists are derived, and read-only**: `LocalLists.derive` maps ComicInfo
+  the way Komga's `ComicInfoProvider` does — `<SeriesGroup>` puts the *series* in a collection,
+  `<AlternateSeries>` + `<AlternateNumber>` and `<StoryArc>` + `<StoryArcNumber>` put the *book* in a
+  read list ordered by those numbers (paired by index, one number covering every arc, none meaning
+  declaration order). `LocalLibraryReconciler.rebuildLists` wipes and re-inserts the four list tables
+  from the book rows after a scan, an import or a delete, so a removed volume cannot linger in a
+  list; the ids come from the list's name (`LocalIds.collectionIdFor` / `readListIdFor`), so a rebuild
+  keeps them. Nothing edits a local list: the file is the source of truth, `ListRepository`'s writes
+  refuse, and the Lists tab renders with `ListsUiState.readOnly` (no menu, no pins, no create) while
+  the add-to-list sheet explains the rule instead of offering a tap that can only fail. A scope still
+  filters the lists by whether a member belongs to the selected libraries.
 - **Local reading stats are their own source**: `LocalCatalogReadingStats` reads `kmreader_local.db`
   only (zero network), keeps the library filter, and reports minutes read from
   `local_reading_progress.readingTimeSeconds` — which a server cannot. `LocalReadingStats` stays the

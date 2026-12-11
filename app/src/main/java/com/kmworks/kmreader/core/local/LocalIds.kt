@@ -17,13 +17,33 @@ import java.util.UUID
 object LocalIds {
     const val BOOK_PREFIX = "local-book-"
     const val SERIES_PREFIX = "local-series-"
+    const val COLLECTION_PREFIX = "local-collection-"
+    const val READ_LIST_PREFIX = "local-readlist-"
 
     fun isLocal(dtoId: String?): Boolean =
-        dtoId != null && (dtoId.startsWith(BOOK_PREFIX) || dtoId.startsWith(SERIES_PREFIX))
+        dtoId != null && (
+            dtoId.startsWith(BOOK_PREFIX) ||
+                dtoId.startsWith(SERIES_PREFIX) ||
+                dtoId.startsWith(COLLECTION_PREFIX) ||
+                dtoId.startsWith(READ_LIST_PREFIX)
+            )
 
     fun isBook(dtoId: String?): Boolean = dtoId != null && dtoId.startsWith(BOOK_PREFIX)
 
     fun isSeries(dtoId: String?): Boolean = dtoId != null && dtoId.startsWith(SERIES_PREFIX)
+
+    fun isCollection(dtoId: String?): Boolean = dtoId != null && dtoId.startsWith(COLLECTION_PREFIX)
+
+    fun isReadList(dtoId: String?): Boolean = dtoId != null && dtoId.startsWith(READ_LIST_PREFIX)
+
+    /**
+     * Id of a derived list. Komga keys an imported collection/read list on its *name*, not on the file
+     * that declared it, so two libraries naming the same group share one list; deriving the id from
+     * that same name keeps the list stable across rescans instead of re-creating it under a new id.
+     */
+    fun collectionIdFor(name: String): String = COLLECTION_PREFIX + shortHash(name)
+
+    fun readListIdFor(name: String): String = READ_LIST_PREFIX + shortHash(name)
 
     /** A fresh book id. Books are created by an import, so a random id is the identity of that file. */
     fun newBookId(): String = BOOK_PREFIX + UUID.randomUUID()
