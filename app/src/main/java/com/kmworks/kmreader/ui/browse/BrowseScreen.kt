@@ -236,13 +236,9 @@ fun BrowseScreen(
                 )
                 // Collections and read lists are server objects: On My Device has neither, so their
                 // chips would only lead to a permanently empty result page.
-                val scopes = remember(state.isLocal) {
-                    if (state.isLocal) {
-                        SearchScope.entries.filter { it != SearchScope.Collections && it != SearchScope.ReadLists }
-                    } else {
-                        SearchScope.entries.toList()
-                    }
-                }
+                // On My Device has collections and read lists too now, so the search tab offers
+                // every scope; hiding them made their results impossible to isolate.
+                val scopes = SearchScope.entries.toList()
                 // A scope restored by rememberSaveable from a server session must not leave the tab
                 // filtering on a chip that is no longer offered.
                 LaunchedEffect(state.isLocal) {
