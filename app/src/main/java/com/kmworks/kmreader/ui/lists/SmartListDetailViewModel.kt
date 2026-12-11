@@ -855,6 +855,40 @@ class SmartListDetailViewModel @Inject constructor(
         }
     }
 
+    // Single-row variants for the shared card menus. The batch operations take one-element id sets;
+    // analysis/refresh/share have no batch equivalent and go straight through the repositories.
+    fun analyzeBook(stableId: Int, onDone: (Boolean) -> Unit) {
+        val dtoId = detailRepository.bookDtoId(stableId) ?: return onDone(false)
+        viewModelScope.launch { onDone(actionRepository.analyzeBook(dtoId)) }
+    }
+
+    fun refreshBookMetadata(stableId: Int, onDone: (Boolean) -> Unit) {
+        val dtoId = detailRepository.bookDtoId(stableId) ?: return onDone(false)
+        viewModelScope.launch { onDone(actionRepository.refreshBookMetadata(dtoId)) }
+    }
+
+    fun analyzeSeries(stableId: Int, onDone: (Boolean) -> Unit) {
+        val dtoId = detailRepository.seriesDtoId(stableId) ?: return onDone(false)
+        viewModelScope.launch { onDone(actionRepository.analyzeSeries(dtoId)) }
+    }
+
+    fun refreshSeriesMetadata(stableId: Int, onDone: (Boolean) -> Unit) {
+        val dtoId = detailRepository.seriesDtoId(stableId) ?: return onDone(false)
+        viewModelScope.launch { onDone(actionRepository.refreshSeriesMetadata(dtoId)) }
+    }
+
+    fun bookWebUrl(stableId: Int): String? {
+        val clients = sessionManager.clients.value ?: return null
+        val dtoId = detailRepository.bookDtoId(stableId) ?: return null
+        return "${clients.baseUrl}/book/$dtoId"
+    }
+
+    fun seriesWebUrl(stableId: Int): String? {
+        val clients = sessionManager.clients.value ?: return null
+        val dtoId = detailRepository.seriesDtoId(stableId) ?: return null
+        return "${clients.baseUrl}/series/$dtoId"
+    }
+
     /** Delete the current smart list; on success the UI navigates back. */
     fun delete(onDeleted: () -> Unit) {
         val dtoId = loadedId?.let { smartListRepository.smartListDtoId(it) } ?: return

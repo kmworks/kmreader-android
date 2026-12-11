@@ -278,6 +278,12 @@ data class CardMenuCapabilities(
 ) {
     /** A local catalog belongs to the device's user: list membership needs no server role. */
     val canManageLists: Boolean get() = isAdmin || isLocal
+    /**
+     * Collection/read-list/smart-list entries are server objects: any signed-in user may rename or
+     * delete the ones they own (Komga does not require the admin role for that), while On My Device
+     * exposes them read-only. Tying these to [isAdmin] would erase the whole menu for regular users.
+     */
+    val canManageListEntries: Boolean get() = !isLocal
     /** Metadata editing works on the device's own files as well as with an admin server role. */
     val canEditMetadata: Boolean get() = isAdmin || isLocal
     /** Re-reading metadata is a local rescan on the device, a server refresh otherwise. */
@@ -408,10 +414,10 @@ fun listEntryCardMenuItems(
     pinned: Boolean,
     actions: ListEntryMenuActions,
 ): List<ContextMenuItem> {
-    val edit = actions.onEdit.takeIf { capabilities.canManageLists }
+    val edit = actions.onEdit.takeIf { capabilities.canManageListEntries }
     val cover = actions.onRefreshCover
     val share = actions.onShare.takeIf { !capabilities.isLocal }
-    val delete = actions.onDelete.takeIf { capabilities.canManageLists }
+    val delete = actions.onDelete.takeIf { capabilities.canManageListEntries }
     return when (kind) {
         ListEntryMenuKind.Collection -> collectionContextMenuItems(
             pinned = pinned,

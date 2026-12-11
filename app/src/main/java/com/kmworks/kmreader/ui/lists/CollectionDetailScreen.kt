@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.ui.lists
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -96,6 +97,11 @@ import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.CollectionDetail
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.BrowseFilterChipFlow
+import com.kmworks.kmreader.ui.components.CardMenuCapabilities
+import com.kmworks.kmreader.ui.components.ContextMenuSheet
+import com.kmworks.kmreader.ui.components.SeriesCardMenuActions
+import com.kmworks.kmreader.ui.components.seriesCardMenuItems
+import com.kmworks.kmreader.ui.util.shareText
 import com.kmworks.kmreader.ui.components.BrowseLayout
 import com.kmworks.kmreader.ui.components.deviceBrowseLayoutDefault
 import com.kmworks.kmreader.ui.components.rememberPersistentBrowseLayout
@@ -135,6 +141,12 @@ fun CollectionDetailScreen(
     // Real data: resolves the collection DTO and fetches its series; falls back to
     // sample data without a session/registration
     val state by viewModel.uiState.collectAsState()
+    // One capability set for every card menu on this page; the shared builders own the gating.
+    val cardCapabilities = CardMenuCapabilities(
+        isLocal = state.isLocal,
+        isAdmin = state.isAdmin,
+        komfAvailable = state.komfAvailable,
+    )
     val collections by viewModel.collections.collectAsState()
     val batchState by viewModel.batchState.collectAsState()
     val offline by viewModel.offline.collectAsState()
@@ -189,6 +201,8 @@ fun CollectionDetailScreen(
     var batchEditOpen by remember { mutableStateOf(false) }
     var batchDeleteOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    // Long-press on a member series uses the same card menu spec as every other tab.
+    var menuSeries by remember { mutableStateOf<Series?>(null) }
     var editOpen by remember { mutableStateOf(false) }
     var editSaving by remember { mutableStateOf(false) }
     var deleteConfirm by remember { mutableStateOf(false) }
@@ -207,6 +221,8 @@ fun CollectionDetailScreen(
     val komfMatchLabel = stringResource(R.string.komf_match)
     val removeFromCollectionLabel = stringResource(R.string.list_batch_remove_from_collection)
     val collectionSaveLabel = stringResource(R.string.collection_save)
+    val analyzeLabel = stringResource(R.string.menu_analyze)
+    val refreshMetadataLabel = stringResource(R.string.menu_refresh_metadata)
     val collectionDeleteLabel = stringResource(R.string.collection_delete)
     // The action name only arrives with the event, so the template is formatted at event time;
     // reading it via context is deliberate (stringResource cannot run in this deferred lambda).
@@ -507,6 +523,11 @@ fun CollectionDetailScreen(
                             reorder = memberReorder.takeIf { reordering },
                             onOpenSeries = onOpenSeries,
                             onToggleSelect = toggleSelected,
+                            onSeriesLongClick = if (selectionMode == null) {
+                                { menuSeries = it }
+                            } else {
+                                null
+                            },
                         )
                         if (state.loadingMore) {
                             Row(
@@ -561,6 +582,11 @@ fun CollectionDetailScreen(
                         reorder = memberReorder.takeIf { reordering },
                         onOpenSeries = onOpenSeries,
                         onToggleSelect = toggleSelected,
+                        onSeriesLongClick = if (selectionMode == null) {
+                            { menuSeries = it }
+                        } else {
+                            null
+                        },
                     )
                     if (state.loadingMore) {
                         Row(
@@ -581,6 +607,63 @@ fun CollectionDetailScreen(
         }
     }
 
+    menuSeries?.let { target ->
+        val ids = setOf(target.id)
+        ContextMenuSheet(
+            items = seriesCardMenuItems(
+                capabilities = cardCapabilities,
+                hasStarted = target.progress != null,
+                completed = target.unreadCount == 0,
+                actions = SeriesCardMenuActions(
+                    onMarkRead = {
+                        if (!viewModel.markSelectedSeries(ids, true) {}) {
+                            scope.launch { notifyFailure(markReadLabel) }
+                        }
+                    },
+                    onMarkUnread = {
+                        if (!viewModel.markSelectedSeries(ids, false) {}) {
+                            scope.launch { notifyFailure(markUnreadLabel) }
+                        }
+                    },
+                    onDownload = {
+                        if (!viewModel.downloadSelectedSeries(ids) {}) {
+                            scope.launch { notifyFailure(addToDownloadQueueLabel) }
+                        }
+                    },
+                    onAddToCollection = {
+                        selected = ids
+                        viewModel.ensureCollectionsLoaded()
+                        addToCollectionOpen = true
+                    },
+                    onEdit = {
+                        selected = ids
+                        batchEditOpen = true
+                    },
+                    onAnalyze = {
+                        viewModel.analyzeSeries(target.id) { ok ->
+                            if (!ok) scope.launch { notifyFailure(analyzeLabel) }
+                        }
+                    },
+                    onRefresh = {
+                        viewModel.refreshSeriesMetadata(target.id) { ok ->
+                            if (!ok) scope.launch { notifyFailure(refreshMetadataLabel) }
+                        }
+                    },
+                    onKomfMatch = {
+                        if (!viewModel.matchSelectedWithKomf(ids) {}) {
+                            scope.launch { notifyFailure(komfMatchLabel) }
+                        }
+                    },
+                    onShare = { viewModel.seriesWebUrl(target.id)?.let { shareText(context, it) } },
+                    onDelete = {
+                        selected = ids
+                        batchDeleteOpen = true
+                    },
+                ),
+            ),
+            onDismiss = { menuSeries = null },
+        )
+    }
     if (optionsOpen) {
         BrowseOptionsSheet(
             initialOptions = options,
@@ -850,6 +933,7 @@ private fun SeriesContent(
     reorder: MemberReorderState?,
     onOpenSeries: (Series) -> Unit,
     onToggleSelect: (Int) -> Unit,
+    onSeriesLongClick: ((Series) -> Unit)? = null,
 ) {
     if (loading && series.isEmpty()) {
         Box(
@@ -881,6 +965,7 @@ private fun SeriesContent(
                             reorder = reorder,
                             index = index,
                             ids = series.map { it.id },
+                            onLongClick = onSeriesLongClick?.let { menu -> { menu(item) } },
                         )
                     }
                 }
@@ -905,6 +990,7 @@ private fun SeriesContent(
                                     onClick = {
                                         if (selecting) onToggleSelect(item.id) else onOpenSeries(item)
                                     },
+                                    onLongClick = onSeriesLongClick?.let { menu -> { menu(item) } },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -921,6 +1007,7 @@ private fun SeriesContent(
 
 /** Series list row: small cover + title + subtitle; a selection circle leads the row
  *  while selecting. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SeriesListRow(
     series: Series,
@@ -929,6 +1016,7 @@ private fun SeriesListRow(
     reorder: MemberReorderState? = null,
     index: Int = 0,
     ids: List<Int> = emptyList(),
+    onLongClick: (() -> Unit)? = null,
 ) {
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
     var rowTopInWindow by remember { mutableFloatStateOf(0f) }
@@ -955,7 +1043,7 @@ private fun SeriesListRow(
                 rowHeightPx = it.size.height.toFloat()
                 rowTopInWindow = it.positionInWindow().y
             }
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
