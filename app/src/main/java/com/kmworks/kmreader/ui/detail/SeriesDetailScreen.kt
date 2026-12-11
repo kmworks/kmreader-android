@@ -528,7 +528,7 @@ fun SeriesDetailScreen(
                                 )
                             }
                             // Edit/analyze/refresh/delete: admin-gated (mirrors iOS current.isAdmin)
-                            if (state.isAdmin) {
+                            if (state.isAdmin || state.isLocal) {
                                 AppMenuItem(
                                     text = stringResource(R.string.menu_edit_metadata),
                                     leadingIcon = {
@@ -539,6 +539,8 @@ fun SeriesDetailScreen(
                                         showEditSheet = true
                                     },
                                 )
+                            }
+                            if (state.isAdmin) {
                                 AppMenuItem(
                                     text = stringResource(R.string.book_analyze),
                                     leadingIcon = {
@@ -1056,7 +1058,7 @@ fun SeriesDetailScreen(
                 } else {
                     null
                 },
-                onEdit = if (state.isAdmin) ({ editBook = target }) else null,
+                onEdit = if (state.isAdmin || state.isLocal) ({ editBook = target }) else null,
                 onAnalyze = if (state.isAdmin) {
                     {
                         viewModel.analyzeBook(target.id) { ok ->

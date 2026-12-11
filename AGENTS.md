@@ -178,6 +178,13 @@ post-generation fixes in `core/api/build.gradle.kts`.
   until release, then one write commits the full membership (`ActionRepository.reorderCollectionSeries`
   / `reorderReadListBooks`). Locally that renumbers `sortNumber`, marks the moved members `USER` and
   the collection `ordered`, which is exactly why a later derivation keeps the manual sequence.
+- **Local metadata is editable, and the edit outranks the file**: `local_books.metadataEdited` /
+  `local_series.metadataEdited` (schema v5) mark a row whose metadata the user changed on device.
+  `LocalLibraryReconciler.updateBookMetadata` rewrites `metadataJson` plus the searchable index, and
+  `updateSeriesMetadata` merges a patch into the previous override (`LocalSeriesMetadata.plus`), so an
+  untouched field is never cleared. A linked-folder rescan preserves those rows' metadata/title/number
+  (`LocalLinkedLibraryManager`), and a series rebuild carries the flag. The file itself is never
+  modified — the catalog row is the metadata, exactly like a linked original.
 - **Local Mode hardening**: `LocalStorageBudget` pre-flights a managed import (source size + headroom)
   and treats `ENOSPC` as final rather than retryable; `CoverMissCache` remembers "this book has no
   cover" for ten minutes so a shelf does not re-decode the same failure on every pass;

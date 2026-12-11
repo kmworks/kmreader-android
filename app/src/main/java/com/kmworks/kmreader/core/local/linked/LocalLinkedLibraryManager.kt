@@ -560,7 +560,23 @@ class LocalLinkedLibraryManager @Inject constructor(
             fullHash = hash,
             metadataParserVersion = PARSER_VERSION,
         )
-        reconciler.commitLinkedBook(book, file, metadataIndex(bookId, metadata, declaredSeries))
+        // A metadata edit made on device outranks the file: a rescan refreshes page counts, hashes
+        // and formats, but never reverts what the user wrote (nor the searchable index built from it).
+        val edited = dao.book(bookId)?.takeIf { it.metadataEdited }
+        val commitBook = if (edited != null) {
+            book.copy(
+                title = edited.title,
+                number = edited.number,
+                numberSort = edited.numberSort,
+                metadataJson = edited.metadataJson,
+                metadataEdited = true,
+            )
+        } else {
+            book
+        }
+        val indexMetadata = edited?.let { LocalMetadataCodec.decode(it.metadataJson) } ?: metadata
+        val indexSeries = edited?.let { LocalMetadataCodec.decode(it.metadataJson).seriesTitle } ?: declaredSeries
+        reconciler.commitLinkedBook(commitBook, file, metadataIndex(bookId, indexMetadata, indexSeries))
         // Only a folder-derived series gets a source row: an EPUB that declares its own series is
         // owned by its metadata, and a one-shot has no folder to remember.
         if (seriesKey != null && seriesTitle != null && resolvedSeries == seriesTitle) {

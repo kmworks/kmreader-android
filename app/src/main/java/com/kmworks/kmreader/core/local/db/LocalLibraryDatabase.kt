@@ -41,7 +41,7 @@ import androidx.room.RoomDatabase
         LocalReadListEntity::class,
         LocalReadListBookEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class LocalLibraryDatabase : RoomDatabase() {

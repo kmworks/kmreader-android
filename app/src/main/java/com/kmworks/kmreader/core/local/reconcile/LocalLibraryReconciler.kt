@@ -13,12 +13,14 @@ import com.kmworks.kmreader.core.local.db.LocalLibraryDatabase
 import com.kmworks.kmreader.core.local.db.LocalListOrigin
 import com.kmworks.kmreader.core.local.db.LocalListSourceKind
 import com.kmworks.kmreader.core.local.db.LocalMetadataIndexEntity
+import com.kmworks.kmreader.core.local.importer.LocalBookMetadata
+import com.kmworks.kmreader.core.local.importer.LocalMetadataCodec
+import com.kmworks.kmreader.core.local.importer.LocalSeriesMetadata
 import com.kmworks.kmreader.core.local.db.LocalReadListBookEntity
 import com.kmworks.kmreader.core.local.db.LocalReadListEntity
 import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
 import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceEntity
-import com.kmworks.kmreader.core.local.importer.LocalMetadataCodec
 import com.kmworks.kmreader.core.local.storage.LocalStorageLayout
 import java.io.File
 import javax.inject.Inject
@@ -55,6 +57,7 @@ interface LocalCatalogStore {
     suspend fun upsertFile(file: LocalBookFileEntity)
     suspend fun upsertSeries(series: LocalSeriesEntity)
     suspend fun upsertMetadata(entries: List<LocalMetadataIndexEntity>)
+    suspend fun deleteBookMetadata(bookId: String)
     suspend fun deleteBookCascade(bookId: String)
     suspend fun deleteSeriesRow(seriesId: String)
     suspend fun deleteSeriesForLibrary(libraryId: String)
@@ -131,6 +134,7 @@ class RoomLocalCatalogStore @Inject constructor(
     override suspend fun upsertFile(file: LocalBookFileEntity) = dao.upsertFile(file)
     override suspend fun upsertSeries(series: LocalSeriesEntity) = dao.upsertSeries(series)
     override suspend fun upsertMetadata(entries: List<LocalMetadataIndexEntity>) = dao.upsertMetadata(entries)
+    override suspend fun deleteBookMetadata(bookId: String) = dao.deleteBookMetadata(bookId)
     override suspend fun deleteBookCascade(bookId: String) = dao.deleteBookCascade(bookId)
     override suspend fun deleteSeriesRow(seriesId: String) = dao.deleteSeriesRow(seriesId)
     override suspend fun deleteSeriesForLibrary(libraryId: String) = dao.deleteSeriesForLibrary(libraryId)
@@ -325,6 +329,8 @@ class LocalLibraryReconciler @Inject constructor(
                         lastModifiedAtMs = now,
                         metadataJson = previous?.metadataJson ?: "{}",
                         metadataParserVersion = previous?.metadataParserVersion ?: 0,
+                        // The series' own metadata edit survives every reconciliation, like the title.
+                        metadataEdited = previous?.metadataEdited ?: false,
                     ),
                 )
             }
@@ -664,6 +670,67 @@ class LocalLibraryReconciler @Inject constructor(
             catalog.upsertReadList(header.copy(ordered = true, lastModifiedAtMs = now))
         }
         true
+    }
+
+    /**
+     * Apply a user's metadata edit to a book. The row is marked [LocalBookEntity.metadataEdited], which
+     * is what stops the next scan from putting the file's values back. Only the catalog is written:
+     * a local book's file is never modified (same rule as a linked original).
+     */
+    suspend fun updateBookMetadata(bookId: String, metadata: LocalBookMetadata): Boolean = exclusive {
+        val book = catalog.book(bookId) ?: return@exclusive false
+        val now = System.currentTimeMillis()
+        catalog.transaction {
+            catalog.upsertBook(
+                book.copy(
+                    title = metadata.title.ifBlank { metadata.seriesTitle }.ifBlank { book.title },
+                    number = metadata.number.ifBlank { book.number },
+                    numberSort = metadata.number.toFloatOrNull() ?: book.numberSort,
+                    metadataJson = LocalMetadataCodec.encode(metadata),
+                    metadataEdited = true,
+                    lastModifiedAtMs = now,
+                ),
+            )
+            // Replace the searchable projection too, so filters see the edited values, not the file's.
+            catalog.deleteBookMetadata(bookId)
+            catalog.upsertMetadata(metadataIndexFor(bookId, metadata))
+        }
+        true
+    }
+
+    /** Apply a user's series-level metadata edit; null fields in [metadata] keep the derived value. */
+    suspend fun updateSeriesMetadata(seriesId: String, metadata: LocalSeriesMetadata): Boolean = exclusive {
+        val series = catalog.series(seriesId) ?: return@exclusive false
+        // Merge here, so every caller gets the same patch semantics: a field the edit did not touch
+        // keeps the previous override instead of being silently cleared.
+        val base = if (series.metadataEdited) {
+            LocalMetadataCodec.decodeSeries(series.metadataJson)
+        } else {
+            LocalSeriesMetadata()
+        }
+        val merged = base + metadata
+        catalog.upsertSeries(
+            series.copy(
+                title = merged.title?.takeIf { it.isNotBlank() } ?: series.title,
+                metadataJson = LocalMetadataCodec.encodeSeries(merged),
+                metadataEdited = true,
+                lastModifiedAtMs = System.currentTimeMillis(),
+            ),
+        )
+        true
+    }
+
+    private fun metadataIndexFor(bookId: String, metadata: LocalBookMetadata): List<LocalMetadataIndexEntity> {
+        fun entry(kind: String, value: String): LocalMetadataIndexEntity? =
+            value.trim().takeIf { it.isNotEmpty() }?.let {
+                LocalMetadataIndexEntity(bookId = bookId, kind = kind, value = it, normalizedValue = it.lowercase())
+            }
+        return buildList {
+            entry("title", metadata.title)?.let(::add)
+            entry("series", metadata.seriesTitle)?.let(::add)
+            metadata.writers.forEach { writer -> entry("author", writer)?.let(::add) }
+            metadata.genres.forEach { genre -> entry("tag", genre)?.let(::add) }
+        }
     }
 
     /** Append members in the order given, after everything already in the list. Returns how many were added. */

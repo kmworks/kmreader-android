@@ -66,6 +66,8 @@ data class LocalSeriesEntity(
     val lastModifiedAtMs: Long,
     val metadataJson: String = "{}",
     val metadataParserVersion: Int = 0,
+    /** The user edited this metadata on device: a rescan must not overwrite it with the file's. */
+    val metadataEdited: Boolean = false,
 )
 
 @Entity(
@@ -95,6 +97,8 @@ data class LocalBookEntity(
     val lastModifiedAtMs: Long,
     val metadataJson: String = "{}",
     val metadataParserVersion: Int = 0,
+    /** The user edited this metadata on device: a rescan must not overwrite it with the file's. */
+    val metadataEdited: Boolean = false,
 )
 
 /**
