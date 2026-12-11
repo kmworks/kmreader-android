@@ -759,30 +759,28 @@ class ReadListDetailViewModel @Inject constructor(
      * so a list longer than one page never loses the members it has not paged in yet. The write is one
      * read-modify-write (a local renumber, or a single PATCH), not one request per moved row.
      */
-    fun reorderBooks(orderedStableIds: List<Int>) {
+    fun reorderBooks(orderedStableIds: List<Int>, originalStableIds: List<Int> = orderedStableIds) {
         val dtoId = currentDtoId ?: return
         if (!_uiState.value.canManageMembers) return
         val full = _uiState.value.bookDtoIds
         val dtoByStable = full.associateBy { StableIds.book(it) }
-        val visible = _uiState.value.books.orEmpty().map { it.id }
-        val reordered = when {
-            // Every member is on screen: the drag already produced the complete new membership.
-            orderedStableIds.size == full.size -> orderedStableIds.mapNotNull { dtoByStable[it] }
-            // Only the loaded window moved: fill its slots in the full membership with the new
-            // sequence, so a list longer than one page keeps the members it never paged in.
-            visible.size == orderedStableIds.size -> {
-                val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
-                if (moved.size != visible.size) return
-                full.toMutableList().also { result ->
-                    visible.forEachIndexed { slot, stableId ->
-                        val index = result.indexOfFirst { StableIds.book(it) == stableId }
-                        if (index >= 0) result[index] = moved[slot]
-                    }
-                }
-            }
-            else -> return
+        val moved = orderedStableIds.mapNotNull { dtoByStable[it] }
+        if (moved.size != orderedStableIds.size) {
+            // A silent no-op here is exactly "release snaps back with no explanation": say why.
+            com.kmworks.kmreader.core.logging.AppLog.w(
+                "Lists",
+                "reorder aborted: ${orderedStableIds.size - moved.size} member ids not in the DTO membership",
+            )
+            return
         }
-        if (reordered.size != full.size || reordered == full) return
+        // The dragged rows move within the membership: the slots they occupied before the drag are
+        // filled with their new sequence, so a paged or filtered view reorders the whole list too.
+        val reordered = full.toMutableList()
+        originalStableIds.forEachIndexed { slot, stableId ->
+            val index = reordered.indexOfFirst { StableIds.book(it) == stableId }
+            if (index >= 0) reordered[index] = moved[slot]
+        }
+        if (reordered == full) return
         // Optimistic: the release must not snap the rows back while the write is in flight. A failed
         // write restores the real order with a reload instead of leaving a phantom sequence behind.
         val rows = _uiState.value.books.orEmpty().associateBy { it.id }

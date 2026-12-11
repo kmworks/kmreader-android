@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,6 +80,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import com.kmworks.kmreader.ui.components.BookGridCard
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -190,7 +192,7 @@ fun ReadListDetailScreen(
     val reorderScope = rememberCoroutineScope()
     val memberReorder = remember {
         MemberReorderState(
-            onCommit = { ids -> viewModel.reorderBooks(ids) },
+            onCommit = { original, reordered -> viewModel.reorderBooks(reordered, original) },
             scope = reorderScope,
             onAutoScroll = { delta -> activeScrollState?.dispatchRawDelta(delta) },
         )
@@ -1161,11 +1163,25 @@ private fun ReadListBookRow(
 ) {
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
     var rowTopInWindow by remember { mutableFloatStateOf(0f) }
+    // When a swap moves this row to another slot, slide it there instead of teleporting it.
+    val displacement = remember { Animatable(0f) }
+    var previousIndex by remember { mutableIntStateOf(index) }
+    LaunchedEffect(index) {
+        if (previousIndex != index) {
+            if (reorder?.dragging == true && rowHeightPx > 0f) {
+                displacement.snapTo((previousIndex - index) * rowHeightPx)
+                displacement.animateTo(0f, tween(durationMillis = 160, easing = FastOutSlowInEasing))
+            } else {
+                displacement.snapTo(0f)
+            }
+            previousIndex = index
+        }
+    }
     val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .memberDragged(reorder?.draggingId == book.id, reorder?.displayOffsetY ?: 0f)
+            .memberDragged(reorder?.draggingId == book.id, reorder?.displayOffsetY ?: 0f, displacement.value)
             .onGloballyPositioned {
                 rowHeightPx = it.size.height.toFloat()
                 rowTopInWindow = it.positionInWindow().y

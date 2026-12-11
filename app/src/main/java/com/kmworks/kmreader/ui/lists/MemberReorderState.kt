@@ -26,10 +26,11 @@ import kotlinx.coroutines.launch
  * Pass `dragging = false` for every other row — they keep their ordinary look.
  */
 @Composable
-internal fun Modifier.memberDragged(dragging: Boolean, offsetY: Float): Modifier = this
+internal fun Modifier.memberDragged(dragging: Boolean, offsetY: Float, displacementY: Float = 0f): Modifier = this
     .zIndex(if (dragging) 1f else 0f)
     .graphicsLayer {
-        translationY = if (dragging) offsetY else 0f
+        // The dragged row follows the finger; its neighbours slide into their new slots.
+        translationY = (if (dragging) offsetY else 0f) + displacementY
         val scale = if (dragging) 1.03f else 1f
         scaleX = scale
         scaleY = scale
@@ -54,7 +55,8 @@ private const val AUTO_SCROLL_PX_PER_TICK = 24f
  * order is committed exactly once, and only if it actually changed.
  */
 internal class MemberReorderState(
-    private val onCommit: (List<Int>) -> Unit,
+    /** [initial] is the visible order before the drag, [current] the order to commit. */
+    private val onCommit: (initial: List<Int>, current: List<Int>) -> Unit,
     private val scope: CoroutineScope? = null,
     /** Scroll the member list by this many pixels while a drag is held at an edge. */
     private val onAutoScroll: (Float) -> Unit = {},
@@ -204,7 +206,7 @@ internal class MemberReorderState(
     fun end() {
         autoScrollJob?.cancel()
         autoScrollJob = null
-        if (dragging && current != initial) onCommit(current)
+        if (dragging && current != initial) onCommit(initial, current)
         settling = dragging
         dragging = false
         edgeDirection = 0

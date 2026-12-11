@@ -6,7 +6,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.data.ContentChangeBus
+import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.LibraryRepository
+import com.kmworks.kmreader.core.data.ListRepository
 import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.libraryChanges
 import com.kmworks.kmreader.core.local.session.ActiveSession
@@ -27,6 +29,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -115,6 +118,7 @@ class BrowseViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val searchRepository: SearchRepository,
     private val libraryRepository: LibraryRepository,
+    private val listRepository: ListRepository,
     private val appSettings: AppSettingsStore,
     sessionManager: SessionManager,
     private val contentChangeBus: ContentChangeBus,
@@ -254,6 +258,76 @@ class BrowseViewModel @Inject constructor(
     fun resetBrowseOptions() {
         seriesBrowseOptions.value = defaultSearchOptions(BrowseContentType.Series)
         booksBrowseOptions.value = defaultSearchOptions(BrowseContentType.Books)
+    }
+
+    private fun refreshSearch() {
+        val request = currentRequest ?: return
+        viewModelScope.launch { performSearch(request) }
+    }
+
+    /** Pin/unpin a collection or read list straight from a search result's long-press menu. */
+    fun togglePinned(scope: SearchScope, entry: SampleData.ListEntry) {
+        viewModelScope.launch {
+            when (scope) {
+                SearchScope.Collections -> DetailIdRegistry.collectionDtoId(entry.id)?.let { dtoId ->
+                    val current = appSettings.pinnedCollectionIds.first()
+                    appSettings.setPinnedCollectionIds(if (dtoId in current) current - dtoId else current + dtoId)
+                }
+                SearchScope.ReadLists -> DetailIdRegistry.readListDtoId(entry.id)?.let { dtoId ->
+                    val current = appSettings.pinnedReadListIds.first()
+                    appSettings.setPinnedReadListIds(if (dtoId in current) current - dtoId else current + dtoId)
+                }
+                else -> Unit
+            }
+            // The pin lives in the per-instance settings, not on the server: repaint it in place.
+            _state.update { st ->
+                when (scope) {
+                    SearchScope.Collections -> st.copy(collections = st.collections.map {
+                        if (it.id == entry.id) it.copy(pinned = !it.pinned) else it
+                    })
+                    SearchScope.ReadLists -> st.copy(readLists = st.readLists.map {
+                        if (it.id == entry.id) it.copy(pinned = !it.pinned) else it
+                    })
+                    else -> st
+                }
+            }
+        }
+    }
+
+    fun saveCollection(entry: SampleData.ListEntry, name: String, ordered: Boolean, onDone: (Boolean) -> Unit) {
+        val dtoId = DetailIdRegistry.collectionDtoId(entry.id) ?: return onDone(false)
+        viewModelScope.launch {
+            val ok = listRepository.updateCollection(dtoId, name, ordered)
+            if (ok) refreshSearch()
+            onDone(ok)
+        }
+    }
+
+    fun saveReadList(entry: SampleData.ListEntry, name: String, summary: String, ordered: Boolean, onDone: (Boolean) -> Unit) {
+        val dtoId = DetailIdRegistry.readListDtoId(entry.id) ?: return onDone(false)
+        viewModelScope.launch {
+            val ok = listRepository.updateReadList(dtoId, name, summary, ordered)
+            if (ok) refreshSearch()
+            onDone(ok)
+        }
+    }
+
+    fun deleteCollection(entry: SampleData.ListEntry, onDone: (Boolean) -> Unit) {
+        val dtoId = DetailIdRegistry.collectionDtoId(entry.id) ?: return onDone(false)
+        viewModelScope.launch {
+            val ok = listRepository.deleteCollection(dtoId)
+            if (ok) refreshSearch()
+            onDone(ok)
+        }
+    }
+
+    fun deleteReadList(entry: SampleData.ListEntry, onDone: (Boolean) -> Unit) {
+        val dtoId = DetailIdRegistry.readListDtoId(entry.id) ?: return onDone(false)
+        viewModelScope.launch {
+            val ok = listRepository.deleteReadList(dtoId)
+            if (ok) refreshSearch()
+            onDone(ok)
+        }
     }
 
     /** Library scope switch (pinned/all/library:{id}, persisted; mirrors iOS @AppStorage("searchBrowseScope")). */

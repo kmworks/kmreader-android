@@ -898,7 +898,8 @@ fun LibraryScreen(
                 downloaded = false,
                 onMarkRead = { viewModel.markSeriesRead(series, true) },
                 onMarkUnread = { viewModel.markSeriesRead(series, false) },
-                onDownload = { viewModel.downloadSeries(series.id) },
+                // Downloads are a server capability: On My Device already holds every file.
+                onDownload = if (state.isLocal) null else ({ viewModel.downloadSeries(series.id) }),
                 // A local catalog is the user's own: list membership needs no server role.
                 onAddToCollection = if (state.isAdmin || state.isLocal) {
                     {
