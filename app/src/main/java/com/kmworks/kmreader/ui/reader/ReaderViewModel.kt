@@ -454,11 +454,8 @@ class ReaderViewModel @Inject constructor(
     fun pageImageUrl(pageNumber: Int): String? {
         val dtoId = _uiState.value.bookDtoId ?: return null
         localPageVersion.intValue
-        localPageFiles[pageNumber]?.let { return it.toURI().toString() }
-        archivePages[pageNumber]?.let { return it.toURI().toString() }
-        pdfPages[pageNumber]?.let { return it.toURI().toString() }
+        localPageFile(pageNumber)?.let { return it.toURI().toString() }
         if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
-            localPages[pageNumber]?.let { return it.toURI().toString() }
             requestLocalPage(dtoId, pageNumber)
             // No server stands behind a local page: until the extraction lands the cell shows its
             // placeholder, and the version bump recomposes it onto the file.
@@ -484,9 +481,30 @@ class ReaderViewModel @Inject constructor(
     fun pageShareUrl(pageNumber: Int): String? =
         _uiState.value.bookDtoId?.let { readerRepository.pageUrl(it, pageNumber) }
 
-    /** Page thumbnail URL (for the thumbnail strip). */
-    fun pageThumbnailUrl(pageNumber: Int): String? =
-        _uiState.value.bookDtoId?.let { readerRepository.pageThumbnailUrl(it, pageNumber) }
+    /** Local file that already stands in for this page, in the same precedence as [pageImageUrl]. */
+    private fun localPageFile(pageNumber: Int): java.io.File? =
+        localPageFiles[pageNumber]
+            ?: archivePages[pageNumber]
+            ?: pdfPages[pageNumber]
+            ?: localPages[pageNumber]
+
+    /**
+     * Preview model for the page-jump strip: a 300px server thumbnail, or the extracted local page
+     * file (the sheet decodes it at a bounded size). On My Device has no thumbnail endpoint, but it
+     * does have the same per-page file provider as the reader itself; a page that is not derived yet
+     * goes through [probePage], whose semaphore and extraction de-duplication bound how many
+     * derivations a fast scroll over the strip can start. [localPageVersion] then repaints the card.
+     */
+    fun pageThumbnailModel(pageNumber: Int): Any? {
+        val dtoId = _uiState.value.bookDtoId ?: return null
+        localPageVersion.intValue
+        localPageFile(pageNumber)?.let { return it.toURI().toString() }
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
+            probePage(pageNumber)
+            return null
+        }
+        return readerRepository.pageThumbnailUrl(dtoId, pageNumber)
+    }
 
     /**
      * First page of a neighbouring book: the end page and the continuation gesture open one of them
@@ -625,15 +643,22 @@ class ReaderViewModel @Inject constructor(
         val dtoId = state.bookDtoId ?: return
         val pageCount = state.pages.size
         if (pageCount <= 0 || currentPage <= 0) return
-        if (currentPage == lastReportedPage) return
-        if (sessionStartPage == null) sessionStartPage = currentPage
         val completed = currentPage >= pageCount
+        val progress = (currentPage.toFloat() / pageCount).coerceIn(0f, 1f)
+        if (currentPage == lastReportedPage) {
+            // The write already happened on the last settled page, but On My Device has no SSE echo
+            // and per-page reports are deliberately silent: without this announcement the shelves
+            // only catch up on a manual pull-to-refresh. The bus defers it while the reader is open
+            // and folds progress changes, so this stays one event for the whole session.
+            actionRepository.announceBookProgress(dtoId, completed, progress)
+            return
+        }
+        if (sessionStartPage == null) sessionStartPage = currentPage
         // The exit flush is gated like every other report: a session that never crossed the threshold must not
         // turn an unread (or finished) book into an in-progress one just because the reader was opened.
         if (!admitsRecording(currentPage, completed, pageCount)) return
         hasRecordedProgress = true
         lastReportedPage = currentPage
-        val progress = (currentPage.toFloat() / pageCount).coerceIn(0f, 1f)
         appScope.launch {
             runCatching { actionRepository.updateBookReadProgress(dtoId, currentPage, completed) }
                 .onSuccess { ok ->

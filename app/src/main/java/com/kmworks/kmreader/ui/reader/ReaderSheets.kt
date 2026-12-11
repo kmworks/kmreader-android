@@ -59,6 +59,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -68,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.annotation.StringRes
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.size.Scale
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
 import com.kmworks.kmreader.ui.components.AppMenuItem
@@ -624,6 +627,13 @@ private val PageJumpMinPreviewHeight = 120.dp
 private val PageJumpMaxPreviewHeight = 340.dp
 
 /**
+ * Decode bound for a page-jump preview. On My Device has no 300px thumbnail endpoint, so the model
+ * may be a full page file (a derived PDF page is 1600px): without an explicit request size the
+ * strip would decode several of those bitmaps at source size while snapping between cards.
+ */
+private const val PageJumpThumbnailSize = 480
+
+/**
  * Go to Page (mirrors the original PageJumpSheetView: horizontally snapping large thumbnail cards + slider + jump button):
  * - cards scroll horizontally and snap to center (iOS scrollTargetBehavior(.viewAligned)); the centered item is the target page;
  * - the selected card has scale 1.0 + border + deep shadow, unselected 0.9 (iOS PageJumpPreviewCard);
@@ -647,6 +657,7 @@ fun ReaderPageJumpSheet(
 ) {
     var target by remember { mutableIntStateOf(currentPage) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     AppModalDialog(onDismissRequest = onDismiss) {
         BoxWithConstraints {
             // Card width = panel width * 0.72 (mirrors iOS PageJumpPreviewCard.widthRatio)
@@ -745,7 +756,13 @@ fun ReaderPageJumpSheet(
                                         val thumb = pageThumbnailModel(pageNumber)
                                         if (thumb != null && imageLoader != null) {
                                             AsyncImage(
-                                                model = thumb,
+                                                model = remember(thumb) {
+                                                    ImageRequest.Builder(context)
+                                                        .data(thumb)
+                                                        .size(PageJumpThumbnailSize, PageJumpThumbnailSize)
+                                                        .scale(Scale.FIT)
+                                                        .build()
+                                                },
                                                 contentDescription = stringResource(R.string.common_page_number, pageNumber),
                                                 imageLoader = imageLoader,
                                                 contentScale = ContentScale.Fit,

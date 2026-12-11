@@ -1705,7 +1705,7 @@ fun ReaderScreen(
             pageCount = pageCount,
             imageLoader = imageLoader,
             isRtl = directionNow == ReadingDirection.Rtl,
-            pageThumbnailModel = viewModel::pageThumbnailUrl,
+            pageThumbnailModel = viewModel::pageThumbnailModel,
             onJump = {
                 page = it.coerceIn(1, pageCount)
                 showPageJump = false
