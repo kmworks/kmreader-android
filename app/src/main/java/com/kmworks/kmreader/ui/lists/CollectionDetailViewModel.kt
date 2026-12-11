@@ -4,7 +4,7 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
-import com.kmworks.kmreader.data.SortListOrder
+import com.kmworks.kmreader.data.listOrderTokenFor
 import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.data.defaultListOrderOptions
 import com.kmworks.kmreader.data.listOrderSortFields
@@ -143,13 +143,7 @@ class CollectionDetailViewModel @Inject constructor(
                     page = page,
                     size = size,
                     extraConditions = listOf(leafCondition("collectionId", "is", dtoId)),
-                    // With Ordered on and no user-chosen sort, ask for the collection's own sequence:
-                    // the default title sort would otherwise undo a drag on every reload.
-                    sortOverride = if (_options.value.sortField == SortListOrder) {
-                        emptyList()
-                    } else {
-                        null
-                    },
+                    sortOverride = null,
                 )
             }
         },
@@ -330,11 +324,7 @@ class CollectionDetailViewModel @Inject constructor(
                 val collection = detailRepository.collectionDetail(dtoId)
                 if (collection != null) {
                     if (contentId != stableId) {
-                        _options.value = if (collection.ordered) {
-                            defaultListOrderOptions(BrowseContentType.Series)
-                        } else {
-                            defaultBrowseOptions(BrowseContentType.Series)
-                        }
+                        _options.value = defaultListOrderOptions(BrowseContentType.Series)
                     }
                 }
                 if (collection == null) {
@@ -350,17 +340,12 @@ class CollectionDetailViewModel @Inject constructor(
                     collection.seriesIds
                 }
                 registerMembers(memberIds)
-                val orderedSeries = if (_options.value.sortField == SortListOrder) {
-                    series.inListOrder(memberIds, { it.id }, StableIds::series)
-                } else {
-                    series
-                }
                 _uiState.update {
                     it.copy(
                         loading = false,
                         name = collection.name,
                         ordered = collection.ordered,
-                        series = orderedSeries,
+                        series = series,
                         seriesDtoIds = memberIds,
                         hasMore = seriesFeed.hasMore,
                         heroThumbnail = detailRepository.collectionThumbnailUrl(dtoId),

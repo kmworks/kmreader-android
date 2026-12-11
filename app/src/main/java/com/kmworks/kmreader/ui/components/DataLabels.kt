@@ -9,7 +9,7 @@ import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.Creator
 import com.kmworks.kmreader.data.Series
-import com.kmworks.kmreader.data.SortListOrder
+import com.kmworks.kmreader.data.listOrderTokenFor
 import com.kmworks.kmreader.data.SortRelevance
 
 /**
@@ -114,7 +114,7 @@ fun seriesSortFieldLabel(field: String): String = when (field) {
 /** Sort-field label of [contentType] (the series and book vocabularies share almost no tokens). */
 @Composable
 fun browseSortFieldLabel(field: String, contentType: BrowseContentType): String =
-    if (field == SortListOrder) {
+    if (field == listOrderTokenFor(contentType)) {
         stringResource(R.string.lists_sort_list_order)
     } else if (field == SortRelevance) {
         stringResource(R.string.sort_relevance)

@@ -12,7 +12,9 @@ import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.SampleData
 import com.kmworks.kmreader.data.Series
-import com.kmworks.kmreader.data.SortListOrder
+import com.kmworks.kmreader.data.SortCollectionOrder
+import com.kmworks.kmreader.data.SortReadListOrder
+import com.kmworks.kmreader.data.listOrderTokenFor
 import com.kmworks.kmreader.data.SortRelevance
 import com.kmworks.kmreader.data.TriState
 import javax.inject.Inject
@@ -380,7 +382,7 @@ class SearchRepository @Inject constructor(
                     page = page,
                     size = size,
                     unpaged = unpaged == true,
-                    options = options.takeUnless { it.sortField == SortListOrder },
+                    options = options,
                 ).toUiSeriesPage()
             }
             return localCatalog.seriesPage(page, size, options, libraryIds = libraryIds).toUiSeriesPage()
@@ -418,7 +420,7 @@ class SearchRepository @Inject constructor(
                     page = page,
                     size = size,
                     unpaged = unpaged == true,
-                    options = options.takeUnless { it.sortField == SortListOrder },
+                    options = options,
                 ).toUiBookPage()
             }
             // The series detail asks for every volume at once (unpaged): a local page cut at the default
@@ -593,6 +595,7 @@ class SearchRepository @Inject constructor(
     private fun bookSort(options: BrowseOptions): List<String> {
         val direction = if (options.sortAscending) "asc" else "desc"
         val field = when (options.sortField) {
+            SortReadListOrder -> "readList.number"
             "series", "number" -> "series"
             "metadata.title", "title" -> "metadata.title"
             "createdDate", "created", "added_date" -> "createdDate"
@@ -619,6 +622,7 @@ class SearchRepository @Inject constructor(
     private fun seriesSort(options: BrowseOptions): List<String> {
         val direction = if (options.sortAscending) "asc" else "desc"
         val field = when (options.sortField) {
+            SortCollectionOrder -> "collection.number"
             "metadata.titleSort", "titleSort", "title", "number" -> "metadata.titleSort"
             "metadata.title" -> "metadata.title"
             "name" -> "name"

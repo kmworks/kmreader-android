@@ -161,13 +161,15 @@ post-generation fixes in `core/api/build.gradle.kts`.
   (`isAdmin || local`) — not on `isAdmin`, which still hides the server-only batch actions (edit
   metadata, delete files, komf). A scope still filters lists by whether a member belongs to the
   selected libraries.
-- **List order is a sort choice on list detail pages**: `SortListOrder` ("list.order") is offered first in
-  the options sheet of an ordered collection/read list via `listOrderSortFields`, and the page's defaults
-  become `defaultListOrderOptions` — exactly the relevance pattern of the search tab. In that mode the query
-  pins no sort and the loaded rows
-  are re-sorted by the membership (`inListOrder`) — otherwise the browse query's default title/volume sort
-  snaps a successful drag back on reload. Picking a real field sorts instead, locally through `LocalBrowse`
-  as well. Never let the chip name a sort field while the rows are in list order.
+- **List order is a real Komga sort property, not an absent sort**: the kmrs webui sends
+  `sort=collection.number,asc` / `sort=readList.number,asc`, so Android uses those same tokens
+  (`listOrderTokenFor`) instead of suppressing the sort parameter. List detail pages default to it
+  (`defaultListOrderOptions`), it leads the options sheet's vocabulary (`listOrderSortFields`), it has a
+  direction like any field, and the chip reads 列表顺序. Locally the same token means `sortNumber` order
+  (reversed when descending); any other field goes through `LocalBrowse`. `normalizeSortField` keeps the
+  token only for panels that offer it (`allowListOrder`), mirroring relevance on the search tab. A drag
+  commits the membership order (`reorderCollectionSeries` / `reorderReadListBooks`), which is exactly
+  what this sort returns, so a reload cannot undo it.
 - **Local member queries must read the conditions**: a collection/read list detail pins its membership
   through `extraConditions` (`collectionId` / `readListId`) in `browseSeriesPage` / `browseBooksPage`,
   so the local branch of those two methods has to answer `collectionSeries` / `readListBooks` — a
