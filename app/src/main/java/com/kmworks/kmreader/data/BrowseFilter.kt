@@ -133,7 +133,6 @@ val SeriesSortFields = listOf(
  */
 const val SortRelevance = "relevance"
 
-/** The list's own sequence, offered as a sort choice on collection/read list detail pages. */
 const val SortListOrder = "list.order"
 
 /**
@@ -150,6 +149,14 @@ fun BrowseOptions.isSensitiveToReadingProgress(contentType: BrowseContentType): 
 }
 
 /** Sort tokens of [contentType], in sheet order; the first entry is that type's default. */
+/** Sort vocabulary of an ordered collection/read list: its own sequence first, then the fields. */
+fun listOrderSortFields(contentType: BrowseContentType): List<String> =
+    listOf(SortListOrder) + sortFieldsFor(contentType)
+
+/** Default options of an ordered list detail: list order, the way search defaults to relevance. */
+fun defaultListOrderOptions(contentType: BrowseContentType): BrowseOptions =
+    defaultBrowseOptions(contentType).copy(sortField = SortListOrder)
+
 fun sortFieldsFor(contentType: BrowseContentType): List<String> = when (contentType) {
     BrowseContentType.Series -> SeriesSortFields
     BrowseContentType.Books -> BookSortFields
@@ -197,11 +204,12 @@ fun normalizeSortField(
     field: String,
     contentType: BrowseContentType,
     allowRelevance: Boolean = false,
+    allowListOrder: Boolean = false,
 ): String {
     val fields = sortFieldsFor(contentType)
-    // List order is not part of the catalogue vocabulary either: it belongs to the collection/read
-    // list detail pages that offer it, and must not be normalized away there.
-    if (field == SortListOrder) return field
+    // List order, like relevance, belongs only to the panels that offer it (collection/read list
+    // detail pages); anywhere else it falls back to the catalogue default, exactly like relevance.
+    if (field == SortListOrder) return if (allowListOrder) field else fields.first()
     // Relevance is not part of the catalogue vocabulary: only the search tab's panel, which lists it,
     // keeps it; a catalogue panel falls back to its own default field
     if (field == SortRelevance) return if (allowRelevance) field else fields.first()
@@ -218,13 +226,6 @@ fun normalizeSortField(
 /** Fresh options for [contentType] with that type's default sort (series default is 标题, books 卷号). */
 fun defaultBrowseOptions(contentType: BrowseContentType = BrowseContentType.Books): BrowseOptions =
     BrowseOptions(sortField = sortFieldsFor(contentType).first())
-
-/**
- * True when a list detail keeps the list's own order: the explicit List order choice, or the untouched
- * default options, which mean list order on those pages rather than a title/volume sort.
- */
-fun BrowseOptions.isListOrder(contentType: BrowseContentType): Boolean =
-    sortField == SortListOrder || this == defaultBrowseOptions(contentType)
 
 /**
  * Fresh options for the search tab of [contentType]: relevance until the user picks a field in the

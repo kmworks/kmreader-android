@@ -87,9 +87,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.runtime.SideEffect
-import com.kmworks.kmreader.data.isListOrder
 import com.kmworks.kmreader.data.SortListOrder
 import com.kmworks.kmreader.data.sortFieldsFor
+import com.kmworks.kmreader.data.defaultListOrderOptions
+import com.kmworks.kmreader.data.listOrderSortFields
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
@@ -539,7 +540,7 @@ fun ReadListDetailScreen(
                             selectionMode = selectionMode,
                             canBatch = state.isAdmin && state.hasSession && !offline,
                             canManageMembers = state.canManageMembers,
-                            listOrder = displayReadList.ordered && options.isListOrder(BrowseContentType.Books),
+                            listOrder = options.sortField == SortListOrder,
                             options = options,
                             loading = state.loading,
                             layout = layout,
@@ -601,7 +602,7 @@ fun ReadListDetailScreen(
                         selectionMode = selectionMode,
                         canBatch = state.isAdmin && state.hasSession && !offline,
                         canManageMembers = state.canManageMembers,
-                        listOrder = displayReadList.ordered && options.isListOrder(BrowseContentType.Books),
+                        listOrder = options.sortField == SortListOrder,
                         options = options,
                         loading = state.loading,
                         layout = layout,

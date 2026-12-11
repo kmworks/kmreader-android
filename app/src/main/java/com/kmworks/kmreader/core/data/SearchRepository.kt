@@ -12,9 +12,9 @@ import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.SampleData
 import com.kmworks.kmreader.data.Series
+import com.kmworks.kmreader.data.SortListOrder
 import com.kmworks.kmreader.data.SortRelevance
 import com.kmworks.kmreader.data.TriState
-import com.kmworks.kmreader.data.isListOrder
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.json.JsonObject
@@ -380,7 +380,7 @@ class SearchRepository @Inject constructor(
                     page = page,
                     size = size,
                     unpaged = unpaged == true,
-                    options = options.takeUnless { it.isListOrder(BrowseContentType.Series) },
+                    options = options.takeUnless { it.sortField == SortListOrder },
                 ).toUiSeriesPage()
             }
             return localCatalog.seriesPage(page, size, options, libraryIds = libraryIds).toUiSeriesPage()
@@ -418,7 +418,7 @@ class SearchRepository @Inject constructor(
                     page = page,
                     size = size,
                     unpaged = unpaged == true,
-                    options = options.takeUnless { it.isListOrder(BrowseContentType.Books) },
+                    options = options.takeUnless { it.sortField == SortListOrder },
                 ).toUiBookPage()
             }
             // The series detail asks for every volume at once (unpaged): a local page cut at the default
