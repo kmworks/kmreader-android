@@ -1243,6 +1243,12 @@ private fun LibraryHeader(
     onOpenSort: () -> Unit,
     horizontalPadding: Dp,
 ) {
+    // The injected route is already worn by the dedicated chip below. Hide that same value from the generic
+    // condition row so a jump does not paint it twice; the panel and the query still see the real options.
+    val injectedRoute = activeFilter?.let(::parseFilterRoute)
+    val rowOptions = injectedRoute?.let { route ->
+        revokeFilterRoute(sortOptions, AppliedMetadataRoute(route.kind, route.value, added = true))
+    } ?: sortOptions
     Column(modifier = Modifier.padding(horizontal = horizontalPadding)) {
         Row(
             modifier = Modifier
@@ -1274,7 +1280,7 @@ private fun LibraryHeader(
             }
         }
         ActiveFilterChipsRow(
-            options = sortOptions,
+            options = rowOptions,
             contentType = sortContentType,
             onOpenOptions = onOpenSort,
         )
