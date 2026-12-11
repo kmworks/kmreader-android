@@ -413,6 +413,31 @@ class LocalLibraryReconcilerTest {
     }
 
     @Test
+    fun `refresh keeps a user's metadata but refreshes the file facts`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += linkedBook("a", seriesId = "s1", seriesTitle = "Saga")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+        reconciler.updateBookMetadata("a", LocalBookMetadata(title = "Mine", seriesTitle = "Saga"))
+
+        assertTrue(reconciler.refreshBookMetadata("a", LocalBookMetadata(title = "From file", seriesTitle = "Saga"), pageCount = 42))
+
+        val book = catalog.books.single()
+        assertEquals("Mine", LocalMetadataCodec.decode(book.metadataJson).title)
+        assertEquals(42, book.pageCount)
+    }
+
+    @Test
+    fun `refresh replaces metadata the user never edited`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += linkedBook("a", seriesId = "s1", seriesTitle = "Saga")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+
+        assertTrue(reconciler.refreshBookMetadata("a", LocalBookMetadata(title = "From file", seriesTitle = "Saga"), pageCount = 42))
+
+        assertEquals("From file", LocalMetadataCodec.decode(catalog.books.single().metadataJson).title)
+    }
+
+    @Test
     fun `editing a series merges the override with the previous one`() = runTest {
         val catalog = FakeCatalog()
         catalog.seriesRows["s1"] = seriesRow("s1")

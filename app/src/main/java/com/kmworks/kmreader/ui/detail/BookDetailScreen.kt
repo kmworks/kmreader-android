@@ -349,6 +349,9 @@ internal fun BookDetailBody(
                             onMenuAction(BookMenuAction.Analyze)
                         },
                     )
+                }
+                // Refresh really does re-read the file on device; Analyze is a server job.
+                if (state.isAdmin || state.isLocal) {
                     AppMenuItem(
                         text = stringResource(R.string.book_refresh_metadata),
                         leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },

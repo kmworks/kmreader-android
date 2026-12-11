@@ -488,7 +488,7 @@ class LocalImportManager @Inject constructor(
 }
 
 /** The import's metadata shape, from an EPUB package document. */
-private fun LocalEpub.Package.toLocalMetadata(): LocalBookMetadata = LocalBookMetadata(
+internal fun LocalEpub.Package.toLocalMetadata(): LocalBookMetadata = LocalBookMetadata(
     title = title,
     seriesTitle = seriesTitle,
     number = seriesNumber,

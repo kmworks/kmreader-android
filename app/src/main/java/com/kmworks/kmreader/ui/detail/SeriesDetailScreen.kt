@@ -1074,7 +1074,7 @@ fun SeriesDetailScreen(
                 } else {
                     null
                 },
-                onRefresh = if (state.isAdmin) {
+                onRefresh = if (state.isAdmin || state.isLocal) {
                     {
                         viewModel.refreshBookMetadata(target.id) { ok ->
                             if (!ok) {

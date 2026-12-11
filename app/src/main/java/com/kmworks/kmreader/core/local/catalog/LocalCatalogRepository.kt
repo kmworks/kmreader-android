@@ -1,6 +1,10 @@
 package com.kmworks.kmreader.core.local.catalog
 
 import android.content.Context
+import com.kmworks.kmreader.core.local.content.pageCountOf
+import com.kmworks.kmreader.core.local.content.LocalEpub
+import com.kmworks.kmreader.core.local.importer.ComicInfoParser
+import com.kmworks.kmreader.core.local.importer.toLocalMetadata
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.AuthorDto
 import com.kmworks.kmreader.core.api.model.BookDto
@@ -334,6 +338,31 @@ class LocalCatalogRepository @Inject constructor(
 
     suspend fun removeBooksFromReadList(readListId: String, bookIds: Collection<String>): Boolean =
         withContext(Dispatchers.IO) { reconciler.removeBooksFromReadList(readListId, bookIds) }
+
+    /**
+     * The local equivalent of Komga's "refresh metadata": read the file again, refresh the metadata
+     * and page count, and rebuild the cover. A user's metadata edit still wins over the file.
+     */
+    suspend fun refreshBookMetadata(bookId: String): Boolean = withContext(Dispatchers.IO) {
+        val book = dao.book(bookId) ?: return@withContext false
+        val source = pages.source(bookId) ?: return@withContext false
+        val file = source.randomAccessFile() ?: return@withContext false
+        val mediaType = book.mediaType
+        val epub = if (LocalBookFormat.isEpub(mediaType)) LocalEpub.parse(file) else null
+        val metadata = if (book.metadataEdited) {
+            LocalMetadataCodec.decode(book.metadataJson)
+        } else {
+            epub?.toLocalMetadata() ?: ComicInfoParser.parse(file, mediaType) ?: LocalBookMetadata()
+        }
+        val pageCount = pageCountOf(file, mediaType).takeIf { it > 0 } ?: book.pageCount
+        val ok = reconciler.refreshBookMetadata(bookId, metadata, pageCount)
+        if (ok) {
+            // The cover is derived, so a metadata refresh is also a cover refresh: drop it and rebuild.
+            pages.deleteDerived(bookId)
+            runCatching { pages.coverFile(bookId) }
+        }
+        ok
+    }
 
     /** A user's metadata edit for a local book (kept across rescans). */
     suspend fun updateBookMetadata(

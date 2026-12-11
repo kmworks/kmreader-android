@@ -6,9 +6,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.data.ContentChangeBus
+import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.LibraryRepository
 import com.kmworks.kmreader.core.data.ListRepository
+import com.kmworks.kmreader.core.data.toListEntry
 import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.libraryChanges
 import com.kmworks.kmreader.core.local.session.ActiveSession
@@ -119,6 +121,7 @@ class BrowseViewModel @Inject constructor(
     private val searchRepository: SearchRepository,
     private val libraryRepository: LibraryRepository,
     private val listRepository: ListRepository,
+    private val actionRepository: ActionRepository,
     private val appSettings: AppSettingsStore,
     sessionManager: SessionManager,
     private val contentChangeBus: ContentChangeBus,
@@ -258,6 +261,54 @@ class BrowseViewModel @Inject constructor(
     fun resetBrowseOptions() {
         seriesBrowseOptions.value = defaultSearchOptions(BrowseContentType.Series)
         booksBrowseOptions.value = defaultSearchOptions(BrowseContentType.Books)
+    }
+
+    /** Collections and read lists the add-to-list picker offers, loaded once per session. */
+    private val _listTargets = MutableStateFlow<Pair<List<SampleData.ListEntry>, List<SampleData.ListEntry>>?>(null)
+    val listTargets = _listTargets.asStateFlow()
+
+    fun ensureListTargets() {
+        if (_listTargets.value != null) return
+        viewModelScope.launch {
+            _listTargets.value =
+                listRepository.collections().map { it.toListEntry() } to listRepository.readLists().map { it.toListEntry() }
+        }
+    }
+
+    fun markSeriesRead(series: Series, read: Boolean) {
+        val dtoId = DetailIdRegistry.seriesDtoId(series.id) ?: return
+        viewModelScope.launch {
+            if (read) actionRepository.markSeriesRead(dtoId) else actionRepository.markSeriesUnread(dtoId)
+        }
+    }
+
+    fun markBookRead(book: Book, read: Boolean) {
+        val dtoId = DetailIdRegistry.bookDtoId(book.id) ?: return
+        viewModelScope.launch {
+            if (read) actionRepository.markBookRead(dtoId) else actionRepository.markBookUnread(dtoId)
+        }
+    }
+
+    /** Add a series to a collection, or a book to a read list, from a search result's menu. */
+    fun addToList(entry: SampleData.ListEntry, series: Series?, book: Book?, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = when {
+                series != null -> {
+                    val collectionDtoId = DetailIdRegistry.collectionDtoId(entry.id)
+                    val seriesDtoId = DetailIdRegistry.seriesDtoId(series.id)
+                    collectionDtoId != null && seriesDtoId != null &&
+                        actionRepository.addSeriesToCollection(collectionDtoId, listOf(seriesDtoId))
+                }
+                book != null -> {
+                    val readListDtoId = DetailIdRegistry.readListDtoId(entry.id)
+                    val bookDtoId = DetailIdRegistry.bookDtoId(book.id)
+                    readListDtoId != null && bookDtoId != null &&
+                        actionRepository.addBookToReadList(readListDtoId, bookDtoId)
+                }
+                else -> false
+            }
+            onDone(ok)
+        }
     }
 
     private fun refreshSearch() {

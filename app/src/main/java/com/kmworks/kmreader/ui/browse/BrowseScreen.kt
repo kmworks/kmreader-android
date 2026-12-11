@@ -94,6 +94,13 @@ import com.kmworks.kmreader.ui.components.collectionContextMenuItems
 import com.kmworks.kmreader.ui.components.readListContextMenuItems
 import com.kmworks.kmreader.ui.lists.CollectionEditSheet
 import com.kmworks.kmreader.ui.lists.ReadListEditSheet
+import com.kmworks.kmreader.ui.lists.ListEntryCard
+import com.kmworks.kmreader.ui.lists.ListSelection
+import com.kmworks.kmreader.ui.components.seriesContextMenuItems
+import com.kmworks.kmreader.ui.lists.AddToListSheet
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.outlined.PlaylistAdd
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.data.BrowseContentType
@@ -152,6 +159,9 @@ fun BrowseScreen(
     var scopeMenuOpen by remember { mutableStateOf(false) }
     var showPinSheet by remember { mutableStateOf(false) }
     var menuBook by remember { mutableStateOf<Book?>(null) }
+    var menuSeries by remember { mutableStateOf<Series?>(null) }
+    var addTarget by remember { mutableStateOf<Series?>(null) }
+    var addBookTarget by remember { mutableStateOf<Book?>(null) }
     var menuEntry by remember { mutableStateOf<Pair<SearchScope, SampleData.ListEntry>?>(null) }
     var editEntry by remember { mutableStateOf<Pair<SearchScope, SampleData.ListEntry>?>(null) }
     // Results grid layout (list/grid/large grid, persisted per page, mirroring iOS per-page layout memory):
@@ -414,10 +424,88 @@ fun BrowseScreen(
                     Icons.Outlined.Info,
                     onClick = { onOpenBook(book) },
                 ),
+                if (book.progress != 1f) {
+                    ContextMenuItem(
+                        stringResource(R.string.menu_mark_read),
+                        Icons.Outlined.CheckCircle,
+                        onClick = {
+                            viewModel.markBookRead(book, true)
+                            menuBook = null
+                        },
+                    )
+                } else {
+                    ContextMenuItem(
+                        stringResource(R.string.menu_mark_unread),
+                        Icons.Outlined.RadioButtonUnchecked,
+                        onClick = {
+                            viewModel.markBookRead(book, false)
+                            menuBook = null
+                        },
+                    )
+                },
+                ContextMenuItem(
+                    stringResource(R.string.menu_add_to_read_list),
+                    Icons.Outlined.PlaylistAdd,
+                    onClick = {
+                        addBookTarget = book
+                        menuBook = null
+                    },
+                ),
             ),
             onDismiss = { menuBook = null },
         )
     }
+    // Series cards get the same long-press treatment as books: read state and add-to-list.
+    menuSeries?.let { series ->
+        ContextMenuSheet(
+            items = seriesContextMenuItems(
+                pinned = false,
+                hasStarted = series.progress != null,
+                completed = series.progress == 1f,
+                downloaded = false,
+                onMarkRead = {
+                    viewModel.markSeriesRead(series, true)
+                    menuSeries = null
+                },
+                onMarkUnread = {
+                    viewModel.markSeriesRead(series, false)
+                    menuSeries = null
+                },
+                onAddToCollection = {
+                    addTarget = series
+                    menuSeries = null
+                },
+            ),
+            onDismiss = { menuSeries = null },
+        )
+    }
+    addTarget?.let { series ->
+        LaunchedEffect(series) { viewModel.ensureListTargets() }
+        val targets = viewModel.listTargets.collectAsStateWithLifecycle().value
+        AddToListSheet(
+            collections = targets?.first.orEmpty(),
+            readLists = emptyList(),
+            selection = ListSelection(seriesIds = listOf(series.id)),
+            onSelect = { entry ->
+                viewModel.addToList(entry, series = series, book = null) { addTarget = null }
+            },
+            onDismiss = { addTarget = null },
+        )
+    }
+    addBookTarget?.let { book ->
+        LaunchedEffect(book) { viewModel.ensureListTargets() }
+        val targets = viewModel.listTargets.collectAsStateWithLifecycle().value
+        AddToListSheet(
+            collections = emptyList(),
+            readLists = targets?.second.orEmpty(),
+            selection = ListSelection(bookIds = listOf(book.id)),
+            onSelect = { entry ->
+                viewModel.addToList(entry, series = null, book = book) { addBookTarget = null }
+            },
+            onDismiss = { addBookTarget = null },
+        )
+    }
+
     // Long-press on a collection/read list result: pin, or open the same editor the Lists tab uses.
     menuEntry?.let { (entryScope, entry) ->
         ContextMenuSheet(
@@ -503,6 +591,7 @@ private fun SearchResults(
     groupedListState: LazyListState,
     onShowMore: (SearchScope) -> Unit,
     onOpenSeries: (Series) -> Unit,
+    onSeriesLongClick: (Series) -> Unit = {},
     onOpenBook: (Book) -> Unit,
     onOpenReadList: (Int) -> Unit,
     onOpenCollection: (Int) -> Unit,
@@ -521,10 +610,12 @@ private fun SearchResults(
             onShowMore = onShowMore,
             onLoadMoreKind = onLoadMoreKind,
             onOpenSeries = onOpenSeries,
+            onSeriesLongClick = onSeriesLongClick,
             onOpenReadList = onOpenReadList,
             onOpenCollection = onOpenCollection,
             onReadBook = onReadBook,
             onBookLongClick = onBookLongClick,
+            onEntryLongClick = onEntryLongClick,
         )
         return
     }
@@ -626,11 +717,13 @@ private fun SearchResults(
                             SeriesListRow(
                                 series = series,
                                 onClick = { onOpenSeries(series) },
+                                onLongClick = { onSeriesLongClick(series) },
                             )
                         } else {
                             SeriesGridCard(
                                 series = series,
                                 onClick = { onOpenSeries(series) },
+                                onLongClick = { onSeriesLongClick(series) },
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
@@ -675,12 +768,21 @@ private fun SearchResults(
                         key = { "collection-${it.id}" },
                         span = { GridItemSpan(maxLineSpan) },
                     ) { entry ->
-                        SearchListRow(
-                            entry = entry,
-                            icon = Icons.Filled.CollectionsBookmark,
-                            onClick = { onOpenCollection(entry.id) },
-                            onLongClick = { onEntryLongClick(SearchScope.Collections, entry) },
-                        )
+                        if (layout == BrowseLayout.List) {
+                            SearchListRow(
+                                entry = entry,
+                                icon = Icons.Filled.CollectionsBookmark,
+                                onClick = { onOpenCollection(entry.id) },
+                                onLongClick = { onEntryLongClick(SearchScope.Collections, entry) },
+                            )
+                        } else {
+                            ListEntryCard(
+                                entry = entry,
+                                onClick = { onOpenCollection(entry.id) },
+                                onLongClick = { onEntryLongClick(SearchScope.Collections, entry) },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
                 if (state.readLists.isNotEmpty() && (scope == SearchScope.All || scope == SearchScope.ReadLists)) {
@@ -743,6 +845,8 @@ private fun GroupedSearchResults(
     onOpenCollection: (Int) -> Unit,
     onReadBook: (Book) -> Unit,
     onBookLongClick: (Book) -> Unit,
+    onSeriesLongClick: (Series) -> Unit = {},
+    onEntryLongClick: (SearchScope, SampleData.ListEntry) -> Unit = { _, _ -> },
 ) {
     // Group preview card width matches the dashboard card tiers (large grid uses large cards)
     val previewCardWidth = if (layout == BrowseLayout.LargeGrid) {
@@ -804,6 +908,7 @@ private fun GroupedSearchResults(
                                     SeriesGridCard(
                                         series = series,
                                         onClick = { onOpenSeries(series) },
+                                        onLongClick = { onSeriesLongClick(series) },
                                         modifier = Modifier.width(previewCardWidth),
                                         reserveProgressSpace = true,
                                     )
@@ -847,10 +952,11 @@ private fun GroupedSearchResults(
                                 onLoadMore = { onLoadMoreKind(SearchScope.Collections) },
                             ) {
                                 items(state.collections, key = { "collection-${it.id}" }) { entry ->
-                                    SearchListCard(
+                                    ListEntryCard(
                                         entry = entry,
-                                        icon = Icons.Filled.CollectionsBookmark,
                                         onClick = { onOpenCollection(entry.id) },
+                                        onLongClick = { onEntryLongClick(SearchScope.Collections, entry) },
+                                        modifier = Modifier.width(previewCardWidth),
                                     )
                                 }
                             }
@@ -868,10 +974,11 @@ private fun GroupedSearchResults(
                                 onLoadMore = { onLoadMoreKind(SearchScope.ReadLists) },
                             ) {
                                 items(state.readLists, key = { "readlist-${it.id}" }) { entry ->
-                                    SearchListCard(
+                                    ListEntryCard(
                                         entry = entry,
-                                        icon = Icons.AutoMirrored.Filled.PlaylistPlay,
                                         onClick = { onOpenReadList(entry.id) },
+                                        onLongClick = { onEntryLongClick(SearchScope.ReadLists, entry) },
+                                        modifier = Modifier.width(previewCardWidth),
                                     )
                                 }
                             }
@@ -1095,47 +1202,7 @@ private fun SearchHint(text: String) {
     )
 }
 
-/** Read list / collection horizontal-scroll card: icon + title + count (rounded neutral background
- *  matching the dashboard card style). */
-@Composable
-private fun SearchListCard(entry: SampleData.ListEntry, icon: ImageVector, onClick: () -> Unit) {
-    Surface(
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        modifier = Modifier
-            .width(200.dp)
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                icon,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = pluralStringResource(R.plurals.browse_entry_count, entry.count, entry.count),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/** Read list / collection result row: icon + title + count; tapping opens the detail page. */
+/** Read list / collection result row: cover + title + count; tapping opens the detail page. */
 @Composable
 private fun SearchListRow(
     entry: SampleData.ListEntry,
