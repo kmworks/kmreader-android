@@ -327,7 +327,8 @@ internal fun BookDetailBody(
                         },
                     )
                 }
-                if (state.isAdmin) {
+                if (state.isAdmin || state.isLocal) {
+                    // Metadata editing works on device too: it writes the catalog row, not the file.
                     AppMenuItem(
                         text = stringResource(R.string.menu_edit_metadata),
                         leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
@@ -337,6 +338,8 @@ internal fun BookDetailBody(
                             onMenuAction(BookMenuAction.Edit)
                         },
                     )
+                }
+                if (state.isAdmin) {
                     AppMenuItem(
                         text = stringResource(R.string.book_analyze),
                         leadingIcon = { Icon(Icons.Outlined.Analytics, contentDescription = null) },

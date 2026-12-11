@@ -37,9 +37,40 @@ data class LocalBookMetadata(
     val storyArcNumbers: List<String> = emptyList(),
 )
 
+/**
+ * Series metadata the user edited on device (Komga's SERIES_METADATA equivalent). Null means "not
+ * overridden": the derived value from the books still applies for that field.
+ */
+@Serializable
+data class LocalSeriesMetadata(
+    val title: String? = null,
+    val summary: String? = null,
+    val publisher: String? = null,
+    val genres: List<String>? = null,
+    val writers: List<String>? = null,
+    val year: Int? = null,
+) {
+    /** Patch semantics: a non-null field wins, a null field keeps the previous override. */
+    operator fun plus(patch: LocalSeriesMetadata): LocalSeriesMetadata = LocalSeriesMetadata(
+        title = patch.title ?: title,
+        summary = patch.summary ?: summary,
+        publisher = patch.publisher ?: publisher,
+        genres = patch.genres ?: genres,
+        writers = patch.writers ?: writers,
+        year = patch.year ?: year,
+    )
+}
+
 /** JSON codec for [LocalBookMetadata]; unknown keys are ignored so older rows keep decoding. */
 object LocalMetadataCodec {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    fun encodeSeries(metadata: LocalSeriesMetadata): String = json.encodeToString(metadata)
+
+    fun decodeSeries(raw: String?): LocalSeriesMetadata =
+        raw?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { json.decodeFromString<LocalSeriesMetadata>(it) }.getOrNull() }
+            ?: LocalSeriesMetadata()
 
     fun decode(raw: String?): LocalBookMetadata =
         raw?.takeIf { it.isNotBlank() }

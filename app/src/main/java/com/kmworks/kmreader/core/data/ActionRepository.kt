@@ -5,12 +5,18 @@ import com.kmworks.kmreader.core.api.model.CollectionUpdateDto
 import com.kmworks.kmreader.core.api.model.ReadListUpdateDto
 import com.kmworks.kmreader.core.api.model.ReadProgressUpdateDto
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.local.importer.LocalSeriesMetadata
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.SessionManager
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Write operations repository: mark read/unread, read-progress reporting, add to collection/read list.
@@ -261,6 +267,20 @@ class ActionRepository @Inject constructor(
 
     /** Update book metadata (PATCH /api/v1/books/{bookId}/metadata; only locked fields are sent). */
     suspend fun updateBookMetadata(bookDtoId: String, body: BookMetadataUpdateDto): Boolean {
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
+            // On My Device the catalog row is the metadata: write it, keep it across rescans.
+            val ok = localCatalog.updateBookMetadata(bookDtoId) { current ->
+                current.copy(
+                    title = body.title ?: current.title,
+                    number = body.number ?: current.number,
+                    summary = body.summary ?: current.summary,
+                    writers = body.authors?.filter { it.role == "writer" }?.map { it.name } ?: current.writers,
+                    genres = body.tags?.toList() ?: current.genres,
+                    year = body.releaseDate?.take(4)?.toIntOrNull() ?: current.year,
+                )
+            }
+            return notifyOn(ok) { booksChanged(listOf(bookDtoId), ContentChangeKind.MetadataChanged) }
+        }
         val clients = sessionManager.clients.value ?: return false
         val ok = clients.books.updateBookMetadata(bookDtoId, body).awaitSuccess()
         return notifyOn(ok) { booksChanged(listOf(bookDtoId), ContentChangeKind.MetadataChanged) }
@@ -289,6 +309,23 @@ class ActionRepository @Inject constructor(
     }
 
     suspend fun updateSeriesMetadataOrThrow(seriesDtoId: String, body: JsonObject) {
+        if (com.kmworks.kmreader.core.local.LocalIds.isSeries(seriesDtoId)) {
+            val patch = LocalSeriesMetadata(
+                title = body["title"]?.jsonPrimitive?.contentOrNull,
+                summary = body["summary"]?.jsonPrimitive?.contentOrNull,
+                publisher = body["publisher"]?.jsonPrimitive?.contentOrNull,
+                genres = body["genres"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull },
+                writers = body["authors"]?.jsonArray?.mapNotNull {
+                    it.jsonObject["name"]?.jsonPrimitive?.contentOrNull
+                },
+                year = body["year"]?.jsonPrimitive?.intOrNull,
+            )
+            if (!localCatalog.updateSeriesMetadata(seriesDtoId, patch)) {
+                throw IllegalStateException("Local series not found: $seriesDtoId")
+            }
+            contentChangeBus.notify(seriesChanged(listOf(seriesDtoId), ContentChangeKind.MetadataChanged))
+            return
+        }
         val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
         clients.metadata.updateSeriesMetadata(seriesDtoId, body).awaitSuccessOrThrow()
         ensureCurrentSession(clients)

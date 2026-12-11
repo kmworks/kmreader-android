@@ -30,6 +30,8 @@ import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
 import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.importer.LocalBookMetadata
 import com.kmworks.kmreader.core.local.importer.LocalMetadataCache
+import com.kmworks.kmreader.core.local.importer.LocalMetadataCodec
+import com.kmworks.kmreader.core.local.importer.LocalSeriesMetadata
 import com.kmworks.kmreader.core.local.reconcile.LocalLibraryReconciler
 import com.kmworks.kmreader.core.local.session.LocalInstance
 import com.kmworks.kmreader.data.BrowseOptions
@@ -332,6 +334,22 @@ class LocalCatalogRepository @Inject constructor(
 
     suspend fun removeBooksFromReadList(readListId: String, bookIds: Collection<String>): Boolean =
         withContext(Dispatchers.IO) { reconciler.removeBooksFromReadList(readListId, bookIds) }
+
+    /** A user's metadata edit for a local book (kept across rescans). */
+    suspend fun updateBookMetadata(
+        bookId: String,
+        update: (LocalBookMetadata) -> LocalBookMetadata,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val current = dao.book(bookId) ?: return@withContext false
+        reconciler.updateBookMetadata(bookId, update(LocalMetadataCodec.decode(current.metadataJson)))
+    }
+
+    /** A user's series-level metadata edit (null fields keep the previous override or derived value). */
+    suspend fun updateSeriesMetadata(seriesId: String, patch: LocalSeriesMetadata): Boolean =
+        withContext(Dispatchers.IO) {
+            if (dao.series(seriesId) == null) return@withContext false
+            reconciler.updateSeriesMetadata(seriesId, patch)
+        }
 
     /** The member order a drag produced; the whole membership, in its new sequence. */
     suspend fun reorderCollection(collectionId: String, seriesIds: List<String>): Boolean =
@@ -730,11 +748,18 @@ class LocalCatalogRepository @Inject constructor(
         val authors = metadata.flatMap { it.writers }.distinct().map { AuthorDto(name = it, role = "writer") }
         val tags = metadata.flatMap { it.genres }.distinct().toSet()
         val first = metadata.firstOrNull()
+        // A user's series edit overrides the values derived from the books, field by field.
+        val override = if (series.metadataEdited) LocalMetadataCodec.decodeSeries(series.metadataJson) else null
+        val title = override?.title?.takeIf { it.isNotBlank() } ?: series.title
+        val summary = override?.summary ?: first?.summary.orEmpty()
+        val publisher = override?.publisher ?: first?.publisher.orEmpty()
+        val genres = override?.genres?.toSet() ?: tags
+        val seriesAuthors = override?.writers?.map { AuthorDto(name = it, role = "writer") } ?: authors
         LocalCoverRegistry.put(series.seriesId, seriesCover(row))
         return SeriesDto(
             id = series.seriesId,
             libraryId = series.libraryId,
-            name = series.title,
+            name = title,
             oneshot = row.oneshot,
             booksCount = row.bookCount,
             booksReadCount = row.readCount,
@@ -744,18 +769,18 @@ class LocalCatalogRepository @Inject constructor(
             lastModified = iso(series.lastModifiedAtMs),
             fileLastModified = iso(series.lastModifiedAtMs),
             metadata = SeriesMetadataDto(
-                title = series.title,
+                title = title,
                 readingDirection = series.readDirection ?: "LEFT_TO_RIGHT",
-                summary = first?.summary.orEmpty(),
-                publisher = first?.publisher.orEmpty(),
-                genres = tags,
+                summary = summary,
+                publisher = publisher,
+                genres = genres,
                 status = "ONGOING",
                 totalBookCount = row.bookCount,
             ),
             booksMetadata = BookMetadataAggregationDto(
-                authors = authors,
-                summary = first?.summary.orEmpty(),
-                tags = tags,
+                authors = seriesAuthors,
+                summary = summary,
+                tags = genres,
             ),
         )
     }

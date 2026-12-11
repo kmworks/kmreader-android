@@ -113,6 +113,17 @@ private val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+/**
+ * v4 -> v5: metadata becomes editable on device. The flag marks a row whose metadata the user
+ * changed, so a later scan keeps the user's values instead of the file's.
+ */
+private val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_books ADD COLUMN metadataEdited INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE local_series ADD COLUMN metadataEdited INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 object LocalDatabaseModule {
@@ -123,7 +134,7 @@ object LocalDatabaseModule {
         Room.databaseBuilder(context, LocalLibraryDatabase::class.java, "kmreader_local.db")
             // Deliberately no destructive fallback: a missing migration must fail loudly instead of
             // erasing the user's books, progress and bookmarks.
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
             .build()
 
     @Provides

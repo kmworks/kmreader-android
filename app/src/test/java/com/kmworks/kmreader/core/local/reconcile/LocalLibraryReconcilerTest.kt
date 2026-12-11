@@ -13,6 +13,7 @@ import com.kmworks.kmreader.core.local.db.LocalSourceEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceKind
 import com.kmworks.kmreader.core.local.importer.LocalBookMetadata
 import com.kmworks.kmreader.core.local.importer.LocalMetadataCodec
+import com.kmworks.kmreader.core.local.importer.LocalSeriesMetadata
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -384,6 +385,51 @@ class LocalLibraryReconcilerTest {
     }
 
     @Test
+    fun `editing a book's metadata marks the row as user edited`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += linkedBook("a", seriesId = "s1", seriesTitle = "Saga")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+
+        assertTrue(
+            reconciler.updateBookMetadata(
+                "a",
+                LocalBookMetadata(
+                    title = "Edited",
+                    seriesTitle = "Saga",
+                    number = "3",
+                    writers = listOf("Alice"),
+                    genres = listOf("Drama"),
+                ),
+            ),
+        )
+
+        val edited = catalog.books.single()
+        assertTrue(edited.metadataEdited)
+        assertEquals("Edited", edited.title)
+        val decoded = LocalMetadataCodec.decode(edited.metadataJson)
+        assertEquals(listOf("Alice"), decoded.writers)
+        assertEquals(listOf("Drama"), decoded.genres)
+        assertTrue(catalog.writes.contains("delete-metadata"))
+    }
+
+    @Test
+    fun `editing a series merges the override with the previous one`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.seriesRows["s1"] = seriesRow("s1")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+
+        assertTrue(reconciler.updateSeriesMetadata("s1", LocalSeriesMetadata(title = "Renamed")))
+        assertTrue(reconciler.updateSeriesMetadata("s1", LocalSeriesMetadata(publisher = "Shu")))
+
+        val edited = catalog.seriesRows.getValue("s1")
+        assertTrue(edited.metadataEdited)
+        assertEquals("Renamed", edited.title)
+        val decoded = LocalMetadataCodec.decodeSeries(edited.metadataJson)
+        assertEquals("Renamed", decoded.title)
+        assertEquals("Shu", decoded.publisher)
+    }
+
+    @Test
     fun `write gate serializes overlapping mutations`() = runBlocking {        val gate = LocalWriteGate()
         val active = AtomicInteger()
         val maxActive = AtomicInteger()
@@ -667,6 +713,10 @@ class LocalLibraryReconcilerTest {
         override suspend fun upsertSeries(series: LocalSeriesEntity) {
             seriesRows[series.seriesId] = series
             writes += "series"
+        }
+
+        override suspend fun deleteBookMetadata(bookId: String) {
+            writes += "delete-metadata"
         }
 
         override suspend fun upsertMetadata(entries: List<LocalMetadataIndexEntity>) {
