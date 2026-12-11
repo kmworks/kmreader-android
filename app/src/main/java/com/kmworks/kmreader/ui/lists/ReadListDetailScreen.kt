@@ -647,11 +647,8 @@ fun ReadListDetailScreen(
             initialOptions = options,
             // An ordered list offers its own sequence as a sort field, exactly like relevance on
             // the search tab; without this the panel normalizes the token back to a field sort.
-            sortFields = if (displayReadList.ordered) {
-                listOrderSortFields(BrowseContentType.Books)
-            } else {
-                sortFieldsFor(BrowseContentType.Books)
-            },
+            // List order is always offered, ordered or not: it is also the page's default sort.
+            sortFields = listOrderSortFields(BrowseContentType.Books),
             onConfirm = { viewModel.setOptions(it) },
             onDismiss = { optionsOpen = false },
             contentType = BrowseContentType.Books,

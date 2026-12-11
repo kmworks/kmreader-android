@@ -4,6 +4,7 @@ import com.kmworks.kmreader.core.api.model.BookMetadataUpdateDto
 import com.kmworks.kmreader.core.api.model.CollectionUpdateDto
 import com.kmworks.kmreader.core.api.model.ReadListUpdateDto
 import com.kmworks.kmreader.core.api.model.ReadProgressUpdateDto
+import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.SessionManager
 import javax.inject.Inject
@@ -25,6 +26,10 @@ class ActionRepository @Inject constructor(
     private val contentChangeBus: ContentChangeBus,
     private val localCatalog: com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository,
 ) {
+    private companion object {
+        const val TAG = "Actions"
+    }
+
 
     suspend fun markSeriesRead(seriesDtoId: String): Boolean = actionOrFalse {
         markSeriesReadOrThrow(seriesDtoId)
@@ -342,9 +347,15 @@ class ActionRepository @Inject constructor(
             }
         }
         val clients = sessionManager.clients.value ?: return false
-        val ok = clients.collections
-            .updateCollectionById(collectionDtoId, CollectionUpdateDto(seriesIds = seriesDtoIds, ordered = true))
-            .awaitSuccess()
+        val ok = runCatching {
+            clients.collections
+                .updateCollectionById(collectionDtoId, CollectionUpdateDto(seriesIds = seriesDtoIds, ordered = true))
+                .awaitSuccess()
+        }.getOrElse { error ->
+            AppLog.w(TAG, "reorder collection $collectionDtoId threw: ${error.message}")
+            false
+        }
+        AppLog.i(TAG, "reorder collection $collectionDtoId members=${seriesDtoIds.size} ok=$ok")
         if (ok && sessionManager.clients.value !== clients) return false
         return notifyOn(ok) { collectionsChanged(listOf(collectionDtoId), ContentChangeKind.MembershipChanged) }
     }
@@ -358,9 +369,15 @@ class ActionRepository @Inject constructor(
             }
         }
         val clients = sessionManager.clients.value ?: return false
-        val ok = clients.readlists
-            .updateReadListById(readListDtoId, ReadListUpdateDto(bookIds = bookDtoIds, ordered = true))
-            .awaitSuccess()
+        val ok = runCatching {
+            clients.readlists
+                .updateReadListById(readListDtoId, ReadListUpdateDto(bookIds = bookDtoIds, ordered = true))
+                .awaitSuccess()
+        }.getOrElse { error ->
+            AppLog.w(TAG, "reorder read list $readListDtoId threw: ${error.message}")
+            false
+        }
+        AppLog.i(TAG, "reorder read list $readListDtoId members=${bookDtoIds.size} ok=$ok")
         if (ok && sessionManager.clients.value !== clients) return false
         return notifyOn(ok) { readListsChanged(listOf(readListDtoId), ContentChangeKind.MembershipChanged) }
     }

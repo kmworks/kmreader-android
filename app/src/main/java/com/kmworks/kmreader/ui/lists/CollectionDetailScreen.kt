@@ -582,11 +582,8 @@ fun CollectionDetailScreen(
         BrowseOptionsSheet(
             initialOptions = options,
             // Same rule as the read list: an ordered collection offers its own sequence first.
-            sortFields = if (displayCollection.ordered) {
-                listOrderSortFields(BrowseContentType.Series)
-            } else {
-                sortFieldsFor(BrowseContentType.Series)
-            },
+            // List order is always offered, ordered or not: it is also the page's default sort.
+            sortFields = listOrderSortFields(BrowseContentType.Series),
             onConfirm = { viewModel.setOptions(it) },
             onDismiss = { optionsOpen = false },
             contentType = BrowseContentType.Series,
