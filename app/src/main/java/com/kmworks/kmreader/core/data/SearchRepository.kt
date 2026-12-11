@@ -68,7 +68,7 @@ class SearchRepository @Inject constructor(
         unpaged: Boolean? = null,
     ): Paged<Series> {
         if (isLocal()) {
-            return localCatalog.seriesPage(page, size, options, term).toUiSeriesPage()
+            return localCatalog.seriesPage(page, size, options, term, libraryIds = libraryIds).toUiSeriesPage()
         }
         val api = listSearchApi() ?: return Paged(emptyList(), hasMore = false)
         val result = api.series(
@@ -108,7 +108,7 @@ class SearchRepository @Inject constructor(
         unpaged: Boolean? = null,
     ): Paged<Book> {
         if (isLocal()) {
-            return localCatalog.booksPage(page, size, options, term, extraConditions.seriesIdCondition())
+            return localCatalog.booksPage(page, size, options, term, extraConditions.seriesIdCondition(), libraryIds)
                 .toUiBookPage()
         }
         val api = listSearchApi() ?: return Paged(emptyList(), hasMore = false)
@@ -189,7 +189,7 @@ class SearchRepository @Inject constructor(
         libraryIds: List<String>? = null,
         readDateAfter: java.time.Instant? = null,
     ): Paged<Book> {
-        if (isLocal()) return localCatalog.keepReadingPage(page, size).toUiBookPage()
+        if (isLocal()) return localCatalog.keepReadingPage(page, size, libraryIds).toUiBookPage()
         val api = listSearchApi() ?: return Paged(emptyList(), false)
         val condition = combinedCondition(
             listOfNotNull(
@@ -213,7 +213,7 @@ class SearchRepository @Inject constructor(
         size: Int = 50,
         libraryIds: List<String>? = null,
     ): Paged<Book> {
-        if (isLocal()) return localCatalog.recentlyReadPage(page, size).toUiBookPage()
+        if (isLocal()) return localCatalog.recentlyReadPage(page, size, libraryIds).toUiBookPage()
         val api = listSearchApi() ?: return Paged(emptyList(), false)
         val condition = combinedCondition(
             listOfNotNull(
@@ -264,7 +264,7 @@ class SearchRepository @Inject constructor(
         size: Int = 50,
         libraryIds: List<String>? = null,
     ): Paged<Book> {
-        if (isLocal()) return localCatalog.onDeckPage(page, size).toUiBookPage()
+        if (isLocal()) return localCatalog.onDeckPage(page, size, libraryIds).toUiBookPage()
         val api = sessionManager.clients.value?.books ?: return Paged(emptyList(), false)
         val result = api.getBooksOnDeck(
             libraryId = libraryIds?.takeIf { it.isNotEmpty() },
@@ -280,7 +280,7 @@ class SearchRepository @Inject constructor(
         size: Int = 50,
         libraryIds: List<String>? = null,
     ): Paged<Book> {
-        if (isLocal()) return localCatalog.recentlyAddedPage(page, size).toUiBookPage()
+        if (isLocal()) return localCatalog.recentlyAddedPage(page, size, libraryIds).toUiBookPage()
         if (libraryIds.isNullOrEmpty()) {
             val api = sessionManager.clients.value?.books ?: return Paged(emptyList(), false)
             val result = api.getBooksLatest(page = page, size = size).awaitBodyOrThrow()
@@ -303,7 +303,7 @@ class SearchRepository @Inject constructor(
         size: Int = 50,
         libraryIds: List<String>? = null,
     ): Paged<Series> {
-        if (isLocal()) return localCatalog.newlyAddedSeries(page, size).toUiSeriesPage()
+        if (isLocal()) return localCatalog.newlyAddedSeries(page, size, libraryIds).toUiSeriesPage()
         val api = sessionManager.clients.value?.series ?: return Paged(emptyList(), false)
         val result = api.getSeriesNew(
             libraryId = libraryIds?.takeIf { it.isNotEmpty() },
@@ -321,7 +321,7 @@ class SearchRepository @Inject constructor(
         size: Int = 50,
         libraryIds: List<String>? = null,
     ): Paged<Series> {
-        if (isLocal()) return localCatalog.recentlyUpdatedSeries(page, size).toUiSeriesPage()
+        if (isLocal()) return localCatalog.recentlyUpdatedSeries(page, size, libraryIds).toUiSeriesPage()
         val api = sessionManager.clients.value?.series ?: return Paged(emptyList(), false)
         val result = api.getSeriesUpdated(
             libraryId = libraryIds?.takeIf { it.isNotEmpty() },
@@ -346,7 +346,7 @@ class SearchRepository @Inject constructor(
         unpaged: Boolean? = null,
     ): Paged<Series>? {
         if (isLocal()) {
-            return localCatalog.seriesPage(page, size, options).toUiSeriesPage()
+            return localCatalog.seriesPage(page, size, options, libraryIds = libraryIds).toUiSeriesPage()
         }
         val api = listSearchApi() ?: return null
         val body = searchBody(
@@ -376,7 +376,7 @@ class SearchRepository @Inject constructor(
             // The series detail asks for every volume at once (unpaged): a local page cut at the default
             // size would silently hide the volumes past it, with no paging affordance to reach them.
             val localSize = if (unpaged == true) Int.MAX_VALUE else size
-            return localCatalog.booksPage(page, localSize, options, seriesId = extraConditions.seriesIdCondition())
+            return localCatalog.booksPage(page, localSize, options, seriesId = extraConditions.seriesIdCondition(), libraryIds = libraryIds)
                 .toUiBookPage()
         }
         val api = listSearchApi() ?: return null

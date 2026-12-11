@@ -124,6 +124,7 @@ import com.kmworks.kmreader.ui.settings.AppearanceSettingsScreen
 import com.kmworks.kmreader.ui.settings.BrowseSettingsScreen
 import com.kmworks.kmreader.ui.settings.CacheSettingsScreen
 import com.kmworks.kmreader.ui.settings.LogsScreen
+import com.kmworks.kmreader.ui.settings.LocalLibrariesScreen
 import com.kmworks.kmreader.ui.settings.LocalSettingsPane
 import com.kmworks.kmreader.ui.settings.NetworkSettingsScreen
 import com.kmworks.kmreader.ui.settings.OpenSourceLicensesScreen
@@ -965,6 +966,7 @@ private fun SettingsPageContent(
         SettingsPage.Stats -> ReadingStatsScreen(onBack = onBack)
         SettingsPage.CustomFonts -> CustomFontsScreen(onBack = onBack)
         SettingsPage.Cache -> CacheSettingsScreen(onBack = onBack)
+        SettingsPage.LocalLibraries -> LocalLibrariesScreen(onBack = onBack)
         SettingsPage.Network -> NetworkSettingsScreen(onBack = onBack)
         SettingsPage.Sse -> SseSettingsScreen(onBack = onBack, rootViewModel = rootViewModel)
         SettingsPage.Logs -> LogsScreen(onBack = onBack)

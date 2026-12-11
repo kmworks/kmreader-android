@@ -173,6 +173,13 @@ class LocalStorageLayout @Inject constructor(
         return directory
     }
 
+    /**
+     * Read-through copy of a linked document whose provider cannot be opened for random access.
+     * Rebuildable by definition: it lives under the derived root, so clearing derived content only
+     * costs one re-read and never the user's file.
+     */
+    fun materializedDirectory(bookId: String): File = derivedDirectory(bookId, MATERIALIZED_DIR)
+
     fun isManagedOriginal(file: File): Boolean = isContained(originalsRoot, file)
 
     fun isDerived(file: File): Boolean = isContained(derivedRoot, file)
@@ -199,5 +206,10 @@ class LocalStorageLayout @Inject constructor(
         require(isContained(root, file)) {
             "Local path escapes its storage root: ${file.path}"
         }
+    }
+
+    private companion object {
+        /** Derived sub-directory holding read-through copies of non-seekable linked documents. */
+        const val MATERIALIZED_DIR = "materialized"
     }
 }

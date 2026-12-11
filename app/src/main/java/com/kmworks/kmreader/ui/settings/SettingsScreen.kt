@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
@@ -347,41 +348,51 @@ private fun settingsGroups(
             ),
         ),
     ),
-    // Tracker accounts need a server to hold them, and reading stats read the *server* catalog cache
-    // (LocalReadingStats is keyed on a Komga cache namespace), so neither can answer on On My Device.
-    // iOS keeps its stats section here because its stats read the on-device database instead.
-    if (localSession) null else SettingsGroup(
+    // Tracker accounts need a server to hold them, so that row is server-only. Reading stats are not:
+    // On My Device aggregates its own catalog (LocalCatalogReadingStats), which is the iOS behaviour
+    // this section mirrors, while the server row keeps the capability-dependent subtitle.
+    SettingsGroup(
         title = stringResource(R.string.settings_section_tracking),
-        rows = listOf(
-            SettingsRow(
-                title = stringResource(R.string.settings_trackers_title),
-                subtitle = stringResource(
-                    if (trackersSupported) {
-                        R.string.settings_trackers_subtitle
+        rows = buildList {
+            if (!localSession) {
+                add(
+                    SettingsRow(
+                        title = stringResource(R.string.settings_trackers_title),
+                        subtitle = stringResource(
+                            if (trackersSupported) {
+                                R.string.settings_trackers_subtitle
+                            } else {
+                                R.string.settings_trackers_subtitle_requires_kmrs
+                            },
+                        ),
+                        icon = Icons.Outlined.Sync,
+                        accent = SettingsAccent.Purple,
+                        selected = selectedPage == SettingsPage.Trackers,
+                        onClick = { navigate(SettingsPage.Trackers) },
+                    ),
+                )
+            }
+            add(
+                SettingsRow(
+                    title = stringResource(R.string.settings_stats_title),
+                    subtitle = if (localSession) {
+                        stringResource(R.string.stats_local_catalog_note)
                     } else {
-                        R.string.settings_trackers_subtitle_requires_kmrs
+                        stringResource(
+                            if (statsSupported) {
+                                R.string.settings_stats_subtitle
+                            } else {
+                                R.string.settings_stats_subtitle_requires_kmrs
+                            },
+                        )
                     },
+                    icon = Icons.Outlined.BarChart,
+                    accent = SettingsAccent.Indigo,
+                    selected = selectedPage == SettingsPage.Stats,
+                    onClick = { navigate(SettingsPage.Stats) },
                 ),
-                icon = Icons.Outlined.Sync,
-                accent = SettingsAccent.Purple,
-                selected = selectedPage == SettingsPage.Trackers,
-                onClick = { navigate(SettingsPage.Trackers) },
-            ),
-            SettingsRow(
-                title = stringResource(R.string.settings_stats_title),
-                subtitle = stringResource(
-                    if (statsSupported) {
-                        R.string.settings_stats_subtitle
-                    } else {
-                        R.string.settings_stats_subtitle_requires_kmrs
-                    },
-                ),
-                icon = Icons.Outlined.BarChart,
-                accent = SettingsAccent.Indigo,
-                selected = selectedPage == SettingsPage.Stats,
-                onClick = { navigate(SettingsPage.Stats) },
-            ),
-        ),
+            )
+        },
     ),
     SettingsGroup(
         title = "EPUB",
@@ -478,9 +489,21 @@ private fun settingsGroups(
                     onClick = { navigate(SettingsPage.Account) },
                 ),
             )
-            // No On My Device row: this group is the account, and a local library is not one. The way in
-            // is the sign-in screen ("Use On My Device") and the card at the top of 服务器账户, which is
-            // the page where "which instance am I in" is answered. 服务器账户 is also the way back.
+            // On My Device has no account of its own, but this is where "what am I looking at" is
+            // answered: the instance row says 本机, and the row under 服务器账户 opens the folders that
+            // shelf reads from. Server mode keeps this page about servers only.
+            if (localSession) {
+                add(
+                    SettingsRow(
+                        title = stringResource(R.string.settings_local_libraries_title),
+                        subtitle = stringResource(R.string.settings_local_libraries_subtitle),
+                        icon = Icons.Outlined.FolderOpen,
+                        accent = SettingsAccent.Blue,
+                        selected = selectedPage == SettingsPage.LocalLibraries,
+                        onClick = { navigate(SettingsPage.LocalLibraries) },
+                    ),
+                )
+            }
             // Server administration is admin-only (mirrors iOS SettingsView: the server-management
             // section is gated by current.isAdmin).
             if (isAdmin) {

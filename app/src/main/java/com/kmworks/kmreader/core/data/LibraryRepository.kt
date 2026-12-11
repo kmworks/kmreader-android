@@ -17,12 +17,12 @@ class LibraryRepository @Inject constructor(
     /**
      * Libraries of the current instance; empty without a session, throws on network/HTTP failure.
      *
-     * On My Device has exactly one library of its own, so the scope picker, the library cards and
-     * every "libraryIds" filter keep working without a server.
+     * On My Device answers with the managed library plus each linked folder, so the scope picker,
+     * the library cards and every "libraryIds" filter keep working without a server.
      */
     suspend fun libraries(): List<LibraryDto> {
         if (sessionManager.activeSession.value is ActiveSession.Local) {
-            return listOf(localCatalog.library())
+            return localCatalog.libraries()
         }
         val api = sessionManager.clients.value?.libraries ?: return emptyList()
         return api.getLibraries().awaitBodyOrThrow().orEmpty()

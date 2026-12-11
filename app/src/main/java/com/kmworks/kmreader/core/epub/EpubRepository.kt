@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.core.epub
 
 import com.kmworks.kmreader.core.data.LocalApiFactory
+import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.network.SessionManager
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -182,6 +183,7 @@ interface EpubApi {
 @Singleton
 class EpubRepository @Inject constructor(
     private val sessionManager: SessionManager,
+    private val localContent: LocalEpubContent,
 ) {
 
     private val json = Json {
@@ -197,16 +199,17 @@ class EpubRepository @Inject constructor(
     val baseUrl: String?
         get() = sessionManager.clients.value?.baseUrl
 
-    /** WebPub manifest; null without a session or on failure. */
+    /** WebPub manifest; null without a session or on failure. A local book rebuilds it from its file. */
     suspend fun manifest(bookDtoId: String): EpubManifestDto? =
-        fetchOrNull { api?.manifest(bookDtoId) }
+        if (LocalIds.isBook(bookDtoId)) localContent.manifest(bookDtoId) else fetchOrNull { api?.manifest(bookDtoId) }
 
-    /** Positions array (chapter weights / seek mapping); null on failure. */
+    /** Positions array (chapter weights / seek mapping); null on failure or for a local book. */
     suspend fun positions(bookDtoId: String): EpubPositionsDto? =
-        fetchOrNull { api?.positions(bookDtoId) }
+        if (LocalIds.isBook(bookDtoId)) localContent.positions(bookDtoId) else fetchOrNull { api?.positions(bookDtoId) }
 
     /** Server-saved progress; 404 / empty body / empty locator count as missing → null (mirrors the original decodeRemoteWebPubProgression). */
     suspend fun savedProgression(bookDtoId: String): EpubProgressionDto? = withContext(Dispatchers.IO) {
+        if (LocalIds.isBook(bookDtoId)) return@withContext localContent.savedProgression(bookDtoId)
         runCatching {
             val response = api?.progression(bookDtoId)?.execute() ?: return@runCatching null
             if (!response.isSuccessful) return@runCatching null
@@ -229,7 +232,17 @@ class EpubRepository @Inject constructor(
         totalProgression: Float,
         deviceId: String,
         deviceName: String,
+        completed: Boolean = false,
     ): Boolean = withContext(Dispatchers.IO) {
+        if (LocalIds.isBook(bookDtoId)) {
+            return@withContext localContent.saveProgression(
+                bookId = bookDtoId,
+                href = href,
+                chapterFraction = chapterFraction,
+                totalProgression = totalProgression,
+                completed = completed,
+            )
+        }
         runCatching {
             val progression = EpubProgressionDto(
                 modified = java.time.Instant.now().toString(),

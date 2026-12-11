@@ -25,7 +25,7 @@ class SeriesRepository @Inject constructor(
 
     /** Newly added series (GET api/v1/series/new). */
     suspend fun newlyAdded(size: Int = 12, libraryIds: List<String>? = null): List<SeriesDto> {
-        if (isLocal()) return localCatalog.newlyAddedSeries(size = size).items
+        if (isLocal()) return localCatalog.newlyAddedSeries(size = size, libraryIds = libraryIds).items
         val api = api ?: return emptyList()
         return api.getSeriesNew(
             libraryId = libraryIds?.takeIf { it.isNotEmpty() },
@@ -37,7 +37,7 @@ class SeriesRepository @Inject constructor(
 
     /** Recently updated (not newly added) series (GET api/v1/series/updated). */
     suspend fun recentlyUpdated(size: Int = 12, libraryIds: List<String>? = null): List<SeriesDto> {
-        if (isLocal()) return localCatalog.recentlyUpdatedSeries(size = size).items
+        if (isLocal()) return localCatalog.recentlyUpdatedSeries(size = size, libraryIds = libraryIds).items
         val api = api ?: return emptyList()
         return api.getSeriesUpdated(
             libraryId = libraryIds?.takeIf { it.isNotEmpty() },

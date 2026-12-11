@@ -3,8 +3,12 @@ package com.kmworks.kmreader.core.local.reconcile
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalMetadataIndexEntity
+import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
+import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceKind
+import com.kmworks.kmreader.core.local.importer.LocalBookMetadata
+import com.kmworks.kmreader.core.local.importer.LocalMetadataCodec
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -107,8 +111,127 @@ class LocalLibraryReconcilerTest {
     }
 
     @Test
-    fun `write gate serializes overlapping mutations`() = runBlocking {
-        val gate = LocalWriteGate()
+    fun `a completed scan prunes only the books it did not see`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.files += linkedFile("a")
+        catalog.files += linkedFile("b")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+
+        val removed = reconciler.pruneMissing("local-linked-x", setOf("a"))
+
+        assertEquals(listOf("b"), removed)
+        assertEquals(listOf("a"), catalog.files.map { it.bookId })
+    }
+
+    @Test
+    fun `a scan that saw everything prunes nothing`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.files += linkedFile("a")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+
+        val removed = reconciler.pruneMissing("local-linked-x", setOf("a"))
+
+        assertTrue(removed.isEmpty())
+        assertEquals(0, catalog.transactions)
+    }
+
+    @Test
+    fun `pruning never deletes a linked original`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.files += linkedFile("a")
+        val originals = FakeOriginals()
+        val reconciler = LocalLibraryReconciler(catalog, originals)
+
+        reconciler.pruneMissing("local-linked-x", emptySet())
+
+        assertEquals(0, originals.deleted)
+    }
+
+    @Test
+    fun `series rows follow the books that carry them`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += linkedBook("a", seriesId = "s1", title = "Volume 1")
+        catalog.books += linkedBook("b", seriesId = "s1", title = "Volume 2")
+        catalog.books += linkedBook("c", seriesId = "s2", title = "Alone")
+        catalog.progressRows += LocalReadingProgressEntity(bookId = "a", page = 10, completed = true, updatedAtMs = 0)
+        catalog.seriesRows["s2"] = seriesRow("s2")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+
+        reconciler.rebuildSeries("local-linked-x")
+
+        val s1 = catalog.seriesRows.getValue("s1")
+        assertEquals(2, s1.bookCount)
+        assertEquals(1, s1.unreadCount)
+        assertEquals(1, catalog.seriesRows.getValue("s2").bookCount)
+    }
+
+    @Test
+    fun `a series whose last volume left does not stay as an empty card`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.seriesRows["gone"] = seriesRow("gone")
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+
+        reconciler.rebuildSeries("local-linked-x")
+
+        assertTrue(catalog.seriesRows.isEmpty())
+    }
+
+    @Test
+    fun `a folder series is titled by the series name its rows carry`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.books += linkedBook(
+            "a",
+            seriesId = "s1",
+            title = "Saga 01",
+            seriesTitle = "Saga",
+        )
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+
+        reconciler.rebuildSeries("local-linked-x")
+
+        assertEquals("Saga", catalog.seriesRows.getValue("s1").title)
+    }
+
+    @Test
+    fun `a linked book is committed without a managed original`() = runTest {
+        val catalog = FakeCatalog()
+        // No managed path resolves at all: a linked row must still commit.
+        val originals = FakeOriginals().apply { resolveTo = null }
+        val reconciler = LocalLibraryReconciler(catalog, originals)
+
+        reconciler.commitLinkedBook(linkedBook("a"), linkedFile("a"))
+
+        assertEquals(listOf("book", "file"), catalog.writes)
+        assertEquals(1, catalog.transactions)
+    }
+
+    @Test
+    fun `removing a linked library drops its rows and keeps its files`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.files += linkedFile("a")
+        catalog.books += linkedBook("a")
+        catalog.seriesRows["s1"] = seriesRow("s1")
+        catalog.sourceRows += LocalSourceEntity(
+            libraryId = "local-linked-x",
+            kind = LocalSourceKind.LINKED,
+            displayName = "Folder",
+            treeUri = "content://tree/x",
+            createdAtMs = 0,
+        )
+        val originals = FakeOriginals()
+        val reconciler = LocalLibraryReconciler(catalog, originals)
+
+        reconciler.deleteLinkedLibrary("local-linked-x")
+
+        assertTrue(catalog.books.isEmpty())
+        assertTrue(catalog.files.isEmpty())
+        assertTrue(catalog.seriesRows.isEmpty())
+        assertTrue(catalog.sourceRows.isEmpty())
+        assertEquals(0, originals.deleted)
+    }
+
+    @Test
+    fun `write gate serializes overlapping mutations`() = runBlocking {        val gate = LocalWriteGate()
         val active = AtomicInteger()
         val maxActive = AtomicInteger()
         val jobs = (1..8).map {
@@ -159,29 +282,103 @@ class LocalLibraryReconcilerTest {
         normalizedValue = "author",
     )
 
+    private fun linkedBook(
+        bookId: String,
+        seriesId: String? = null,
+        title: String = bookId,
+        seriesTitle: String = "",
+    ) = LocalBookEntity(
+        bookId = bookId,
+        libraryId = "local-linked-x",
+        seriesId = seriesId,
+        title = title,
+        number = "1",
+        mediaType = "application/zip",
+        pageCount = 20,
+        numberSort = 1f,
+        oneshot = seriesId == null,
+        createdAtMs = 1,
+        lastModifiedAtMs = 2,
+        metadataJson = LocalMetadataCodec.encode(
+            LocalBookMetadata(title = title, seriesTitle = seriesTitle),
+        ),
+    )
+
+    private fun linkedFile(bookId: String) = LocalBookFileEntity(
+        libraryId = "local-linked-x",
+        locationKey = "content://document/$bookId",
+        bookId = bookId,
+        sourceKind = LocalSourceKind.LINKED,
+        documentId = "document:$bookId",
+        displayName = "$bookId.cbz",
+        sizeBytes = 10,
+        lastModifiedMs = 2,
+        recordedAtMs = 3,
+    )
+
+    private fun seriesRow(seriesId: String) = LocalSeriesEntity(
+        seriesId = seriesId,
+        libraryId = "local-linked-x",
+        title = seriesId,
+        createdAtMs = 1,
+        lastModifiedAtMs = 2,
+    )
+
     private class FakeCatalog : LocalCatalogStore {
         var transactions = 0
         val writes = mutableListOf<String>()
         var book: LocalBookEntity? = null
         var file: LocalBookFileEntity? = null
+        val books = mutableListOf<LocalBookEntity>()
+        val files = mutableListOf<LocalBookFileEntity>()
+        val seriesRows = mutableMapOf<String, LocalSeriesEntity>()
+        val progressRows = mutableListOf<LocalReadingProgressEntity>()
+        val sourceRows = mutableListOf<LocalSourceEntity>()
 
         override suspend fun <T> transaction(block: suspend () -> T): T {
             transactions++
             return block()
         }
 
-        override suspend fun source(libraryId: String): LocalSourceEntity? = null
-        override suspend fun book(bookId: String): LocalBookEntity? = book
-        override suspend fun fileForBook(bookId: String): LocalBookFileEntity? = file
-        override suspend fun fileByFullHash(libraryId: String, fullHash: String): LocalBookFileEntity? = null
+        override suspend fun source(libraryId: String): LocalSourceEntity? =
+            sourceRows.firstOrNull { it.libraryId == libraryId }
+
+        override suspend fun book(bookId: String): LocalBookEntity? =
+            books.firstOrNull { it.bookId == bookId } ?: this.book
+
+        override suspend fun fileForBook(bookId: String): LocalBookFileEntity? =
+            files.firstOrNull { it.bookId == bookId } ?: file
+
+        override suspend fun fileByFullHash(libraryId: String, fullHash: String): LocalBookFileEntity? =
+            files.firstOrNull { it.libraryId == libraryId && it.fullHash == fullHash }
+
+        override suspend fun filesForLibrary(libraryId: String): List<LocalBookFileEntity> =
+            files.filter { it.libraryId == libraryId }
+
+        override suspend fun booksForLibrary(libraryId: String): List<LocalBookEntity> =
+            books.filter { it.libraryId == libraryId }
+
+        override suspend fun seriesForLibrary(libraryId: String): List<LocalSeriesEntity> =
+            seriesRows.values.filter { it.libraryId == libraryId }
+
+        override suspend fun allProgress(): List<LocalReadingProgressEntity> = progressRows
 
         override suspend fun upsertBook(book: LocalBookEntity) {
             this.book = book
+            books.removeAll { it.bookId == book.bookId }
+            books += book
             writes += "book"
         }
 
         override suspend fun upsertFile(file: LocalBookFileEntity) {
+            files.removeAll { it.libraryId == file.libraryId && it.locationKey == file.locationKey }
+            files += file
             writes += "file"
+        }
+
+        override suspend fun upsertSeries(series: LocalSeriesEntity) {
+            seriesRows[series.seriesId] = series
+            writes += "series"
         }
 
         override suspend fun upsertMetadata(entries: List<LocalMetadataIndexEntity>) {
@@ -189,7 +386,28 @@ class LocalLibraryReconcilerTest {
         }
 
         override suspend fun deleteBookCascade(bookId: String) {
+            books.removeAll { it.bookId == bookId }
+            files.removeAll { it.bookId == bookId }
             writes += "cascade"
+        }
+
+        override suspend fun deleteSeriesRow(seriesId: String) {
+            seriesRows.remove(seriesId)
+            writes += "delete-series"
+        }
+
+        override suspend fun deleteSeriesForLibrary(libraryId: String) {
+            seriesRows.values.removeAll { it.libraryId == libraryId }
+            writes += "delete-series-all"
+        }
+
+        override suspend fun deleteSeriesSourcesForLibrary(libraryId: String) {
+            writes += "delete-series-sources"
+        }
+
+        override suspend fun deleteSourceRow(libraryId: String) {
+            sourceRows.removeAll { it.libraryId == libraryId }
+            writes += "delete-source"
         }
     }
 

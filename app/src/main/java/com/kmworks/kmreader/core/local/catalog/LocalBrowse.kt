@@ -80,9 +80,15 @@ internal object LocalBrowse {
         options: BrowseOptions?,
         term: String?,
         seriesId: String? = null,
+        libraryIds: Collection<String>? = null,
     ): List<Row> {
         var result = rows
         if (seriesId != null) result = result.filter { it.book.seriesId == seriesId }
+        // On My Device now holds more than one library (the managed shelf plus each linked folder),
+        // so a scope choice has to filter here too — it is the same dimension the server filters on.
+        if (!libraryIds.isNullOrEmpty()) {
+            result = result.filter { it.book.libraryId in libraryIds }
+        }
         if (options != null) {
             result = result.filter { matchesReadStatus(it.readState, options.readStatuses) }
             result = result.filter { matchesOneshot(it.book.oneshot, options.oneshot) }
@@ -155,9 +161,13 @@ internal object LocalBrowse {
         options: BrowseOptions?,
         term: String?,
         excludeOneshot: Boolean = false,
+        libraryIds: Collection<String>? = null,
     ): List<SeriesRow> {
         var result = rows
         if (excludeOneshot) result = result.filterNot { it.oneshot }
+        if (!libraryIds.isNullOrEmpty()) {
+            result = result.filter { it.series.libraryId in libraryIds }
+        }
         if (options != null) {
             result = result.filter { matchesReadStatus(it.readState, options.readStatuses) }
             result = result.filter {

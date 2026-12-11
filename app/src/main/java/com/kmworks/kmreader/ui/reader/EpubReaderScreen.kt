@@ -142,6 +142,7 @@ import com.kmworks.kmreader.core.epub.EpubImageTarget
 import com.kmworks.kmreader.core.epub.EpubJs
 import com.kmworks.kmreader.core.epub.EpubJsBridge
 import com.kmworks.kmreader.core.epub.EpubLinkDto
+import com.kmworks.kmreader.core.epub.LocalEpubContent
 import com.kmworks.kmreader.core.epub.EpubPageCountStore
 import com.kmworks.kmreader.core.epub.EpubPageInsets
 import com.kmworks.kmreader.core.epub.EpubPositionIndex
@@ -170,6 +171,7 @@ import com.kmworks.kmreader.core.reader.EpubBookmarkSse
 import com.kmworks.kmreader.core.reader.EpubOverlayItem
 import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.fonts.FontRepository
+import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.ReadListReadingService
@@ -178,6 +180,7 @@ import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.CustomFont
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import java.net.URLDecoder
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -261,6 +264,8 @@ class EpubReaderViewModel @Inject constructor(
     private val positionIndexStore: EpubPositionIndexStore,
     private val pageCountStore: EpubPageCountStore,
     private val offlineLibrary: OfflineLibrary,
+    /** On My Device's EPUB channel: manifest, resources and progression from the book's own file. */
+    private val localEpub: LocalEpubContent,
     private val downloadRepository: DownloadRepository,
     private val fontRepository: FontRepository,
     private val bookmarkRepository: EpubBookmarkRepository,
@@ -277,7 +282,8 @@ class EpubReaderViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        EpubUiState(hasSession = sessionManager.clients.value != null),
+        // On My Device is a signed-in session without a server: the reader must open there too.
+        EpubUiState(hasSession = sessionManager.activeSession.value.isSignedIn),
     )
     val uiState: StateFlow<EpubUiState> = _uiState.asStateFlow()
 
@@ -368,7 +374,12 @@ class EpubReaderViewModel @Inject constructor(
         // An EPUB reader is a reading session too: hold list refreshes while it is open and release them on
         // close, the same deferral the comic reader applies (see ContentChangeBus.readerOpened).
         contentChangeBus.readerOpened()
-        viewModelScope.coroutineContext[Job]?.invokeOnCompletion { contentChangeBus.readerClosed() }
+        viewModelScope.coroutineContext[Job]?.invokeOnCompletion {
+            contentChangeBus.readerClosed()
+            // A local book's file is resolved once per open; drop it so the next open re-resolves the
+            // source (a linked document can have been rescanned or forgotten in between).
+            bookDtoId?.takeIf { LocalIds.isBook(it) }?.let(localEpub::release)
+        }
         viewModelScope.launch {
             appSettings.progressRecordingThreshold.collect { progressThreshold = it }
         }
@@ -405,7 +416,7 @@ class EpubReaderViewModel @Inject constructor(
     fun requestSearch() {
         viewModelScope.launch {
             val dtoId = bookDtoId ?: return@launch
-            val cached = withContext(Dispatchers.IO) { offlineLibrary.epubFile(dtoId) != null }
+            val cached = withContext(Dispatchers.IO) { epubFileFor(dtoId) != null }
             if (cached) {
                 openSearchPanel()
                 return@launch
@@ -493,10 +504,21 @@ class EpubReaderViewModel @Inject constructor(
         if (query.isNotBlank()) onSearchQueryChange(query)
     }
 
+    /**
+     * The EPUB file this reader can open: the local book's own file, or the downloaded copy of a
+     * server book. Null means the book is not on the device, which is the search/download gate.
+     */
+    private suspend fun epubFileFor(dtoId: String): File? =
+        if (LocalIds.isBook(dtoId)) {
+            localEpub.prepare(dtoId)
+        } else {
+            offlineLibrary.epubFile(dtoId)
+        }
+
     private suspend fun performSearch(query: String, generation: Long) {
         val dtoId = bookDtoId ?: return
         val chapters = _uiState.value.chapters
-        val epub = withContext(Dispatchers.IO) { offlineLibrary.epubFile(dtoId) }
+        val epub = withContext(Dispatchers.IO) { epubFileFor(dtoId) }
         if (epub == null) {
             // The download can be removed while the panel is open; restore the same cache gate and
             // drop text from the old archive before a replacement download arrives.
@@ -565,7 +587,7 @@ class EpubReaderViewModel @Inject constructor(
         if (loadedBookId == book.id) return
         loadedBookId = book.id
         sessionReadListStableId = readListStableId
-        if (sessionManager.clients.value == null) return
+        if (!sessionManager.activeSession.value.isSignedIn) return
         _uiState.value = _uiState.value.copy(loading = true, error = null)
         viewModelScope.launch {
             val dtoId = DetailIdRegistry.bookDtoId(book.id)
@@ -599,7 +621,10 @@ class EpubReaderViewModel @Inject constructor(
             bookmarkJob?.cancel()
             bookmarkSseJob?.cancel()
             bookmarkSyncJob?.cancel()
-            val namespace = sessionManager.clients.value?.cacheNamespace
+            // Bookmarks are stored per instance namespace. On My Device has its own namespace, so the
+            // local store answers immediately and the remote sync simply never engages (no server
+            // owns this book); a Komga book keeps the server's namespace as before.
+            val namespace = sessionManager.activeSession.value.cacheNamespace
             bookmarkNamespace = namespace
             if (namespace == null) {
                 _bookmarks.value = emptyList()
@@ -610,6 +635,8 @@ class EpubReaderViewModel @Inject constructor(
             }
             // Offline first: a downloaded EPUB carries its own manifest, so the TOC and the
             // reading order survive without the server; the network manifest stays authoritative.
+            // A local book has no server at all: `EpubRepository` rebuilds the same manifest from
+            // its own file.
             val manifest = runCatching { epubRepository.manifest(dtoId) }.getOrNull()
                 ?: offlineLibrary.epubManifest(dtoId)
             val order = manifest?.readingOrder.orEmpty()
@@ -1087,6 +1114,16 @@ class EpubReaderViewModel @Inject constructor(
     /** Forwards resource interception (called synchronously on the WebViewClient thread). */
     fun fetchResource(href: String): EpubResource? {
         val dtoId = bookDtoId ?: return null
+        // A local book's resources come from its own file. There is no server to fall back to, and
+        // asking one would fetch a book this device never uploaded.
+        if (LocalIds.isBook(dtoId)) {
+            val local = localEpub.resourceBlocking(dtoId, href) ?: return null
+            return if (local.mimeType == "application/octet-stream") {
+                EpubResource(local.data, EpubWeb.mediaTypeFor(href), local.encoding)
+            } else {
+                local
+            }
+        }
         // Downloaded EPUB first: no network round trip and the reader works offline. The zip
         // stores resources as plain paths, which is exactly the normalized href.
         offlineLibrary.epubResourceBlocking(dtoId, href)?.let {
@@ -1194,6 +1231,7 @@ class EpubReaderViewModel @Inject constructor(
                 totalProgression = total,
                 deviceId = deviceId,
                 deviceName = deviceName,
+                completed = completed,
             )
             if (ok) {
                 hasRecorded = true

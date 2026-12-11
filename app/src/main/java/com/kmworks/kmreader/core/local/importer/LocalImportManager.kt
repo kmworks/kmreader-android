@@ -14,6 +14,7 @@ import androidx.core.net.toUri
 import androidx.work.workDataOf
 import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
+import com.kmworks.kmreader.core.local.content.LocalEpub
 import com.kmworks.kmreader.core.local.content.LocalPageProvider
 import com.kmworks.kmreader.core.local.content.pageCountOf
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
@@ -23,7 +24,6 @@ import com.kmworks.kmreader.core.local.db.LocalImportJobDao
 import com.kmworks.kmreader.core.local.db.LocalImportJobEntity
 import com.kmworks.kmreader.core.local.db.LocalImportState
 import com.kmworks.kmreader.core.local.db.LocalMetadataIndexEntity
-import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalSeriesSourceEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceKind
@@ -68,6 +68,18 @@ sealed interface LocalImportOutcome {
     data object Duplicate : LocalImportOutcome
     data class Failed(val code: String, val message: String, val transient: Boolean = false) : LocalImportOutcome
 }
+
+/**
+ * What an external Open-In / share intent turned into.
+ *
+ * [duplicates] are documents already queued or copying, [unsupported] are files this app does not
+ * read. The caller reports the three cases differently, so they cannot be folded into one count.
+ */
+data class LocalImportRequest(
+    val queued: Int = 0,
+    val duplicates: Int = 0,
+    val unsupported: Int = 0,
+)
 
 /**
  * The managed import pipeline.
@@ -119,6 +131,32 @@ class LocalImportManager @Inject constructor(
         jobDao.upsert(job)
         enqueueWork(jobId)
         jobId
+    }
+
+    /**
+     * Queue the files of an external Open-In / share intent.
+     *
+     * A share sheet can name the same document more than once, and a second share while the first is
+     * still copying is the same request: both are dropped here instead of being imported twice and
+     * reported as duplicates afterwards. The caller gets the counts so it can say what happened —
+     * "importing" is not the same answer as "that type is not supported".
+     */
+    suspend fun enqueueAll(uris: List<Uri>): LocalImportRequest = withContext(Dispatchers.IO) {
+        val distinct = uris.distinctBy { it.toString() }
+        val inFlight = jobDao.recent(IN_FLIGHT_WINDOW)
+            .filter { it.state in UNFINISHED_STATES }
+            .mapTo(mutableSetOf()) { it.sourceUri }
+        var queued = 0
+        var duplicates = 0
+        var unsupported = 0
+        for (uri in distinct) {
+            if (uri.toString() in inFlight) {
+                duplicates++
+                continue
+            }
+            if (enqueue(uri) != null) queued++ else unsupported++
+        }
+        LocalImportRequest(queued = queued, duplicates = duplicates, unsupported = unsupported)
     }
 
     /** Re-queue every job that was interrupted (state persisted, work gone). */
@@ -214,18 +252,33 @@ class LocalImportManager @Inject constructor(
             return LocalImportOutcome.Duplicate
         }
 
-        val pageCount = pageCountOf(staging, mediaType)
+        val epub = if (LocalBookFormat.isEpub(mediaType)) LocalEpub.parse(staging) else null
+        if (LocalBookFormat.isEpub(mediaType) && epub == null) {
+            return LocalImportOutcome.Failed("invalid", "The EPUB package cannot be read")
+        }
+        // Rights management fails closed: half-reading a protected book would import a book that
+        // renders as blank pages and looks like a bug in the reader.
+        if (epub?.drmProtected == true) {
+            return LocalImportOutcome.Failed("drm", "This EPUB is protected by DRM")
+        }
+        val pageCount = epub?.pageCount ?: pageCountOf(staging, mediaType)
         if (pageCount <= 0) {
             return LocalImportOutcome.Failed("invalid", "The file has no readable pages")
         }
 
         val bookId = LocalIds.newBookId()
-        val metadata = ComicInfoParser.parse(staging, mediaType) ?: LocalBookMetadata()
+        val metadata = epub?.toLocalMetadata() ?: ComicInfoParser.parse(staging, mediaType) ?: LocalBookMetadata()
         val stem = job.displayName.substringBeforeLast('.', job.displayName).replace('_', ' ').trim()
         val title = metadata.title.ifBlank { stem }
+        // Grouping, in the order the plan fixes it: an EPUB's own series metadata (Calibre
+        // `calibre:series` / EPUB 3 collection) first, then ComicInfo's `<Series>` — the only signal a
+        // managed archive has, because there is no folder to group by.
         val seriesTitle = metadata.seriesTitle.ifBlank { stem }
         val oneshot = metadata.seriesTitle.isBlank()
         val number = metadata.number
+        // A comic EPUB is DIVINA content (page images in the spine), exactly as a server book with
+        // `epubDivinaCompatible` opens in the comic reader.
+        val epubDivinaCompatible = epub?.let { LocalEpub.comicPageHrefs(staging).isNotEmpty() }
         val now = System.currentTimeMillis()
 
         jobDao.upsert(job.copy(state = LocalImportState.COMMITTING, stagingPath = staging.path))
@@ -239,7 +292,11 @@ class LocalImportManager @Inject constructor(
             ?: return LocalImportOutcome.Failed("path", "The imported file left the managed tree")
         val fileSize = target.length()
 
-        val seriesId = LocalIds.seriesIdForKey("managed:$seriesTitle")
+        // A real series is keyed by its title (that is what makes two volumes the same series); a
+        // one-shot is keyed by its book id, so two unrelated files that happen to share a name do not
+        // become one series. Either way every local book has a series, like a Komga one-shot does.
+        val seriesKey = if (oneshot) "managed:oneshot:$bookId" else "managed:$seriesTitle"
+        val seriesId = LocalIds.seriesIdForKey(seriesKey)
         val book = LocalBookEntity(
             bookId = bookId,
             libraryId = libraryId,
@@ -251,10 +308,11 @@ class LocalImportManager @Inject constructor(
             numberSort = number.toFloatOrNull() ?: 0f,
             oneshot = oneshot,
             mediaStatus = "READY",
+            epubDivinaCompatible = epubDivinaCompatible,
             createdAtMs = now,
             lastModifiedAtMs = now,
             metadataJson = LocalMetadataCodec.encode(metadata.copy(title = title, seriesTitle = seriesTitle)),
-            metadataParserVersion = 1,
+            metadataParserVersion = PARSER_VERSION,
         )
         val file = LocalBookFileEntity(
             libraryId = libraryId,
@@ -267,12 +325,21 @@ class LocalImportManager @Inject constructor(
             lastModifiedMs = now,
             partialHash = hash,
             fullHash = hash,
-            metadataParserVersion = 1,
+            metadataParserVersion = PARSER_VERSION,
             recordedAtMs = now,
         )
         reconciler.commitManagedBook(book, file, metadataIndex(bookId, metadata, seriesTitle))
         ensureManagedSource(libraryId, now)
-        upsertSeries(seriesId, libraryId, seriesTitle, now)
+        reconciler.rebuildSeries(libraryId)
+        catalog.upsertSeriesSource(
+            LocalSeriesSourceEntity(
+                libraryId = libraryId,
+                sourceKey = seriesKey,
+                seriesId = seriesId,
+                sourceKind = if (epub != null) "epub-metadata" else "comicinfo",
+                updatedAtMs = now,
+            ),
+        )
         // Cover is derived, so a failure here must not fail the import: the shelf falls back to the
         // placeholder and the next projection retries it.
         runCatching { pageProvider.coverFile(bookId) }
@@ -351,36 +418,6 @@ class LocalImportManager @Inject constructor(
         )
     }
 
-    private suspend fun upsertSeries(seriesId: String, libraryId: String, title: String, now: Long) {
-        val existing = catalog.series(seriesId)
-        val books = catalog.booksForSeries(seriesId)
-        val progress = catalog.allProgress()
-        val read = books.count { book -> progress.any { it.bookId == book.bookId && it.completed } }
-        catalog.upsertSeries(
-            LocalSeriesEntity(
-                seriesId = seriesId,
-                libraryId = libraryId,
-                title = title,
-                readDirection = existing?.readDirection,
-                bookCount = books.size,
-                unreadCount = (books.size - read).coerceAtLeast(0),
-                createdAtMs = existing?.createdAtMs ?: now,
-                lastModifiedAtMs = now,
-                metadataJson = existing?.metadataJson ?: "{}",
-                metadataParserVersion = 1,
-            ),
-        )
-        catalog.upsertSeriesSource(
-            LocalSeriesSourceEntity(
-                libraryId = libraryId,
-                sourceKey = "managed:$title",
-                seriesId = seriesId,
-                sourceKind = "comicinfo",
-                updatedAtMs = now,
-            ),
-        )
-    }
-
     private fun metadataIndex(
         bookId: String,
         metadata: LocalBookMetadata,
@@ -415,8 +452,34 @@ class LocalImportManager @Inject constructor(
         const val TAG = "LocalImport"
         const val MAX_ATTEMPTS = 3
         const val MANAGED_LIBRARY_NAME = "On My Device"
+
+        /** Bumped when the parser learns a field, so a rescan can re-evaluate old rows deliberately. */
+        const val PARSER_VERSION = 2
+
+        /**
+         * How many recent jobs a share intent checks for the same document. A share re-sent while
+         * the first copy is still running is the same request; older rows are history, not in flight.
+         */
+        const val IN_FLIGHT_WINDOW = 100
+
+        private val UNFINISHED_STATES = listOf(
+            LocalImportState.QUEUED,
+            LocalImportState.COPYING,
+            LocalImportState.VALIDATING,
+            LocalImportState.COMMITTING,
+        )
     }
 }
+
+/** The import's metadata shape, from an EPUB package document. */
+private fun LocalEpub.Package.toLocalMetadata(): LocalBookMetadata = LocalBookMetadata(
+    title = title,
+    seriesTitle = seriesTitle,
+    number = seriesNumber,
+    summary = summary,
+    writers = authors,
+    publisher = publisher,
+)
 
 /** Hilt entry point for the worker (WorkManager is not Hilt-aware in this app). */
 @EntryPoint

@@ -6,9 +6,44 @@
     <string name="local_importing">正在导入 %1$s</string>
     <string name="local_importing_generic">正在导入…</string>
     <string name="local_empty_title">还没有书籍</string>
-    <string name="local_empty_body">CBZ、ZIP 和 PDF 会保存在本机，不会上传到任何地方。</string>
+    <string name="local_empty_body">CBZ、ZIP、PDF 与 EPUB 都保存在本机，不会上传到任何地方。</string>
     <string name="local_import_unsupported">暂不支持该文件类型。</string>
+    <string name="local_import_queued">正在导入到本机…</string>
     <string name="local_login_entry">使用本机模式</string>
     <string name="local_import_failed">导入失败：%1$d 个</string>
     <string name="local_instance_subtitle">存储在本机的书籍</string>
+
+    <!-- 本地库：导入的本机书架 + 每个链接目录 -->
+    <string name="settings_local_libraries_title">本地库</string>
+    <string name="settings_local_libraries_subtitle">本机上的文件夹</string>
+    <string name="local_libraries_intro">书籍会留在你选择的文件夹里。在这里移除只会忘记它，不会删除任何文件。</string>
+    <string name="local_libraries_add">添加文件夹</string>
+    <string name="local_libraries_not_a_folder">这不是文件夹。请选择一个文件夹，而不是单个文件。</string>
+    <string name="local_libraries_rescan">重新扫描</string>
+    <string name="local_libraries_oneshot">子文件夹按单本处理</string>
+    <string name="local_libraries_oneshot_subtitle">每个文件各自成书，包括子文件夹内的文件。关闭时，一级子文件夹各自成为一个系列。</string>
+    <string name="local_libraries_remove">移除</string>
+    <string name="local_libraries_remove_title">移除“%1$s”？</string>
+    <string name="local_libraries_remove_body">其中的书籍会从 KMReader 中移除，文件夹与文件本身不会被改动。</string>
+    <string name="local_libraries_scanning">正在扫描…</string>
+    <string name="local_libraries_failed">扫描失败：%1$s</string>
+    <string name="local_libraries_grant_lost">请重新授予该文件夹的访问权限，然后重新扫描。</string>
+    <string name="local_libraries_books">%1$d 本</string>
+    <string name="local_libraries_last_scan">上次扫描：%1$s</string>
+    <string name="local_libraries_empty">还没有链接任何文件夹。添加一个即可原地阅读。</string>
+    <string name="local_libraries_scan_result">新增 %1$d 本，移除 %2$d 本</string>
+    <string name="local_libraries_scan_skipped">跳过 %1$d 个（无法读取或不是书籍）</string>
+    <string name="local_libraries_managed">已导入书籍</string>
+    <string name="local_libraries_managed_subtitle">应用存储中的副本</string>
+
+    <!-- Open-In -->
+    <string name="local_import_confirm_title">导入到本机？</string>
+    <string name="local_import_confirm_body">书籍会被复制进 KMReader，当前连接的服务器不会改变。</string>
+    <string name="local_import_confirm_action">导入</string>
+    <string name="local_import_duplicate">本机已有这本书</string>
+    <string name="local_import_drm">这本 EPUB 受 DRM 保护</string>
+    <string name="local_import_open_failed">无法打开该文件。</string>
+
+    <!-- 从本地目录读取的阅读统计 -->
+    <string name="stats_local_catalog_note">由本机书籍统计</string>
 </resources>

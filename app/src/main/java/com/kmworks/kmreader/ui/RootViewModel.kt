@@ -6,6 +6,7 @@ import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.download.DownloadedIndex
+import com.kmworks.kmreader.core.local.linked.LocalLinkedLibraryManager
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.local.session.InstanceCapabilities
 import com.kmworks.kmreader.core.logging.AppLog
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -63,6 +65,7 @@ class RootViewModel @Inject constructor(
     private val sessionTokens: SessionTokenStore,
     private val failoverCoordinator: ServerFailoverCoordinator,
     private val bookmarkRepository: EpubBookmarkRepository,
+    private val localLibraries: LocalLinkedLibraryManager,
 ) : ViewModel() {
 
     val config: StateFlow<ServerConfig?> = configStore.config
@@ -146,18 +149,30 @@ class RootViewModel @Inject constructor(
 
     /**
      * The app came back to the foreground (wired to the activity lifecycle in AppRoot, the Android counterpart of the
-     * iOS `scenePhase == .active` reconnect).
+     * iOS `scenePhase == .active` handling).
      *
      * A socket that died while the app was not visible rarely reports anything: Wi-Fi power save, a NAT table drop or
      * a server restart leaves it half-open, and from the outside that is indistinguishable from a healthy idle stream.
      * Opening a fresh connection on foreground is the only reliable proof, and the kept cursor means the server replays
      * whatever happened while the app was away, so the screens catch up instead of silently staying stale.
+     *
+     * On My Device gets the same treatment for its own content, exactly as iOS does in
+     * `InstanceLifecycleCoordinator.handleScenePhase`: linked folders are rescanned here (30 s throttled, see
+     * `LocalLinkedLibraryManager.scanOnForeground`), because nothing else would ever notice a file the user dropped
+     * into one of them — this app schedules no periodic scan.
      */
     fun onForeground() {
         // The collector below opens a fresh stream after the ON_STOP disconnect. When the server was
         // unreachable, probe independently of that stream so disabling SSE does not disable recovery.
         val alreadyForeground = foreground.value
         foreground.value = true
+        // On My Device refreshes its own content on the same trip, independently of SSE: linked folders
+        // are rescanned here (30 s throttled, see LocalLinkedLibraryManager.scanOnForeground).
+        viewModelScope.launch(Dispatchers.IO) {
+            if (configStore.activeSession.first() is ActiveSession.Local) {
+                localLibraries.scanOnForeground()
+            }
+        }
         if (serverReachability.offline.value) {
             viewModelScope.launch(Dispatchers.IO) { recoverConnection() }
             return

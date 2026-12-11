@@ -34,6 +34,12 @@ data class LocalSourceEntity(
     val displayName: String,
     /** SAF tree URI for linked folders; null for the managed library. */
     val treeUri: String? = null,
+    /**
+     * Treat every file in a linked folder as its own one-shot book, instead of reading a first-level
+     * sub-directory as a series. Off by default, which is the folder rule a linked library starts
+     * with; the managed library ignores it (an import carries its own grouping).
+     */
+    val oneshotLibrary: Boolean = false,
     val createdAtMs: Long,
     val lastScanAtMs: Long? = null,
     val scanState: String = LocalSourceScanState.IDLE,

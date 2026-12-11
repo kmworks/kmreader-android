@@ -152,10 +152,11 @@ fun DashboardScreen(
             largeTitle = true,
             titleVisible = !pageListState.hasScrolled(),
             actions = {
-                // On My Device is a single library: the scope switch has one meaningful entry, so it is hidden
-                // (the same rule the library and browse tabs apply).
+                // A single shelf has nothing to scope: hide the switch instead of offering a menu whose
+                // every entry resolves to the same books. On My Device holds one library per linked
+                // folder, so that is a count, not a mode.
                 // Visibility-scope switch matching the library/list pages: text button + dropdown
-                if (!state.isLocal) Box {
+                if (!state.isLocal || state.libraries.size > 1) Box {
                     LibraryScopeButton(
                         scope = state.libraryScope,
                         pinnedIds = state.pinnedIds,

@@ -18,6 +18,7 @@ enum class SettingsPage {
     Stats,
     CustomFonts,
     Cache,
+    LocalLibraries,
     Network,
     Sse,
     Logs,

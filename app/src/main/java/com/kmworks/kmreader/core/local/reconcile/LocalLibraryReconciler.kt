@@ -6,7 +6,10 @@ import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
 import com.kmworks.kmreader.core.local.db.LocalLibraryDatabase
 import com.kmworks.kmreader.core.local.db.LocalMetadataIndexEntity
+import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
+import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.db.LocalSourceEntity
+import com.kmworks.kmreader.core.local.importer.LocalMetadataCodec
 import com.kmworks.kmreader.core.local.storage.LocalStorageLayout
 import java.io.File
 import javax.inject.Inject
@@ -22,11 +25,20 @@ interface LocalCatalogStore {
     suspend fun book(bookId: String): LocalBookEntity?
     suspend fun fileForBook(bookId: String): LocalBookFileEntity?
     suspend fun fileByFullHash(libraryId: String, fullHash: String): LocalBookFileEntity?
+    suspend fun filesForLibrary(libraryId: String): List<LocalBookFileEntity>
+    suspend fun booksForLibrary(libraryId: String): List<LocalBookEntity>
+    suspend fun seriesForLibrary(libraryId: String): List<LocalSeriesEntity>
+    suspend fun allProgress(): List<LocalReadingProgressEntity>
 
     suspend fun upsertBook(book: LocalBookEntity)
     suspend fun upsertFile(file: LocalBookFileEntity)
+    suspend fun upsertSeries(series: LocalSeriesEntity)
     suspend fun upsertMetadata(entries: List<LocalMetadataIndexEntity>)
     suspend fun deleteBookCascade(bookId: String)
+    suspend fun deleteSeriesRow(seriesId: String)
+    suspend fun deleteSeriesForLibrary(libraryId: String)
+    suspend fun deleteSeriesSourcesForLibrary(libraryId: String)
+    suspend fun deleteSourceRow(libraryId: String)
 }
 
 class RoomLocalCatalogStore @Inject constructor(
@@ -43,10 +55,28 @@ class RoomLocalCatalogStore @Inject constructor(
     override suspend fun fileByFullHash(libraryId: String, fullHash: String): LocalBookFileEntity? =
         dao.fileByFullHash(libraryId, fullHash)
 
+    override suspend fun filesForLibrary(libraryId: String): List<LocalBookFileEntity> =
+        dao.filesForLibrary(libraryId)
+
+    override suspend fun booksForLibrary(libraryId: String): List<LocalBookEntity> =
+        dao.booksForLibrary(libraryId)
+
+    override suspend fun seriesForLibrary(libraryId: String): List<LocalSeriesEntity> =
+        dao.seriesForLibrary(libraryId)
+
+    override suspend fun allProgress(): List<LocalReadingProgressEntity> = dao.allProgress()
+
     override suspend fun upsertBook(book: LocalBookEntity) = dao.upsertBook(book)
     override suspend fun upsertFile(file: LocalBookFileEntity) = dao.upsertFile(file)
+    override suspend fun upsertSeries(series: LocalSeriesEntity) = dao.upsertSeries(series)
     override suspend fun upsertMetadata(entries: List<LocalMetadataIndexEntity>) = dao.upsertMetadata(entries)
     override suspend fun deleteBookCascade(bookId: String) = dao.deleteBookCascade(bookId)
+    override suspend fun deleteSeriesRow(seriesId: String) = dao.deleteSeriesRow(seriesId)
+    override suspend fun deleteSeriesForLibrary(libraryId: String) = dao.deleteSeriesForLibrary(libraryId)
+    override suspend fun deleteSeriesSourcesForLibrary(libraryId: String) =
+        dao.deleteSeriesSourcesForLibrary(libraryId)
+
+    override suspend fun deleteSourceRow(libraryId: String) = dao.deleteSourceRow(libraryId)
 }
 
 /** File operations kept separate from the catalog so a database transaction never wraps I/O. */
@@ -114,6 +144,29 @@ class LocalLibraryReconciler @Inject constructor(
     }
 
     /**
+     * Commit a linked book: the original stays where the user keeps it, so nothing is required to
+     * exist under the managed tree. The row is still only written through this gate, which is what
+     * keeps "the file is gone" (a scan's business) separate from "the catalog changed".
+     */
+    suspend fun commitLinkedBook(
+        book: LocalBookEntity,
+        file: LocalBookFileEntity,
+        metadata: List<LocalMetadataIndexEntity> = emptyList(),
+    ) = exclusive {
+        val policy = requireNotNull(LocalSourcePolicy.forKind(file.sourceKind)) {
+            "Unknown local source kind: ${file.sourceKind}"
+        }
+        require(!policy.copiesIntoSandbox) { "A linked book is never copied into the sandbox" }
+        require(book.bookId == file.bookId) { "Book and file disagree on bookId" }
+        require(book.libraryId == file.libraryId) { "Book and file disagree on libraryId" }
+        catalog.transaction {
+            catalog.upsertBook(book)
+            catalog.upsertFile(file)
+            if (metadata.isNotEmpty()) catalog.upsertMetadata(metadata)
+        }
+    }
+
+    /**
      * Explicit "delete from device" for a managed book. The original is removed first; if that
      * fails the catalog row stays, because a row pointing at a file the user can still see is
      * recoverable, while a deleted file with no row is not. Linked books never take this path.
@@ -128,5 +181,72 @@ class LocalLibraryReconciler @Inject constructor(
 
         catalog.transaction { catalog.deleteBookCascade(bookId) }
         true
+    }
+
+    /**
+     * Drop the rows of books a completed scan did not find. Called only after a scan that walked the
+     * whole tree successfully: a revoked grant or an unreadable sub-directory must never be read as
+     * "the user deleted these books".
+     *
+     * The file is not touched — a linked book's original is never ours to delete.
+     */
+    suspend fun pruneMissing(libraryId: String, seenBookIds: Set<String>): List<String> = exclusive {
+        val gone = catalog.filesForLibrary(libraryId)
+            .filter { it.bookId !in seenBookIds }
+            .map { it.bookId }
+            .distinct()
+        if (gone.isNotEmpty()) {
+            catalog.transaction { gone.forEach { bookId -> catalog.deleteBookCascade(bookId) } }
+        }
+        gone
+    }
+
+    /**
+     * Rebuild one library's series rows from its books: counts and read state are aggregates, so the
+     * scan never has to patch them per file, and a removed volume cannot leave a stale count behind.
+     */
+    suspend fun rebuildSeries(libraryId: String) = exclusive {
+        val books = catalog.booksForLibrary(libraryId)
+        val progress = catalog.allProgress().associateBy { it.bookId }
+        val existing = catalog.seriesForLibrary(libraryId).associateBy { it.seriesId }
+        val now = System.currentTimeMillis()
+        val grouped = books.filter { it.seriesId != null }.groupBy { it.seriesId!! }
+        catalog.transaction {
+            grouped.forEach { (seriesId, volumes) ->
+                val previous = existing[seriesId]
+                val read = volumes.count { progress[it.bookId]?.completed == true }
+                val first = volumes.first()
+                val title = previous?.title
+                    ?: LocalMetadataCodec.decode(first.metadataJson).seriesTitle.ifBlank { first.title }
+                catalog.upsertSeries(
+                    LocalSeriesEntity(
+                        seriesId = seriesId,
+                        libraryId = libraryId,
+                        title = title,
+                        readDirection = previous?.readDirection,
+                        bookCount = volumes.size,
+                        unreadCount = (volumes.size - read).coerceAtLeast(0),
+                        createdAtMs = previous?.createdAtMs ?: volumes.minOf { it.createdAtMs },
+                        lastModifiedAtMs = now,
+                        metadataJson = previous?.metadataJson ?: "{}",
+                        metadataParserVersion = previous?.metadataParserVersion ?: 0,
+                    ),
+                )
+            }
+            // A series whose last volume was pruned must not stay on the shelf as an empty card.
+            existing.keys.filter { it !in grouped.keys }.forEach { seriesId ->
+                catalog.deleteSeriesRow(seriesId)
+            }
+        }
+    }
+
+    /** Remove a linked library: its rows only. The folder and every file in it stay untouched. */
+    suspend fun deleteLinkedLibrary(libraryId: String) = exclusive {
+        catalog.filesForLibrary(libraryId).map { it.bookId }.distinct().forEach { bookId ->
+            catalog.deleteBookCascade(bookId)
+        }
+        catalog.deleteSeriesForLibrary(libraryId)
+        catalog.deleteSeriesSourcesForLibrary(libraryId)
+        catalog.deleteSourceRow(libraryId)
     }
 }
