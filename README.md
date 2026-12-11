@@ -49,6 +49,42 @@ navigation model, translated to Android containers only.
   metadata, tracker section, `More` menu (edit, komf identify), and multi-select batch actions
   (mark read/unread, download, add to list, delete).
 
+### On My Device (Local Mode)
+
+A complete offline instance, no Komga server required. Enter it from the sign-in screen or the
+On My Device card on the server account page; the saved server session is kept, so switching back
+never needs a new login. Local Mode uses the same tabs, detail pages and readers as a server — it is
+an instance, not a second app.
+
+- **Managed imports** (CBZ/ZIP/PDF/EPUB) from the library tab or from Open-In / share sheets. Files
+  stream into staging, are hashed while copying, and commit through a WorkManager queue whose rows
+  outlive the process, so an interrupted import resumes. Duplicates are detected by content hash, a
+  pre-flight check refuses an import that does not fit in free storage, and a full disk is reported
+  instead of retried.
+- **Linked folders** through SAF: pick a directory and it becomes a library of its own. First-level
+  sub-directories are series, files at the root are one-shots (a folder can be marked one-shot to
+  drop the grouping), and EPUB metadata can name a series. Scanning happens on add, on demand, and on
+  returning to the foreground (throttled to one pass per 30 seconds) — there is no periodic
+  background scan. A linked original is never modified or deleted, a moved or renamed file keeps its
+  book id and reading progress by content hash, and a revoked grant fails the scan without pruning
+  a single row.
+- **Reading** uses the same DIVINA/PDF/EPUB readers with local reading progress, EPUB positions and
+  bookmarks, and reading statistics computed from the device catalog.
+- **Lists** come from two places and both are editable: what the files declare in ComicInfo
+  (`SeriesGroup` → collections of series, `AlternateSeries`/`StoryArc` + their numbers → read lists
+  of books, mapped the way Komga's `ComicInfoProvider` maps them) and what you create on the device.
+  Create, rename, delete, add and remove members, and reorder by dragging in member-management mode
+  (list layout, with the list's Ordered flag on). A rescan merges the file's declaration with your
+  edits instead of reverting them, and library scope, pins and filter presets are remembered per
+  instance.
+- **Not available locally**, because they need a server: downloads and share links, komf/tracker
+  integrations, smart lists, metadata editing and SSE-driven updates. Their entries are hidden rather
+  than shown as controls that can only fail.
+- **Storage**: durable rows live in `kmreader_local.db` (explicit migrations, never a destructive
+  fallback), managed originals under `filesDir/local-library`, and everything derived — pages,
+  covers, materialized copies — under `noBackupFilesDir` or the cache, so a cache wipe costs a
+  re-render and never a book. Only an explicit delete removes a managed original.
+
 ### Downloads
 
 Downloads are managed on device with WorkManager: a download list and queue with pause, resume,

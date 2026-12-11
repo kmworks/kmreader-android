@@ -169,6 +169,12 @@ post-generation fixes in `core/api/build.gradle.kts`.
   until release, then one write commits the full membership (`ActionRepository.reorderCollectionSeries`
   / `reorderReadListBooks`). Locally that renumbers `sortNumber`, marks the moved members `USER` and
   the collection `ordered`, which is exactly why a later derivation keeps the manual sequence.
+- **Local Mode hardening**: `LocalStorageBudget` pre-flights a managed import (source size + headroom)
+  and treats `ENOSPC` as final rather than retryable; `CoverMissCache` remembers "this book has no
+  cover" for ten minutes so a shelf does not re-decode the same failure on every pass;
+  `LocalMetadataCache` memoizes decoded metadata per `(bookId, metadataParserVersion, lastModifiedAtMs)`
+  because list projections otherwise parse every row's JSON on every query. Do not put a decode back on
+  the hot path without one of these.
 - **Local reading stats are their own source**: `LocalCatalogReadingStats` reads `kmreader_local.db`
   only (zero network), keeps the library filter, and reports minutes read from
   `local_reading_progress.readingTimeSeconds` — which a server cannot. `LocalReadingStats` stays the
