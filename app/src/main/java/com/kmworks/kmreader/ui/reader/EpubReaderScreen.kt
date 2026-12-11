@@ -3259,7 +3259,8 @@ private fun mapEpubThemeConfig(
         insetLeftVPx = pageInsets.leftVPx,
         insetRightVPx = pageInsets.rightVPx,
         // Every family resolves to a light/dark pair, so "dark theme" is exactly the dark slot
-        // being active — drives the JS dark-mode overrides (links, hard-coded colors, images).
+        // being active — drives the JS dark-mode overrides (links, hard-coded colors,
+        // publisher light backgrounds, images).
         darkTheme = dark,
     )
 }
