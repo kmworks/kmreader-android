@@ -95,4 +95,5 @@
     <string name="lists_reorder_hint">Long-press and drag to reorder</string>
     <string name="lists_reorder_requires_ordered">This list is sorted automatically. Turn on Ordered in Edit to arrange it by dragging.</string>
     <string name="lists_reorder_action">Reorder items</string>
+    <string name="lists_sort_list_order">List order</string>
 </resources>

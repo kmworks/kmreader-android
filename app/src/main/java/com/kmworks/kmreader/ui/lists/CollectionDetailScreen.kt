@@ -82,6 +82,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.runtime.SideEffect
+import com.kmworks.kmreader.data.isListOrder
+import com.kmworks.kmreader.data.SortListOrder
+import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.BrowseContentType
@@ -170,7 +173,7 @@ fun CollectionDetailScreen(
     LaunchedEffect(memberReorder.settling) {
         if (!memberReorder.settling) return@LaunchedEffect
         animate(
-            initialValue = memberReorder.dragOffsetY,
+            initialValue = memberReorder.displayOffsetY,
             targetValue = 0f,
             animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         ) { value, _ -> memberReorder.settle(value) }
@@ -481,6 +484,7 @@ fun CollectionDetailScreen(
                             selectionMode = selectionMode,
                             canBatch = state.isAdmin && state.hasSession && !offline,
                             canManageMembers = state.canManageMembers,
+                            listOrder = displayCollection.ordered && options.isListOrder(BrowseContentType.Series),
                             options = options,
                             loading = state.loading,
                             layout = layout,
@@ -534,6 +538,7 @@ fun CollectionDetailScreen(
                         selectionMode = selectionMode,
                         canBatch = state.isAdmin && state.hasSession && !offline,
                         canManageMembers = state.canManageMembers,
+                        listOrder = displayCollection.ordered && options.isListOrder(BrowseContentType.Series),
                         options = options,
                         loading = state.loading,
                         layout = layout,
@@ -787,6 +792,7 @@ private fun SeriesToolbar(
     selectionMode: CollectionSelectionMode?,
     canBatch: Boolean,
     canManageMembers: Boolean,
+    listOrder: Boolean,
     options: BrowseOptions,
     loading: Boolean,
     layout: BrowseLayout,
@@ -806,6 +812,7 @@ private fun SeriesToolbar(
             onApplyPreset = onApplyPreset,
             modifier = Modifier.weight(1f),
             loading = loading,
+            listOrder = listOrder,
         )
         if (selectionMode == null) {
             if (canBatch) {
@@ -918,7 +925,7 @@ private fun SeriesListRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .memberDragged(reorder?.draggingId == series.id, reorder?.dragOffsetY ?: 0f)
+            .memberDragged(reorder?.draggingId == series.id, reorder?.displayOffsetY ?: 0f)
             .onGloballyPositioned {
                 rowHeightPx = it.size.height.toFloat()
                 rowTopInWindow = it.positionInWindow().y

@@ -186,11 +186,15 @@ class LocalCatalogRepository @Inject constructor(
         page: Int = 0,
         size: Int = 50,
         unpaged: Boolean = false,
+        options: BrowseOptions? = null,
     ): Paged<SeriesDto> = withContext(Dispatchers.IO) {
         val collection = dao.collection(collectionId)?.takeUnless { it.deleted }
             ?: return@withContext Paged(emptyList(), hasMore = false)
         val rows = seriesRowsById()
-        val members = membersOf(collection, rows).mapNotNull { rows[it]?.let(::seriesDto) }
+        val memberRows = membersOf(collection, rows).mapNotNull { rows[it] }
+        // An explicit sort choice wins over the list's own sequence; List order (null) keeps it.
+        val orderedRows = if (options == null) memberRows else LocalBrowse.series(memberRows, options, "")
+        val members = orderedRows.map(::seriesDto)
         if (unpaged) {
             Paged(members, hasMore = false, totalElements = members.size.toLong())
         } else {
@@ -238,15 +242,16 @@ class LocalCatalogRepository @Inject constructor(
         page: Int = 0,
         size: Int = 50,
         unpaged: Boolean = false,
+        options: BrowseOptions? = null,
     ): Paged<BookDto> = withContext(Dispatchers.IO) {
         val header = dao.readList(readListId)?.takeUnless { it.deleted }
             ?: return@withContext Paged(emptyList(), hasMore = false)
         val rows = rows().associateBy { it.book.bookId }
         // Reuse the rows just read instead of querying the whole table a second time.
         val booksById = rows.mapValues { it.value.book }
-        val members = entriesOf(header, booksById).mapNotNull { bookId ->
-            rows[bookId]?.let { bookDto(it, file = dao.fileForBook(bookId)) }
-        }
+        val memberRows = entriesOf(header, booksById).mapNotNull { rows[it] }
+        val orderedRows = if (options == null) memberRows else LocalBrowse.books(memberRows, options, "", null)
+        val members = orderedRows.map { bookDto(it, file = dao.fileForBook(it.book.bookId)) }
         if (unpaged) {
             Paged(members, hasMore = false, totalElements = members.size.toLong())
         } else {

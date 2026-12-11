@@ -78,6 +78,31 @@ class MemberReorderStateTest {
     }
 
     @Test
+    fun `a swap does not push the row away from the finger`() {
+        val state = MemberReorderState(onCommit = { })
+
+        state.begin(index = 0, ids = listOf(1, 2, 3))
+        state.drag(amountY = 80f, rowHeightPx = 60f)
+
+        // The gesture travelled 80px and the row moved one 60px slot: only 20px of translation is
+        // left, which is exactly where the finger is.
+        assertEquals(20f, state.displayOffsetY)
+    }
+
+    @Test
+    fun `settling keeps the same visual position it was released at`() {
+        val state = MemberReorderState(onCommit = { })
+        state.begin(index = 0, ids = listOf(1, 2, 3))
+        state.drag(amountY = 80f, rowHeightPx = 60f)
+        val releasedAt = state.displayOffsetY
+
+        state.end()
+        state.settle(releasedAt)
+
+        assertEquals(releasedAt, state.displayOffsetY)
+    }
+
+    @Test
     fun `holding the finger near an edge asks for auto scroll`() {
         val state = MemberReorderState(onCommit = { })
         state.updateViewport(top = 100f, bottom = 900f)

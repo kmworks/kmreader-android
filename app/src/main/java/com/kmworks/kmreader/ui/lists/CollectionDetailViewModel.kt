@@ -4,6 +4,9 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
+import com.kmworks.kmreader.data.isListOrder
+import com.kmworks.kmreader.data.SortListOrder
+import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.data.ActionRepository
@@ -121,6 +124,8 @@ class CollectionDetailViewModel @Inject constructor(
      *  a forced refresh of the same entry keeps it). */
     private var contentId: Int? = null
     private var currentDtoId: String? = null
+    /** Whether this collection declares a manual order; read by the feed's sort override. */
+    private var collectionOrdered = false
     private val _options = MutableStateFlow(defaultBrowseOptions(BrowseContentType.Series))
     val options: StateFlow<BrowseOptions> = _options.asStateFlow()
     private var displayedOptions: BrowseOptions? = null
@@ -139,6 +144,13 @@ class CollectionDetailViewModel @Inject constructor(
                     page = page,
                     size = size,
                     extraConditions = listOf(leafCondition("collectionId", "is", dtoId)),
+                    // With Ordered on and no user-chosen sort, ask for the collection's own sequence:
+                    // the default title sort would otherwise undo a drag on every reload.
+                    sortOverride = if (collectionOrdered && _options.value.isListOrder(BrowseContentType.Series)) {
+                        emptyList()
+                    } else {
+                        null
+                    },
                 )
             }
         },
@@ -317,6 +329,7 @@ class CollectionDetailViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             try {
                 val collection = detailRepository.collectionDetail(dtoId)
+                if (collection != null) collectionOrdered = collection.ordered
                 if (collection == null) {
                     _uiState.update { it.copy(loading = false) }
                     return@launch
@@ -330,12 +343,17 @@ class CollectionDetailViewModel @Inject constructor(
                     collection.seriesIds
                 }
                 registerMembers(memberIds)
+                val orderedSeries = if (collection.ordered && _options.value.isListOrder(BrowseContentType.Series)) {
+                    series.inListOrder(memberIds, { it.id }, StableIds::series)
+                } else {
+                    series
+                }
                 _uiState.update {
                     it.copy(
                         loading = false,
                         name = collection.name,
                         ordered = collection.ordered,
-                        series = series,
+                        series = orderedSeries,
                         seriesDtoIds = memberIds,
                         hasMore = seriesFeed.hasMore,
                         heroThumbnail = detailRepository.collectionThumbnailUrl(dtoId),

@@ -161,6 +161,12 @@ post-generation fixes in `core/api/build.gradle.kts`.
   (`isAdmin || local`) — not on `isAdmin`, which still hides the server-only batch actions (edit
   metadata, delete files, komf). A scope still filters lists by whether a member belongs to the
   selected libraries.
+- **List order is a sort choice on list detail pages**: `SortListOrder` ("list.order") is offered first in
+  the options sheet of an ordered collection/read list, and `BrowseOptions.isListOrder` (that token, or the
+  untouched defaults) means "keep the DTO sequence". In that mode the query pins no sort and the loaded rows
+  are re-sorted by the membership (`inListOrder`) — otherwise the browse query's default title/volume sort
+  snaps a successful drag back on reload. Picking a real field sorts instead, locally through `LocalBrowse`
+  as well. Never let the chip name a sort field while the rows are in list order.
 - **Local member queries must read the conditions**: a collection/read list detail pins its membership
   through `extraConditions` (`collectionId` / `readListId`) in `browseSeriesPage` / `browseBooksPage`,
   so the local branch of those two methods has to answer `collectionSeries` / `readListBooks` — a

@@ -272,6 +272,8 @@ fun BrowseFilterChipFlow(
     onApplyPreset: (SavedFilter) -> Unit,
     modifier: Modifier = Modifier,
     loading: Boolean = false,
+    /** An ordered list detail shows its own sequence; the chip says so instead of naming a field. */
+    listOrder: Boolean = false,
 ) {
     var presetsOpen by remember { mutableStateOf(false) }
     val loadingLabel = stringResource(R.string.common_loading)
@@ -343,7 +345,13 @@ fun BrowseFilterChipFlow(
             onClick = onOpenOptions,
             label = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(browseSortFieldLabel(options.sortField, contentType))
+                    Text(
+                        if (listOrder) {
+                            stringResource(R.string.lists_sort_list_order)
+                        } else {
+                            browseSortFieldLabel(options.sortField, contentType)
+                        },
+                    )
                     if (loading) {
                         Spacer(Modifier.width(4.dp))
                         CircularProgressIndicator(
@@ -351,7 +359,7 @@ fun BrowseFilterChipFlow(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             strokeWidth = 2.dp,
                         )
-                    } else if (supportsSortDirection(options.sortField, contentType)) {
+                    } else if (!listOrder && supportsSortDirection(options.sortField, contentType)) {
                         Icon(
                             if (options.sortAscending) Icons.Filled.KeyboardArrowUp
                             else Icons.Filled.KeyboardArrowDown,
