@@ -14,6 +14,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Visual treatment of the row under the finger: it travels with the drag, floats above its
@@ -37,6 +42,9 @@ internal fun Modifier.memberDragged(dragging: Boolean, offsetY: Float): Modifier
         RoundedCornerShape(12.dp),
     )
 
+private const val AUTO_SCROLL_TICK_MS = 16L
+private const val AUTO_SCROLL_PX_PER_TICK = 24f
+
 /**
  * Long-press drag ordering of a list's members, in member-management mode.
  *
@@ -47,6 +55,9 @@ internal fun Modifier.memberDragged(dragging: Boolean, offsetY: Float): Modifier
  */
 internal class MemberReorderState(
     private val onCommit: (List<Int>) -> Unit,
+    private val scope: CoroutineScope? = null,
+    /** Scroll the member list by this many pixels while a drag is held at an edge. */
+    private val onAutoScroll: (Float) -> Unit = {},
 ) {
     /** Member stable ids in display order, or null while nothing is being dragged. */
     var order by mutableStateOf<List<Int>?>(null)
@@ -85,6 +96,7 @@ internal class MemberReorderState(
     private var current: List<Int> = emptyList()
     private var dragIndex = 0
     private var accumulatedPx by mutableFloatStateOf(0f)
+    private var autoScrollJob: Job? = null
 
     /** Start a drag of the row at [index] over [ids] (the visible members, in their current order). */
     fun begin(index: Int, ids: List<Int>) {
@@ -98,6 +110,16 @@ internal class MemberReorderState(
         edgeDirection = 0
         settling = false
         dragging = true
+        // The auto-scroll driver lives on the gesture, not on a composition effect: it starts exactly
+        // when the drag starts and stops exactly when it ends, whatever the list recomposes into.
+        autoScrollJob?.cancel()
+        autoScrollJob = scope?.launch {
+            while (isActive) {
+                val direction = edgeDirection
+                if (direction != 0) onAutoScroll(direction * AUTO_SCROLL_PX_PER_TICK)
+                delay(AUTO_SCROLL_TICK_MS)
+            }
+        }
     }
 
     /** The scrollable member area in window coordinates; drives [updateEdge]. */
@@ -112,11 +134,15 @@ internal class MemberReorderState(
             edgeDirection = 0
             return
         }
-        edgeDirection = when {
-            fingerWindowY < viewportTop + edgeThresholdPx -> -1
-            fingerWindowY > viewportBottom - edgeThresholdPx -> 1
+        // A generous activation zone (at least an eighth of the viewport): a small mismatch between
+        // the row's and the container's coordinates must not switch the feature off entirely.
+        val threshold = maxOf(edgeThresholdPx, (viewportBottom - viewportTop) / 8f)
+        val direction = when {
+            fingerWindowY < viewportTop + threshold -> -1
+            fingerWindowY > viewportBottom - threshold -> 1
             else -> 0
         }
+        edgeDirection = direction
     }
 
     /**
@@ -155,6 +181,8 @@ internal class MemberReorderState(
      * snapping. [order] and the elevation survive until [finishSettle], so nothing jumps on release.
      */
     fun end() {
+        autoScrollJob?.cancel()
+        autoScrollJob = null
         if (dragging && current != initial) onCommit(current)
         settling = dragging
         dragging = false
@@ -167,13 +195,15 @@ internal class MemberReorderState(
         }
     }
 
-    /** Frame of the settle animation: the row is on its way back to its slot. */
+        /** Frame of the settle animation: the row is on its way back to its slot. */
     fun settle(offsetY: Float) {
         dragOffsetY = offsetY
     }
 
     /** Settle finished: hand the display back to the real rows (already reordered by the commit). */
     fun finishSettle() {
+        autoScrollJob?.cancel()
+        autoScrollJob = null
         settling = false
         draggingId = null
         dragOffsetY = 0f

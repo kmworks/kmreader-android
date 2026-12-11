@@ -85,6 +85,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.runtime.SideEffect
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
@@ -180,14 +181,28 @@ fun ReadListDetailScreen(
     val (layout, setLayout) = rememberPersistentBrowseLayout("readListDetail", BrowseLayout.List)
     // Drag ordering belongs to member management, and to the list layout: a grid cell has no single
     // vertical axis to drag along, so the handle is only offered where the order is a column.
-    val memberReorder = remember { MemberReorderState { ids -> viewModel.reorderBooks(ids) } }
+    var activeScrollState by remember { mutableStateOf<ScrollState?>(null) }
+    val reorderScope = rememberCoroutineScope()
+    val memberReorder = remember {
+        MemberReorderState(
+            onCommit = { ids -> viewModel.reorderBooks(ids) },
+            scope = reorderScope,
+            onAutoScroll = { delta -> activeScrollState?.dispatchRawDelta(delta) },
+        )
+    }
     val options by viewModel.options.collectAsState()
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<ReadListSelectionMode?>(null) }
     // Dragging is only meaningful when the list declares a manual order: an unordered list is sorted
     // by volume, so a moved row would not stay where the user put it.
     val density = LocalDensity.current
-    LaunchedEffect(memberReorder) { memberReorder.edgeThresholdPx = with(density) { 88.dp.toPx() } }
+    val configuration = LocalConfiguration.current
+    // The edge is the *screen's* edge, not a container's: that is where the user drags to, and it
+    // does not depend on any container reporting its window coordinates correctly.
+    LaunchedEffect(memberReorder, configuration) {
+        memberReorder.edgeThresholdPx = with(density) { 88.dp.toPx() }
+        memberReorder.updateViewport(top = 0f, bottom = with(density) { configuration.screenHeightDp.dp.toPx() })
+    }
     // Settle back into the slot on release: the row keeps its elevation while it animates down, so
     // letting go does not look like the row jumped.
     LaunchedEffect(memberReorder.settling) {
@@ -393,21 +408,8 @@ fun ReadListDetailScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
-            // Auto-scroll while a drag is held near an edge: a list longer than one screen must still
-            // be reorderable without dropping and re-grabbing the row.
-            LaunchedEffect(memberReorder.dragging) {
-                if (!memberReorder.dragging) return@LaunchedEffect
-                val scrollState = if (maxWidth >= WideLayoutBreakpoint) wideListScrollState else narrowListScrollState
-                val speedPx = with(density) { 900.dp.toPx() }
-                var previous = withFrameNanos { it }
-                while (memberReorder.dragging) {
-                    withFrameNanos { now ->
-                        val deltaSeconds = ((now - previous) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                        previous = now
-                        val direction = memberReorder.edgeDirection
-                        if (direction != 0) scrollState.dispatchRawDelta(direction * speedPx * deltaSeconds)
-                    }
-                }
+            SideEffect {
+                activeScrollState = if (maxWidth >= WideLayoutBreakpoint) wideListScrollState else narrowListScrollState
             }
             GlassTopBar(
                 title = "",
@@ -519,12 +521,6 @@ fun ReadListDetailScreen(
                             .weight(1f)
                             .fillMaxHeight()
                             .verticalScroll(wideListScrollState)
-                            .onGloballyPositioned { coordinates ->
-                                memberReorder.updateViewport(
-                                    top = coordinates.positionInWindow().y,
-                                    bottom = coordinates.positionInWindow().y + coordinates.size.height,
-                                )
-                            }
                             .padding(top = glassTopBarTopPadding() + 8.dp, bottom = 8.dp),
                     ) {
                         if (continuation != null) {
@@ -575,12 +571,6 @@ fun ReadListDetailScreen(
                         .fillMaxSize()
                         .glassBackdropSource(barHazeState)
                         .verticalScroll(narrowListScrollState)
-                        .onGloballyPositioned { coordinates ->
-                            memberReorder.updateViewport(
-                                top = coordinates.positionInWindow().y,
-                                bottom = coordinates.positionInWindow().y + coordinates.size.height,
-                            )
-                        }
                         .padding(top = glassTopBarTopPadding() + 16.dp, bottom = 16.dp),
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
