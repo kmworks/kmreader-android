@@ -205,7 +205,7 @@ class LocalCatalogRepository @Inject constructor(
         withContext(Dispatchers.IO) {
             val booksById = dao.allBooks().associateBy { it.bookId }
             dao.readLists().filterNot { it.deleted }.mapNotNull { readList ->
-                val entries = entriesOf(readList.readListId, booksById)
+                val entries = entriesOf(readList, booksById)
                 if (!inScope(entries.map { booksById[it]?.libraryId }, libraryIds)) return@mapNotNull null
                 readListDto(readList, entries, booksById)
             }
@@ -220,7 +220,7 @@ class LocalCatalogRepository @Inject constructor(
     suspend fun readList(readListId: String): ReadListDto? = withContext(Dispatchers.IO) {
         val readList = dao.readList(readListId)?.takeUnless { it.deleted } ?: return@withContext null
         val booksById = dao.allBooks().associateBy { it.bookId }
-        readListDto(readList, entriesOf(readListId, booksById), booksById)
+        readListDto(readList, entriesOf(readList, booksById), booksById)
     }
 
     suspend fun readListBooks(
@@ -233,7 +233,7 @@ class LocalCatalogRepository @Inject constructor(
             ?: return@withContext Paged(emptyList(), hasMore = false)
         val rows = rows().associateBy { it.book.bookId }
         val booksById = dao.allBooks().associateBy { it.bookId }
-        val members = entriesOf(header.readListId, booksById).mapNotNull { bookId ->
+        val members = entriesOf(header, booksById).mapNotNull { bookId ->
             rows[bookId]?.let { bookDto(it, file = dao.fileForBook(bookId)) }
         }
         if (unpaged) {
@@ -250,7 +250,7 @@ class LocalCatalogRepository @Inject constructor(
         val booksById = dao.allBooks().associateBy { it.bookId }
         memberships.distinctBy { it.readListId }.mapNotNull { membership ->
             dao.readList(membership.readListId)?.takeUnless { it.deleted }?.let { readList ->
-                readListDto(readList, entriesOf(readList.readListId, booksById), booksById)
+                readListDto(readList, entriesOf(readList, booksById), booksById)
             }
         }
     }
@@ -323,18 +323,30 @@ class LocalCatalogRepository @Inject constructor(
             .map { it.seriesId }
     }
 
-    /** Members of a read list in its own order (`<AlternateNumber>` / `<StoryArcNumber>`), then by volume. */
+    /**
+     * Members of a read list in its own order when it declares one (`ordered`, from the edit sheet or
+     * a drag), in volume order otherwise. That declaration is what makes a manual sequence meaningful:
+     * an unordered list is sorted, so there is nothing to drag.
+     */
     private suspend fun entriesOf(
-        readListId: String,
+        readList: LocalReadListEntity,
         booksById: Map<String, LocalBookEntity>,
-    ): List<String> = dao.readListBooksFor(readListId)
+    ): List<String> = dao.readListBooksFor(readList.readListId)
         .filterNot { it.removed }
         .sortedWith(
-            compareBy(
-                { it.sortNumber },
-                { booksById[it.bookId]?.numberSort ?: 0f },
-                { it.bookId },
-            ),
+            if (readList.ordered) {
+                compareBy(
+                    { it.sortNumber },
+                    { booksById[it.bookId]?.numberSort ?: 0f },
+                    { it.bookId },
+                )
+            } else {
+                compareBy(
+                    { booksById[it.bookId]?.numberSort ?: 0f },
+                    { booksById[it.bookId]?.title.orEmpty() },
+                    { it.bookId },
+                )
+            },
         )
         .map { it.bookId }
 

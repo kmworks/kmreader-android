@@ -176,7 +176,10 @@ fun ReadListDetailScreen(
     val options by viewModel.options.collectAsState()
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<ReadListSelectionMode?>(null) }
-    val reordering = selectionMode == ReadListSelectionMode.Members && layout == BrowseLayout.List
+    // Dragging is only meaningful when the list declares a manual order: an unordered list is sorted
+    // by volume, so a moved row would not stay where the user put it.
+    val reordering = selectionMode == ReadListSelectionMode.Members && layout == BrowseLayout.List &&
+        displayReadList.ordered
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var batchEditOpen by remember { mutableStateOf(false) }
     var batchEditLoading by remember { mutableStateOf(false) }
@@ -328,6 +331,14 @@ fun ReadListDetailScreen(
                 )
 
                 ReadListSelectionMode.Members -> Column {
+                    if (!displayReadList.ordered) {
+                        Text(
+                            text = stringResource(R.string.lists_reorder_requires_ordered),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
                     if (state.memberRemovalRunning) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }

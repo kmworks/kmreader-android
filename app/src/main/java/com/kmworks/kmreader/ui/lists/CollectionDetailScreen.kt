@@ -137,7 +137,10 @@ fun CollectionDetailScreen(
     // Drag ordering belongs to member management, and to the list layout: a grid cell has no single
     // vertical axis to drag along, so the handle is only offered where the order is a column.
     val memberReorder = remember { MemberReorderState { ids -> viewModel.reorderSeries(ids) } }
-    val reordering = selectionMode == CollectionSelectionMode.Members && layout == BrowseLayout.List
+    // Same declaration as Komga: an unordered collection is sorted by title, so dragging it would
+    // not stick. Enable Ordered in Edit to arrange it manually.
+    val reordering = selectionMode == CollectionSelectionMode.Members && layout == BrowseLayout.List &&
+        displayCollection.ordered
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var batchEditOpen by remember { mutableStateOf(false) }
     var batchDeleteOpen by remember { mutableStateOf(false) }
@@ -280,6 +283,14 @@ fun CollectionDetailScreen(
                 )
 
                 CollectionSelectionMode.Members -> Column {
+                    if (!displayCollection.ordered) {
+                        Text(
+                            text = stringResource(R.string.lists_reorder_requires_ordered),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
                     if (state.memberRemovalRunning) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
