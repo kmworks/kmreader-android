@@ -27,7 +27,7 @@ import com.kmworks.kmreader.core.local.db.LocalReadListEntity
 import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
 import com.kmworks.kmreader.core.local.db.LocalSeriesEntity
 import com.kmworks.kmreader.core.local.importer.LocalBookMetadata
-import com.kmworks.kmreader.core.local.importer.LocalMetadataCodec
+import com.kmworks.kmreader.core.local.importer.LocalMetadataCache
 import com.kmworks.kmreader.core.local.reconcile.LocalLibraryReconciler
 import com.kmworks.kmreader.core.local.session.LocalInstance
 import com.kmworks.kmreader.data.BrowseOptions
@@ -55,6 +55,7 @@ class LocalCatalogRepository @Inject constructor(
     private val importJobs: LocalImportJobDao,
     private val pages: LocalPageProvider,
     private val reconciler: LocalLibraryReconciler,
+    private val metadataCache: LocalMetadataCache,
 ) {
 
     // ---- Series / books ----
@@ -232,7 +233,8 @@ class LocalCatalogRepository @Inject constructor(
         val header = dao.readList(readListId)?.takeUnless { it.deleted }
             ?: return@withContext Paged(emptyList(), hasMore = false)
         val rows = rows().associateBy { it.book.bookId }
-        val booksById = dao.allBooks().associateBy { it.bookId }
+        // Reuse the rows just read instead of querying the whole table a second time.
+        val booksById = rows.mapValues { it.value.book }
         val members = entriesOf(header, booksById).mapNotNull { bookId ->
             rows[bookId]?.let { bookDto(it, file = dao.fileForBook(bookId)) }
         }
@@ -538,7 +540,7 @@ class LocalCatalogRepository @Inject constructor(
         progress: LocalReadingProgressEntity? = null,
         series: LocalSeriesEntity? = null,
     ): LocalBrowse.Row {
-        val metadata = LocalMetadataCodec.decode(book.metadataJson)
+        val metadata = metadataCache.get(book)
         return LocalBrowse.Row(
             book = book,
             metadata = metadata,

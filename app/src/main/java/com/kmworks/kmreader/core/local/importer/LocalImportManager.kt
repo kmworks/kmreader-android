@@ -217,6 +217,12 @@ class LocalImportManager @Inject constructor(
             jobDao.upsert(job.copy(state = LocalImportState.CANCELLED, finishedAtMs = System.currentTimeMillis()))
             throw cancelled
         } catch (error: IOException) {
+            // A full disk is not a transient I/O error: retrying would only copy the same bytes again.
+            if (LocalStorageBudget.isOutOfSpace(error)) {
+                val outcome = LocalImportOutcome.Failed("storage", "The device ran out of free space")
+                finish(job.copy(attempt = attempt), outcome)
+                return@withContext outcome
+            }
             if (attempt >= MAX_ATTEMPTS) {
                 finish(job.copy(attempt = attempt), LocalImportOutcome.Failed("io", error.message.orEmpty()))
                 LocalImportOutcome.Failed("io", error.message.orEmpty())
@@ -235,6 +241,14 @@ class LocalImportManager @Inject constructor(
 
     private suspend fun importOne(job: LocalImportJobEntity): LocalImportOutcome {
         val libraryId = job.libraryId ?: LocalInstance.DEFAULT_LIBRARY_ID
+        // Pre-flight: the whole source is about to be copied into staging, so a device with less room
+        // than that copy needs should fail now, not after writing hundreds of megabytes.
+        val sourceSize = runCatching {
+            context.contentResolver.openAssetFileDescriptor(job.sourceUri.toUri(), "r")?.use { it.length }
+        }.getOrNull()?.takeIf { it > 0 }
+        if (!LocalStorageBudget.hasRoom(sourceSize, layout.availableBytes())) {
+            return LocalImportOutcome.Failed("storage", "Not enough free space for this import")
+        }
         val stagingDirectory = layout.createStagingDirectory(job.jobId)
         val staging = File(stagingDirectory, "source")
         val hash = copyToStaging(job.sourceUri.toUri(), staging)

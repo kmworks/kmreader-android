@@ -36,6 +36,9 @@ class LocalPageProvider @Inject constructor(
     /** Spine image hrefs of a comic EPUB, keyed by source identity (parsing the package is not free). */
     private val comicPageCache = ConcurrentHashMap<String, List<String>>()
 
+    /** Recent "no cover could be derived" answers, so a shelf does not re-decode them on every pass. */
+    private val coverMisses = CoverMissCache()
+
     suspend fun book(bookId: String): LocalBookEntity? = dao.book(bookId)
 
     /** The managed original of [bookId], or null when the row/file is gone. */
@@ -104,12 +107,17 @@ class LocalPageProvider @Inject constructor(
     suspend fun coverFile(bookId: String): File? = withContext(Dispatchers.IO) {
         val target = File(coverDirectory(), "$bookId.jpg")
         if (target.isFile && target.length() > 0) return@withContext target
+        if (coverMisses.shouldSkip(bookId)) return@withContext null
         val book = dao.book(bookId) ?: return@withContext null
         val bitmap = if (LocalBookFormat.isEpub(book.mediaType)) {
             epubCoverBitmap(bookId) ?: pageFile(bookId, 1)?.let { decodeScaled(it, COVER_WIDTH) }
         } else {
             pageFile(bookId, 1)?.let { decodeScaled(it, COVER_WIDTH) }
-        } ?: return@withContext null
+        }
+        if (bitmap == null) {
+            coverMisses.recordMiss(bookId)
+            return@withContext null
+        }
         runCatching {
             target.parentFile?.mkdirs()
             target.outputStream().use { output ->
@@ -117,7 +125,9 @@ class LocalPageProvider @Inject constructor(
             }
         }.getOrNull()
         bitmap.recycle()
-        target.takeIf { it.isFile && it.length() > 0 }
+        val cover = target.takeIf { it.isFile && it.length() > 0 }
+        if (cover == null) coverMisses.recordMiss(bookId) else coverMisses.recordHit(bookId)
+        cover
     }
 
     /**
@@ -146,6 +156,7 @@ class LocalPageProvider @Inject constructor(
     suspend fun deleteDerived(bookId: String) = withContext(Dispatchers.IO) {
         runCatching { layout.derivedBookDirectory(bookId).deleteRecursively() }
         runCatching { File(coverDirectory(), "$bookId.jpg").delete() }
+        coverMisses.clear(bookId)
         comicPageCache.keys.removeAll { it.startsWith("$bookId@") }
         Unit
     }
