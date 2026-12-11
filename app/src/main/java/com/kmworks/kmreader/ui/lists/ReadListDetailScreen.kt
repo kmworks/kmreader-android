@@ -410,6 +410,21 @@ fun ReadListDetailScreen(
                                     editListOpen = true
                                 },
                             )
+                            if (state.canManageMembers) {
+                                // An explicit entry into drag ordering: the member editor's handle is
+                                // otherwise invisible until the user happens to open it.
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.lists_reorder_action)) },
+                                    leadingIcon = { Icon(Icons.Filled.DragHandle, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        // Reordering is a column gesture: show the column, or the
+                                        // entry would open member mode with no handle in it.
+                                        setLayout(BrowseLayout.List)
+                                        selectionMode = ReadListSelectionMode.Members
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.common_refresh_cover)) },
                                 leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
@@ -1171,7 +1186,11 @@ private fun ReadListBookRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .padding(start = 8.dp)
-                    .pointerInput(book.id) {
+                    .size(32.dp)
+                    // Keyed by the drag state, not by the row's content: after a swap this position
+                    // shows a different member, and a content-keyed pointerInput would cancel the
+                    // gesture right there — which is what made the handle impossible to drag.
+                    .pointerInput(reorder) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { reorder.begin(index, ids) },
                             onDrag = { change, amount ->

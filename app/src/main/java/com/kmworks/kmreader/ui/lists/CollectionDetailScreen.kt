@@ -362,6 +362,19 @@ fun CollectionDetailScreen(
                                     editOpen = true
                                 },
                             )
+                            if (state.canManageMembers) {
+                                // An explicit entry into drag ordering, so it does not depend on
+                                // finding the member editor first.
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.lists_reorder_action)) },
+                                    leadingIcon = { Icon(Icons.Filled.DragHandle, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        setLayout(BrowseLayout.List)
+                                        selectionMode = CollectionSelectionMode.Members
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.common_refresh_cover)) },
                                 leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
@@ -907,7 +920,11 @@ private fun SeriesListRow(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .padding(start = 8.dp)
-                    .pointerInput(series.id) {
+                    .size(32.dp)
+                    // Keyed by the drag state, not by the row's content: after a swap this position
+                    // shows a different member, and a content-keyed pointerInput would cancel the
+                    // gesture right there — which is what made the handle impossible to drag.
+                    .pointerInput(reorder) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { reorder.begin(index, ids) },
                             onDrag = { change, amount ->
