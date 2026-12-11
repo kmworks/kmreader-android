@@ -79,6 +79,12 @@ import androidx.compose.runtime.mutableFloatStateOf
 import com.kmworks.kmreader.ui.components.BookGridCard
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.positionInWindow
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
@@ -180,6 +186,19 @@ fun ReadListDetailScreen(
     var selectionMode by remember { mutableStateOf<ReadListSelectionMode?>(null) }
     // Dragging is only meaningful when the list declares a manual order: an unordered list is sorted
     // by volume, so a moved row would not stay where the user put it.
+    val density = LocalDensity.current
+    LaunchedEffect(memberReorder) { memberReorder.edgeThresholdPx = with(density) { 88.dp.toPx() } }
+    // Settle back into the slot on release: the row keeps its elevation while it animates down, so
+    // letting go does not look like the row jumped.
+    LaunchedEffect(memberReorder.settling) {
+        if (!memberReorder.settling) return@LaunchedEffect
+        animate(
+            initialValue = memberReorder.dragOffsetY,
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        ) { value, _ -> memberReorder.settle(value) }
+        memberReorder.finishSettle()
+    }
     val reordering = selectionMode == ReadListSelectionMode.Members && layout == BrowseLayout.List &&
         displayReadList.ordered
     var selected by remember { mutableStateOf(setOf<Int>()) }
@@ -374,6 +393,22 @@ fun ReadListDetailScreen(
                 .padding(padding)
                 .fillMaxSize(),
         ) {
+            // Auto-scroll while a drag is held near an edge: a list longer than one screen must still
+            // be reorderable without dropping and re-grabbing the row.
+            LaunchedEffect(memberReorder.dragging) {
+                if (!memberReorder.dragging) return@LaunchedEffect
+                val scrollState = if (maxWidth >= WideLayoutBreakpoint) wideListScrollState else narrowListScrollState
+                val speedPx = with(density) { 900.dp.toPx() }
+                var previous = withFrameNanos { it }
+                while (memberReorder.dragging) {
+                    withFrameNanos { now ->
+                        val deltaSeconds = ((now - previous) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        previous = now
+                        val direction = memberReorder.edgeDirection
+                        if (direction != 0) scrollState.dispatchRawDelta(direction * speedPx * deltaSeconds)
+                    }
+                }
+            }
             GlassTopBar(
                 title = "",
                 modifier = Modifier
@@ -484,6 +519,12 @@ fun ReadListDetailScreen(
                             .weight(1f)
                             .fillMaxHeight()
                             .verticalScroll(wideListScrollState)
+                            .onGloballyPositioned { coordinates ->
+                                memberReorder.updateViewport(
+                                    top = coordinates.positionInWindow().y,
+                                    bottom = coordinates.positionInWindow().y + coordinates.size.height,
+                                )
+                            }
                             .padding(top = glassTopBarTopPadding() + 8.dp, bottom = 8.dp),
                     ) {
                         if (continuation != null) {
@@ -534,6 +575,12 @@ fun ReadListDetailScreen(
                         .fillMaxSize()
                         .glassBackdropSource(barHazeState)
                         .verticalScroll(narrowListScrollState)
+                        .onGloballyPositioned { coordinates ->
+                            memberReorder.updateViewport(
+                                top = coordinates.positionInWindow().y,
+                                bottom = coordinates.positionInWindow().y + coordinates.size.height,
+                            )
+                        }
                         .padding(top = glassTopBarTopPadding() + 16.dp, bottom = 16.dp),
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -1110,12 +1157,16 @@ private fun ReadListBookRow(
     ids: List<Int> = emptyList(),
 ) {
     var rowHeightPx by remember { mutableFloatStateOf(0f) }
+    var rowTopInWindow by remember { mutableFloatStateOf(0f) }
     val haptic = LocalHapticFeedback.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .memberDragged(reorder?.draggingId == book.id, reorder?.dragOffsetY ?: 0f)
-            .onGloballyPositioned { rowHeightPx = it.size.height.toFloat() }
+            .onGloballyPositioned {
+                rowHeightPx = it.size.height.toFloat()
+                rowTopInWindow = it.positionInWindow().y
+            }
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1203,6 +1254,8 @@ private fun ReadListBookRow(
                             onDrag = { change, amount ->
                                 change.consume()
                                 reorder.drag(amount.y, rowHeightPx)
+                                // Near an edge the list keeps scrolling, so a drag can cross the screen.
+                                reorder.updateEdge(rowTopInWindow + change.position.y)
                             },
                             onDragEnd = { reorder.end() },
                             onDragCancel = { reorder.end() },

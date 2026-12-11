@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.core.local.storage
 
 import android.content.Context
+import android.os.StatFs
 import com.kmworks.kmreader.core.local.session.LocalInstance
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -133,6 +134,12 @@ class LocalStorageLayout @Inject constructor(
         }
         requireContained(originalsRoot, candidate)
         return candidate
+    }
+
+    /** Free bytes on the volume that holds managed originals (the import pre-flight check). */
+    fun availableBytes(): Long {
+        originalsRoot.mkdirs()
+        return runCatching { StatFs(originalsRoot.path).availableBytes }.getOrDefault(Long.MAX_VALUE)
     }
 
     fun newStagingToken(): String = UUID.randomUUID().toString()
