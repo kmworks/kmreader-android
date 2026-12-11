@@ -94,4 +94,5 @@
     <string name="lists_reorder_hint">长按拖动调整顺序</string>
     <string name="lists_reorder_requires_ordered">该列表为自动排序。在「编辑」中开启手动排序后，即可拖动调整条目顺序。</string>
     <string name="lists_reorder_action">调整顺序</string>
+    <string name="lists_sort_list_order">列表顺序</string>
 </resources>

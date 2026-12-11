@@ -133,6 +133,9 @@ val SeriesSortFields = listOf(
  */
 const val SortRelevance = "relevance"
 
+/** The list's own sequence, offered as a sort choice on collection/read list detail pages. */
+const val SortListOrder = "list.order"
+
 /**
  * Whether a pure reading-progress change can alter membership or ordering, mirroring
  * `isSensitiveToReadingProgress` of the iOS browse options: a read-date sort reorders on progress, and
@@ -196,6 +199,9 @@ fun normalizeSortField(
     allowRelevance: Boolean = false,
 ): String {
     val fields = sortFieldsFor(contentType)
+    // List order is not part of the catalogue vocabulary either: it belongs to the collection/read
+    // list detail pages that offer it, and must not be normalized away there.
+    if (field == SortListOrder) return field
     // Relevance is not part of the catalogue vocabulary: only the search tab's panel, which lists it,
     // keeps it; a catalogue panel falls back to its own default field
     if (field == SortRelevance) return if (allowRelevance) field else fields.first()
@@ -212,6 +218,13 @@ fun normalizeSortField(
 /** Fresh options for [contentType] with that type's default sort (series default is 标题, books 卷号). */
 fun defaultBrowseOptions(contentType: BrowseContentType = BrowseContentType.Books): BrowseOptions =
     BrowseOptions(sortField = sortFieldsFor(contentType).first())
+
+/**
+ * True when a list detail keeps the list's own order: the explicit List order choice, or the untouched
+ * default options, which mean list order on those pages rather than a title/volume sort.
+ */
+fun BrowseOptions.isListOrder(contentType: BrowseContentType): Boolean =
+    sortField == SortListOrder || this == defaultBrowseOptions(contentType)
 
 /**
  * Fresh options for the search tab of [contentType]: relevance until the user picks a field in the
@@ -247,7 +260,8 @@ fun resetOptionsFor(contentType: BrowseContentType, sortFields: List<String>): B
  * direction picker is hidden for it (mirrors supportsDirection of SeriesSortField).
  */
 fun supportsSortDirection(field: String, contentType: BrowseContentType): Boolean =
-    field != SortRelevance && !(contentType == BrowseContentType.Series && field == "random")
+    field != SortRelevance && field != SortListOrder &&
+        !(contentType == BrowseContentType.Series && field == "random")
 
 /**
  * Filter preset shared across pages (the original stores a savedFilter table; persisted locally in

@@ -87,6 +87,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.runtime.SideEffect
+import com.kmworks.kmreader.data.isListOrder
+import com.kmworks.kmreader.data.SortListOrder
+import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
@@ -209,7 +212,7 @@ fun ReadListDetailScreen(
     LaunchedEffect(memberReorder.settling) {
         if (!memberReorder.settling) return@LaunchedEffect
         animate(
-            initialValue = memberReorder.dragOffsetY,
+            initialValue = memberReorder.displayOffsetY,
             targetValue = 0f,
             animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         ) { value, _ -> memberReorder.settle(value) }
@@ -536,6 +539,7 @@ fun ReadListDetailScreen(
                             selectionMode = selectionMode,
                             canBatch = state.isAdmin && state.hasSession && !offline,
                             canManageMembers = state.canManageMembers,
+                            listOrder = displayReadList.ordered && options.isListOrder(BrowseContentType.Books),
                             options = options,
                             loading = state.loading,
                             layout = layout,
@@ -597,6 +601,7 @@ fun ReadListDetailScreen(
                         selectionMode = selectionMode,
                         canBatch = state.isAdmin && state.hasSession && !offline,
                         canManageMembers = state.canManageMembers,
+                        listOrder = displayReadList.ordered && options.isListOrder(BrowseContentType.Books),
                         options = options,
                         loading = state.loading,
                         layout = layout,
@@ -1022,6 +1027,7 @@ private fun ReadListToolbar(
     selectionMode: ReadListSelectionMode?,
     canBatch: Boolean,
     canManageMembers: Boolean,
+    listOrder: Boolean,
     options: BrowseOptions,
     loading: Boolean,
     layout: BrowseLayout,
@@ -1041,6 +1047,7 @@ private fun ReadListToolbar(
             onApplyPreset = onApplyPreset,
             modifier = Modifier.weight(1f),
             loading = loading,
+            listOrder = listOrder,
         )
         // iOS exposes two entries: online full batch selection and a separate ADMIN member editor.
         if (selectionMode == null) {
@@ -1153,7 +1160,7 @@ private fun ReadListBookRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .memberDragged(reorder?.draggingId == book.id, reorder?.dragOffsetY ?: 0f)
+            .memberDragged(reorder?.draggingId == book.id, reorder?.displayOffsetY ?: 0f)
             .onGloballyPositioned {
                 rowHeightPx = it.size.height.toFloat()
                 rowTopInWindow = it.positionInWindow().y

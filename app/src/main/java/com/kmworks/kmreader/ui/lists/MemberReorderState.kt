@@ -75,6 +75,16 @@ internal class MemberReorderState(
         private set
 
     /**
+     * Translation that actually keeps the row under the finger.
+     *
+     * [dragOffsetY] is the gesture's travel, but a swap also moves the row's *layout* slot by one row
+     * height. Without subtracting that, every swap pushed the row a full row height further away from
+     * the finger, which is exactly the drift a drag showed.
+     */
+    val displayOffsetY: Float
+        get() = dragOffsetY - (dragIndex - startIndex) * rowHeightPx
+
+    /**
      * -1 when the finger is close enough to the top edge to scroll up, +1 for the bottom edge, else 0.
      * The screen scrolls while this is non-zero, so a long list can be reordered end to end.
      */
@@ -95,6 +105,8 @@ internal class MemberReorderState(
     private var initial: List<Int> = emptyList()
     private var current: List<Int> = emptyList()
     private var dragIndex = 0
+    private var startIndex = 0
+    private var rowHeightPx = 0f
     private var accumulatedPx by mutableFloatStateOf(0f)
     private var autoScrollJob: Job? = null
 
@@ -104,6 +116,8 @@ internal class MemberReorderState(
         current = ids
         order = ids
         dragIndex = index
+        startIndex = index
+        rowHeightPx = 0f
         draggingId = ids.getOrNull(index)
         accumulatedPx = 0f
         dragOffsetY = 0f
@@ -116,7 +130,13 @@ internal class MemberReorderState(
         autoScrollJob = scope?.launch {
             while (isActive) {
                 val direction = edgeDirection
-                if (direction != 0) onAutoScroll(direction * AUTO_SCROLL_PX_PER_TICK)
+                if (direction != 0) {
+                    val delta = direction * AUTO_SCROLL_PX_PER_TICK
+                    onAutoScroll(delta)
+                    // The list scrolls under the finger, so the row has to travel the same distance
+                    // the other way to stay under it.
+                    dragOffsetY += delta
+                }
                 delay(AUTO_SCROLL_TICK_MS)
             }
         }
@@ -155,6 +175,7 @@ internal class MemberReorderState(
      */
     fun drag(amountY: Float, rowHeightPx: Float) {
         if (!dragging || rowHeightPx <= 0f) return
+        this.rowHeightPx = rowHeightPx
         dragOffsetY += amountY
         accumulatedPx += amountY
         val reordered = current.toMutableList()
@@ -195,9 +216,10 @@ internal class MemberReorderState(
         }
     }
 
-        /** Frame of the settle animation: the row is on its way back to its slot. */
+    /** Frame of the settle animation: [offsetY] is the *display* translation, so keep the swap
+     *  compensation in the value stored, or the row would jump by one row height on release. */
     fun settle(offsetY: Float) {
-        dragOffsetY = offsetY
+        dragOffsetY = offsetY + (dragIndex - startIndex) * rowHeightPx
     }
 
     /** Settle finished: hand the display back to the real rows (already reordered by the commit). */

@@ -4,6 +4,9 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
+import com.kmworks.kmreader.data.isListOrder
+import com.kmworks.kmreader.data.SortListOrder
+import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.data.ActionRepository
@@ -323,6 +326,13 @@ class ReadListDetailViewModel @Inject constructor(
                     readList.bookIds
                 }
                 registerMembers(memberIds)
+                // An ordered list is shown in its own order, not in the browse query's default sort:
+                // after a drag the DTO is the sequence the user just committed.
+                val orderedBooks = if (readList.ordered && _options.value.isListOrder(BrowseContentType.Books)) {
+                    books.inListOrder(memberIds, { it.id }, StableIds::book)
+                } else {
+                    books
+                }
                 _uiState.update {
                     it.copy(
                         loading = false,
@@ -331,7 +341,7 @@ class ReadListDetailViewModel @Inject constructor(
                         ordered = readList.ordered,
                         createdDate = readList.createdDate,
                         lastModifiedDate = readList.lastModifiedDate,
-                        books = books,
+                        books = orderedBooks,
                         bookDtoIds = memberIds,
                         hasMore = booksFeed.hasMore,
                         heroThumbnail = detailRepository.readListThumbnailUrl(dtoId),
@@ -884,4 +894,4 @@ class ReadListDetailViewModel @Inject constructor(
 
 /** Empty means no sort query at all (preserve manual read-list order); null means use the selected book sort. */
 internal fun readListSortOverride(options: BrowseOptions): List<String>? =
-    if (options == defaultBrowseOptions(BrowseContentType.Books)) emptyList() else null
+    if (options.isListOrder(BrowseContentType.Books)) emptyList() else null
