@@ -3,6 +3,7 @@ package com.kmworks.kmreader.core.local.linked
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.core.net.toUri
 import android.provider.DocumentsContract
 import com.kmworks.kmreader.R
@@ -78,6 +79,9 @@ class LocalLinkedLibraryManager @Inject constructor(
     private val _scanning = MutableStateFlow<Set<String>>(emptySet())
     val scanning: StateFlow<Set<String>> = _scanning.asStateFlow()
 
+    /** [SystemClock.elapsedRealtime] of the last automatic foreground pass (0 = never). */
+    private var lastForegroundScanAtMs = 0L
+
     suspend fun sources(): List<LocalSourceEntity> = withContext(Dispatchers.IO) { dao.sources() }
 
     /** Books currently catalogued under one library (managed shelf or a linked folder). */
@@ -123,6 +127,7 @@ class LocalLinkedLibraryManager @Inject constructor(
                 kind = LocalSourceKind.LINKED,
                 displayName = name,
                 treeUri = treeUri.toString(),
+                oneshotLibrary = existing?.oneshotLibrary ?: false,
                 createdAtMs = existing?.createdAtMs ?: System.currentTimeMillis(),
                 lastScanAtMs = existing?.lastScanAtMs,
                 scanState = existing?.scanState ?: LocalSourceScanState.IDLE,
@@ -136,6 +141,163 @@ class LocalLinkedLibraryManager @Inject constructor(
             ),
         )
         scan(libraryId)
+    }
+
+    /**
+     * Marks a linked folder as a one-shot library — every file is its own book, sub-directories
+     * included — or puts it back to folder grouping, and rewrites the rows that already exist.
+     *
+     * The toggle never re-reads a file: the catalog already knows which directory each file sits in
+     * and the series id is derived from it, so a restructure only recomputes ids and the folder
+     * source rows. A rescan would re-hash every archive and stage a copy of every EPUB to reach the
+     * same answer.
+     */
+    suspend fun setOneshot(libraryId: String, oneshot: Boolean): LocalScanResult =
+        withContext(Dispatchers.IO) {
+            val source = dao.source(libraryId)
+                ?: return@withContext LocalScanResult(
+                    libraryId,
+                    failed = true,
+                    error = "Unknown library",
+                )
+            if (source.oneshotLibrary == oneshot) return@withContext LocalScanResult(libraryId)
+            dao.upsertSource(source.copy(oneshotLibrary = oneshot))
+            val result = restructure(libraryId)
+            contentChangeBus.notify(
+                ContentChange.Libraries(setOf(libraryId), ContentChangeKind.MetadataChanged),
+            )
+            result
+        }
+
+    /** Recomputes grouping for every file already catalogued; files new since the last scan wait. */
+    private suspend fun restructure(libraryId: String): LocalScanResult =
+        withContext(Dispatchers.IO) {
+            val source = dao.source(libraryId)
+                ?: return@withContext LocalScanResult(
+                    libraryId,
+                    failed = true,
+                    error = "Unknown library",
+                )
+            val treeUri = source.treeUri?.let(Uri::parse)
+                ?: return@withContext LocalScanResult(
+                    libraryId,
+                    failed = true,
+                    error = "No folder is linked",
+                )
+            val grouping = !source.oneshotLibrary
+            var updated = 0
+            var skipped = 0
+            try {
+                dao.deleteSeriesSourcesForLibrary(libraryId, SERIES_SOURCE_FOLDER)
+                val root = children(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
+                for (entry in root) {
+                    if (entry.isDirectory) {
+                        if (entry.name.startsWith(".")) continue
+                        val seriesTitle = entry.name.trim().takeIf { grouping }
+                        val seriesKey = if (grouping) "folder:${entry.documentId}" else null
+                        val seriesId = seriesKey?.let { LocalIds.seriesIdForKey("$libraryId:$it") }
+                        for (child in children(treeUri, entry.documentId)) {
+                            if (child.isDirectory) {
+                                skipped++
+                                continue
+                            }
+                            if (retarget(child, libraryId, seriesTitle, seriesKey, seriesId)) updated++
+                        }
+                    } else if (retarget(entry, libraryId, null, null, null)) {
+                        updated++
+                    }
+                }
+            } catch (error: Exception) {
+                // Same rule as a scan: an unreadable tree is a failure, never evidence of deletion.
+                AppLog.w(TAG, "restructure of $libraryId failed: ${error.message}")
+                dao.upsertSource(
+                    dao.source(libraryId)?.copy(
+                        scanState = LocalSourceScanState.FAILED,
+                        scanError = error.message ?: error.javaClass.simpleName,
+                    ) ?: source,
+                )
+                return@withContext LocalScanResult(
+                    libraryId,
+                    failed = true,
+                    error = error.message ?: error.javaClass.simpleName,
+                )
+            }
+            reconciler.rebuildSeries(libraryId)
+            dao.upsertSource(
+                dao.source(libraryId)?.copy(
+                    scanState = LocalSourceScanState.IDLE,
+                    scanError = null,
+                ) ?: source,
+            )
+            LocalScanResult(libraryId, updated = updated, skipped = skipped)
+        }
+
+    /**
+     * Moves one catalogued book to the grouping the folder now asks for, reproducing the ids a scan
+     * would derive (folder key, EPUB metadata key, or the one-shot key). Returns true on a change.
+     */
+    private suspend fun retarget(
+        entry: DocumentEntry,
+        libraryId: String,
+        seriesTitle: String?,
+        seriesKey: String?,
+        seriesId: String?,
+    ): Boolean {
+        val file = dao.file(libraryId, entry.uri.toString()) ?: return false
+        val book = dao.book(file.bookId) ?: return false
+        // A file's own metadata still matters when the folder groups: an EPUB that names its series
+        // is keyed on that name, exactly as `ingest` does.
+        val declaredSeries = LocalMetadataCodec.decode(book.metadataJson).seriesTitle
+            .ifBlank { seriesTitle.orEmpty() }
+        val resolvedSeries = if (seriesId == null && seriesKey == null) "" else declaredSeries
+        val targetSeriesId = when {
+            resolvedSeries.isBlank() -> LocalIds.seriesIdForKey("$libraryId:oneshot:${book.bookId}")
+            seriesId != null && resolvedSeries == seriesTitle -> seriesId
+            else -> LocalIds.seriesIdForKey("$libraryId:epub:$resolvedSeries")
+        }
+        val oneshot = resolvedSeries.isBlank()
+        val changed = book.seriesId != targetSeriesId || book.oneshot != oneshot
+        if (changed) dao.upsertBook(book.copy(seriesId = targetSeriesId, oneshot = oneshot))
+        if (seriesKey != null && targetSeriesId != null && !oneshot) {
+            dao.upsertSeriesSource(
+                LocalSeriesSourceEntity(
+                    libraryId = libraryId,
+                    sourceKey = seriesKey,
+                    seriesId = targetSeriesId,
+                    sourceKind = SERIES_SOURCE_FOLDER,
+                    updatedAtMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+        return changed
+    }
+
+    /**
+     * The automatic pass: every linked folder is rescanned when the app comes back to the front,
+     * at most once per [FOREGROUND_SCAN_INTERVAL_MS].
+     *
+     * This is the Android counterpart of iOS `LocalLibraryReconciler.reconcileOnForeground()`
+     * (`automaticScanInterval = 30`): the app owns **no** periodic job, so a file dropped into a
+     * linked folder is noticed on the next foreground instead of on a background schedule. Rapid
+     * app-switcher round trips must not re-walk the tree each time — that is what the throttle is
+     * for. An explicit rescan, a folder add and an import never pass through this gate.
+     *
+     * Only linked folders are walked: the managed shelf lives in app storage, where nothing but
+     * this app can add a file (imports have their own job and already notify).
+     *
+     * A pass that could not finish (revoked grant, provider asleep) clears the stamp, so the next
+     * foreground retries immediately rather than serving the failure for another interval.
+     */
+    suspend fun scanOnForeground(): Boolean = withContext(Dispatchers.IO) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastForegroundScanAtMs < FOREGROUND_SCAN_INTERVAL_MS) return@withContext false
+        lastForegroundScanAtMs = now
+        var completed = true
+        for (source in dao.sources().filter { it.kind == LocalSourceKind.LINKED }) {
+            if (scan(source.libraryId).failed) completed = false
+        }
+        if (!completed) lastForegroundScanAtMs = 0L
+        completed
     }
 
     /** Rescans one folder. Also the retry path after a revoked grant. */
@@ -164,16 +326,21 @@ class LocalLinkedLibraryManager @Inject constructor(
                 if (entry.isDirectory) {
                     if (entry.name.startsWith(".")) continue
                     // One level only: a sub-directory is a series, its sub-directories are not walked.
-                    val seriesTitle = entry.name.trim()
-                    val seriesKey = "folder:${entry.documentId}"
-                    val seriesId = LocalIds.seriesIdForKey("$libraryId:$seriesKey")
+                    // A folder the user marked as one-shot keeps the walk but drops the grouping, so
+                    // its sub-directories still contribute their files as individual books.
+                    val seriesTitle = entry.name.trim().takeIf { !source.oneshotLibrary }
+                    val seriesKey = if (source.oneshotLibrary) null else "folder:${entry.documentId}"
+                    val seriesId = seriesKey?.let { LocalIds.seriesIdForKey("$libraryId:$it") }
                     val children = children(treeUri, entry.documentId)
                     for (child in children) {
                         if (child.isDirectory) {
                             skipped++
                             continue
                         }
-                        val outcome = ingest(treeUri, child, libraryId, seriesTitle, seriesKey, seriesId, seen)
+                        val outcome = ingest(
+                            treeUri, child, libraryId, seriesTitle, seriesKey, seriesId, seen,
+                            forceOneshot = source.oneshotLibrary,
+                        )
                         when (outcome.status) {
                             IngestStatus.ADDED -> added++
                             IngestStatus.UPDATED -> updated++
@@ -186,6 +353,7 @@ class LocalLinkedLibraryManager @Inject constructor(
                     val outcome = ingest(
                         treeUri, entry, libraryId,
                         seriesTitle = null, seriesKey = null, seriesId = null, seen = seen,
+                        forceOneshot = source.oneshotLibrary,
                     )
                     when (outcome.status) {
                         IngestStatus.ADDED -> added++
@@ -285,6 +453,8 @@ class LocalLinkedLibraryManager @Inject constructor(
         seriesKey: String?,
         seriesId: String?,
         seen: Set<String>,
+        /** A library the user marked one-shot: no file joins a series, not even by its own metadata. */
+        forceOneshot: Boolean = false,
     ): Ingest {
         val mediaType = LocalBookFormat.mediaTypeFor(entry.name, entry.mimeType) ?: return Ingest(IngestStatus.SKIPPED)
         val locationKey = entry.uri.toString()
@@ -335,7 +505,10 @@ class LocalLinkedLibraryManager @Inject constructor(
         val now = System.currentTimeMillis()
         val stem = entry.name.substringBeforeLast('.', entry.name).replace('_', ' ').trim()
         val metadata = analysis.metadata
-        val resolvedSeries = analysis.seriesTitle.ifBlank { seriesTitle.orEmpty() }
+        // What the file itself declares stays in the metadata row: a one-shot library stops *grouping*
+        // files, it does not erase what an EPUB or a ComicInfo says, so switching back restores it.
+        val declaredSeries = analysis.seriesTitle.ifBlank { seriesTitle.orEmpty() }
+        val resolvedSeries = if (forceOneshot) "" else declaredSeries
         val number = analysis.number
         val title = metadata.title.ifBlank { stem }
         val resolvedSeriesId = when {
@@ -365,7 +538,7 @@ class LocalLinkedLibraryManager @Inject constructor(
             metadataJson = LocalMetadataCodec.encode(
                 LocalBookMetadata(
                     title = title,
-                    seriesTitle = resolvedSeries,
+                    seriesTitle = declaredSeries,
                     number = number,
                     summary = metadata.summary,
                     writers = metadata.writers,
@@ -381,7 +554,7 @@ class LocalLinkedLibraryManager @Inject constructor(
             fullHash = hash,
             metadataParserVersion = PARSER_VERSION,
         )
-        reconciler.commitLinkedBook(book, file, metadataIndex(bookId, metadata, resolvedSeries))
+        reconciler.commitLinkedBook(book, file, metadataIndex(bookId, metadata, declaredSeries))
         // Only a folder-derived series gets a source row: an EPUB that declares its own series is
         // owned by its metadata, and a one-shot has no folder to remember.
         if (seriesKey != null && seriesTitle != null && resolvedSeries == seriesTitle) {
@@ -652,7 +825,16 @@ class LocalLinkedLibraryManager @Inject constructor(
         const val LINKED_PREFIX = "local-linked-"
         const val PARSER_VERSION = 2
 
+        /** `local_series_sources.sourceKind` for a series derived from a sub-directory. */
+        const val SERIES_SOURCE_FOLDER = "folder"
+
         /** A ComicInfo document is kilobytes; a bigger one is not metadata, it is a payload. */
         const val MAX_COMIC_INFO_BYTES = 1 * 1024 * 1024
+
+        /**
+         * `LocalLibraryReconciler.automaticScanInterval` on iOS. One value, both platforms: a return
+         * to the foreground inside this window keeps the rows the last pass produced.
+         */
+        const val FOREGROUND_SCAN_INTERVAL_MS = 30_000L
     }
 }

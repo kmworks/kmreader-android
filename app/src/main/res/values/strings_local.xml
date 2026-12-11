@@ -21,6 +21,8 @@
     <string name="local_libraries_add">Add folder</string>
     <string name="local_libraries_not_a_folder">That is not a folder. Pick a folder, not a single file.</string>
     <string name="local_libraries_rescan">Rescan</string>
+    <string name="local_libraries_oneshot">Treat sub-folders as one-shots</string>
+    <string name="local_libraries_oneshot_subtitle">Every file is its own book, files inside sub-folders included. Off: each first-level sub-folder becomes a series.</string>
     <string name="local_libraries_remove">Remove</string>
     <string name="local_libraries_remove_title">Remove “%1$s”?</string>
     <string name="local_libraries_remove_body">Its books are removed from KMReader. The folder and its files are left untouched.</string>

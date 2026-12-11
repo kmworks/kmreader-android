@@ -59,6 +59,8 @@ data class LocalLibraryRow(
     val scanning: Boolean,
     val scanError: String?,
     val lastScanAtMs: Long?,
+    /** A linked folder the user marked one-shot: no grouping by sub-directory. */
+    val oneshot: Boolean = false,
 )
 
 data class LocalLibrariesUiState(
@@ -75,9 +77,9 @@ data class LocalLibrariesUiState(
  * Local libraries: the managed shelf (books copied in) and every linked folder.
  *
  * The page exists to answer one question the shelf cannot — *where* do these books come from — and
- * to offer the two operations that belong to a folder rather than to a book: rescan it, or forget
- * it. It is the local counterpart of the server list: a linked folder is a library, not a hidden
- * second shelf, so this is where it is created and removed.
+ * to offer the operations that belong to a folder rather than to a book: how its sub-directories
+ * group, rescan it, or forget it. It is the local counterpart of the server list: a linked folder is
+ * a library, not a hidden second shelf, so this is where it is created and removed.
  */
 @HiltViewModel
 class LocalLibrariesViewModel @Inject constructor(
@@ -133,6 +135,7 @@ class LocalLibrariesViewModel @Inject constructor(
                                 source.scanState == LocalSourceScanState.FAILED
                             },
                             lastScanAtMs = source.lastScanAtMs,
+                            oneshot = source.oneshotLibrary,
                         ),
                     )
                 }
@@ -164,6 +167,29 @@ class LocalLibrariesViewModel @Inject constructor(
         _state.update { it.copy(busy = true, lastResult = null, failure = null) }
         viewModelScope.launch {
             val outcome = runCatching { linked.scan(libraryId) }
+            _state.update {
+                it.copy(
+                    busy = false,
+                    lastResult = outcome.getOrNull(),
+                    failure = outcome.exceptionOrNull()?.let { error ->
+                        error.message ?: error.javaClass.simpleName
+                    },
+                )
+            }
+            refresh()
+        }
+    }
+
+    /**
+     * Flips the folder between "sub-directory = series" and "every file is a one-shot".
+     *
+     * Nothing is re-read: the catalog already knows which directory each book sits in, so the
+     * grouping is recomputed from the rows (see `LocalLinkedLibraryManager.setOneshot`).
+     */
+    fun setOneshot(libraryId: String, oneshot: Boolean) {
+        _state.update { it.copy(busy = true, lastResult = null, failure = null) }
+        viewModelScope.launch {
+            val outcome = runCatching { linked.setOneshot(libraryId, oneshot) }
             _state.update {
                 it.copy(
                     busy = false,
@@ -230,6 +256,14 @@ fun LocalLibrariesScreen(
                     }
                 } else {
                     SettingsSection(title = title, footer = sectionFooter(row)) {
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.local_libraries_oneshot),
+                            subtitle = stringResource(R.string.local_libraries_oneshot_subtitle),
+                            checked = row.oneshot,
+                            enabled = !state.busy && !row.scanning,
+                            onCheckedChange = { viewModel.setOneshot(row.id, it) },
+                        )
+                        SettingsRowDivider()
                         SettingsMenuRow(
                             title = stringResource(R.string.local_libraries_rescan),
                             subtitle = row.lastScanAtMs?.let {

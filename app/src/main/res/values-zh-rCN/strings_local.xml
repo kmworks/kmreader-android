@@ -20,6 +20,8 @@
     <string name="local_libraries_add">添加文件夹</string>
     <string name="local_libraries_not_a_folder">这不是文件夹。请选择一个文件夹，而不是单个文件。</string>
     <string name="local_libraries_rescan">重新扫描</string>
+    <string name="local_libraries_oneshot">子文件夹按单本处理</string>
+    <string name="local_libraries_oneshot_subtitle">每个文件各自成书，包括子文件夹内的文件。关闭时，一级子文件夹各自成为一个系列。</string>
     <string name="local_libraries_remove">移除</string>
     <string name="local_libraries_remove_title">移除“%1$s”？</string>
     <string name="local_libraries_remove_body">其中的书籍会从 KMReader 中移除，文件夹与文件本身不会被改动。</string>

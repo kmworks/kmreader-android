@@ -105,13 +105,23 @@ post-generation fixes in `core/api/build.gradle.kts`.
   `local-linked-<hash>` in `local_sources`, so `LocalCatalogRepository.libraries()` returns the managed
   shelf plus every folder and the scope pickers keep working (`LocalBrowse`/`LocalCatalogRepository`
   filter by `libraryIds`). The scan walks the root and one level down — a first-level sub-directory is
-  a series, files at the root are one-shots unless their EPUB metadata names a series — and it
+  a series, files at the root are one-shots unless their EPUB metadata names a series; a folder the
+  user marks one-shot (`LocalSourceEntity.oneshotLibrary`) drops the grouping instead, so its
+  sub-directories still contribute their files as individual books. It
   **never prunes on failure**: a revoked grant or one unreadable directory marks the source `FAILED`
   and leaves every row alone. A moved/renamed file is adopted by `fullHash`, keeping its `bookId` and
   progress. Removing a folder deletes rows only; the files are never touched.
+  Scan *timing* is iOS parity, not a background service: nothing schedules a periodic scan, and a
+  linked folder is only walked on add, on an explicit rescan, or by the automatic pass on returning
+  to the foreground — `LocalLinkedLibraryManager.scanOnForeground`, throttled to one pass per
+  `FOREGROUND_SCAN_INTERVAL_MS` (30 s, iOS `reconcileOnForeground`'s `automaticScanInterval`). A
+  failed automatic pass clears the throttle so the next return retries.
 - **Local EPUB**: `LocalEpub` parses the OPF for metadata (Calibre `calibre:series`, EPUB 3
   `belongs-to-collection` + `collection-type=series`, cover), refuses DRM fail-closed, and decides
-  whether the file is really a comic (≤15 characters of text and exactly one image per spine page).
+  whether the file is really a comic (≤15 characters of body text and exactly one manifest-declared
+  raster image per spine page, an image spine item counting as a page). That is Komga's
+  `EpubExtractor.getDivinaPages` rule at its default `epub-divina-letter-count-threshold`, the same
+  one iOS' `LocalEpubDivinaAnalyzer` implements — keep the two in step.
   A comic EPUB is DIVINA content (`epubDivinaCompatible`) and opens in the comic reader; a text EPUB
   opens in the EPUB reader, whose data channel is `LocalEpubContent` behind the same `EpubRepository`
   calls a server book uses (`manifest` / `positions` / `savedProgression` / `reportProgression`).

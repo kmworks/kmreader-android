@@ -11,6 +11,9 @@ import androidx.room.RoomDatabase
  * - `exportSchema = true`; every version bump ships an explicit migration.
  * - never add `fallbackToDestructiveMigration` here.
  * - only an explicit "clear local library" user action may delete rows.
+ *
+ * version 2 added `local_sources.oneshotLibrary` (a linked folder can stop grouping by
+ * sub-directory); the default reproduces the v1 rule, so no row needs rewriting.
  */
 @Database(
     entities = [
@@ -25,7 +28,7 @@ import androidx.room.RoomDatabase
         LocalEpubBookmarkEntity::class,
         LocalImportJobEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class LocalLibraryDatabase : RoomDatabase() {

@@ -165,6 +165,14 @@ abstract class LocalCatalogDao {
     @Query("DELETE FROM local_series_sources WHERE libraryId = :libraryId")
     abstract suspend fun deleteSeriesSourcesForLibrary(libraryId: String)
 
+    /**
+     * One kind of series source only. A grouping change rewrites the folder-derived rows and must
+     * keep the `epub-metadata` / `comicinfo` ones: those record what a file declared, not where it
+     * sat.
+     */
+    @Query("DELETE FROM local_series_sources WHERE libraryId = :libraryId AND sourceKind = :kind")
+    abstract suspend fun deleteSeriesSourcesForLibrary(libraryId: String, kind: String)
+
     @Query("DELETE FROM local_series WHERE libraryId = :libraryId")
     abstract suspend fun deleteSeriesForLibrary(libraryId: String)
 
