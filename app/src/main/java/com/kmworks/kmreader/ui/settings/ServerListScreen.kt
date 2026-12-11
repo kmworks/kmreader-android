@@ -100,8 +100,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun ServerListScreen(
     onBack: () -> Unit,
+    // Handed down by the settings host instead of resolved here: this is a pushed page with its own
+    // view-model store, and a second RootViewModel would stop the app-wide SSE stream on creation.
+    rootViewModel: RootViewModel,
     viewModel: ServerListViewModel = hiltViewModel(),
-    rootViewModel: RootViewModel = hiltViewModel(),
 ) {
     val instances by viewModel.instances.collectAsStateWithLifecycle()
     val activeConfig by viewModel.activeConfig.collectAsStateWithLifecycle()
