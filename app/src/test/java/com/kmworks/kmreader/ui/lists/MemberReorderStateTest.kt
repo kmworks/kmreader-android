@@ -176,6 +176,30 @@ class MemberReorderStateTest {
     }
 
     @Test
+    fun `a second drag starts from the order the first one committed`() {
+        val committed = mutableListOf<List<Int>>()
+        val state = MemberReorderState(onCommit = { _, current -> committed += current })
+
+        state.begin(index = 0, ids = listOf(1, 2, 3))
+        state.drag(amountY = 80f, rowHeightPx = 60f)
+        state.end()
+        state.finishSettle()
+
+        // The screen now lays rows out in the committed order; the long-lived gesture detector must
+        // hand that same window to begin(), not the snapshot it captured before the first drag.
+        state.begin(index = 2, ids = listOf(2, 1, 3), rowHeightPx = 60f)
+        assertEquals(3, state.draggingId)
+        assertEquals(listOf(2, 1, 3), state.order)
+        assertEquals(0f, state.displayOffsetY)
+
+        state.drag(amountY = -80f, rowHeightPx = 60f)
+        assertEquals(listOf(2, 3, 1), state.order)
+        state.end()
+
+        assertEquals(listOf(listOf(2, 1, 3), listOf(2, 3, 1)), committed)
+    }
+
+    @Test
     fun `a row cannot be dragged past either end`() {
         var committed: List<Int>? = null
         val state = MemberReorderState(onCommit = { _, current -> committed = current })

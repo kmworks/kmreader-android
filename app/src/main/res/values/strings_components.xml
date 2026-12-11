@@ -163,6 +163,7 @@
 
     <!-- Sort fields -->
     <string name="sort_number">Number</string>
+    <string name="sort_default">Default order</string>
     <string name="sort_release_date">Release Date</string>
     <string name="sort_added_date">Date Added</string>
     <string name="sort_updated_date">Date Updated</string>

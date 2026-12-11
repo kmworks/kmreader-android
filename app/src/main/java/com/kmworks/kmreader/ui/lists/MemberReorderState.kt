@@ -135,6 +135,10 @@ internal class MemberReorderState(
         dragging = true
         // The auto-scroll driver lives on the gesture, not on a composition effect: it starts exactly
         // when the drag starts and stops exactly when it ends, whatever the list recomposes into.
+        AppLog.i(
+            "Lists",
+            "reorder begin index=$index members=${ids.size} first=${ids.take(3)}",
+        )
         autoScrollJob?.cancel()
         autoScrollJob = scope?.launch {
             while (isActive) {

@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -94,6 +95,7 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.BrowseOptionsScope
 import com.kmworks.kmreader.data.CollectionDetail
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.BrowseFilterChipFlow
@@ -113,6 +115,7 @@ import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.DetailTitle
 import com.kmworks.kmreader.ui.components.formatDetailDate
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.PersistentBrowseOptions
 import com.kmworks.kmreader.ui.components.SelectionToolbar
 import com.kmworks.kmreader.ui.components.SeriesGridCard
 import com.kmworks.kmreader.ui.components.subtitleText
@@ -161,6 +164,8 @@ fun CollectionDetailScreen(
         deviceBrowseLayoutDefault(tablet = BrowseLayout.LargeGrid),
     )
     val options by viewModel.options.collectAsState()
+    // A standing catalogue choice: restoring it goes through the same setter as the filter panel.
+    PersistentBrowseOptions(BrowseOptionsScope.CollectionDetail, options, viewModel::setOptions)
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<CollectionSelectionMode?>(null) }
     // Drag ordering belongs to member management, and to the list layout: a grid cell has no single
@@ -1035,6 +1040,12 @@ private fun SeriesListRow(
         }
     }
     val haptic = LocalHapticFeedback.current
+    // The drag detector outlives recompositions (restarting it on every swap would kill the gesture),
+    // so it must not capture this row's index or the visible id window: after a committed reorder the
+    // keyed row moves to a new slot while its pointer-input coroutine survives with the old snapshot.
+    // Stable holders refreshed on recomposition make the next drag start from the *current* position.
+    val latestIndex = rememberUpdatedState(index)
+    val latestIds = rememberUpdatedState(ids)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1094,7 +1105,7 @@ private fun SeriesListRow(
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                reorder.begin(index, ids, rowHeightPx)
+                                reorder.begin(latestIndex.value, latestIds.value, rowHeightPx)
                             },
                             onDrag = { change, amount ->
                                 change.consume()

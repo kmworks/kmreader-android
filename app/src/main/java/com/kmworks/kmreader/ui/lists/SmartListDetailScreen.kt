@@ -66,6 +66,7 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.BrowseOptionsScope
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.data.SmartListDetail
 import com.kmworks.kmreader.data.SmartListTarget
@@ -89,6 +90,7 @@ import com.kmworks.kmreader.ui.components.CoverAspectRatio
 import com.kmworks.kmreader.ui.components.DetailTitle
 import com.kmworks.kmreader.ui.components.formatDetailDate
 import com.kmworks.kmreader.ui.components.KmDropdownMenu
+import com.kmworks.kmreader.ui.components.PersistentBrowseOptions
 import com.kmworks.kmreader.ui.components.SeriesGridCard
 import com.kmworks.kmreader.ui.detail.BookBatchEditSheet
 import com.kmworks.kmreader.ui.detail.BookBatchMetadataRow
@@ -211,6 +213,16 @@ fun SmartListDetailScreen(
     }
     // The panel of the matching type owns its sort vocabulary (a series list defaults to 标题, not 卷号).
     val options by viewModel.browseOptions.collectAsState()
+    // Book- and series-typed smart lists own separate panels, like the two library tabs.
+    PersistentBrowseOptions(
+        scope = if (contentType == BrowseContentType.Series) {
+            BrowseOptionsScope.SmartListSeries
+        } else {
+            BrowseOptionsScope.SmartListBooks
+        },
+        options = options,
+        onOptionsChange = viewModel::setBrowseOptions,
+    )
     val books = state.books ?: emptyList()
     val series = state.series ?: emptyList()
     val loadedIds = if (display.target == SmartListTarget.Book) books.map { it.id } else series.map { it.id }
