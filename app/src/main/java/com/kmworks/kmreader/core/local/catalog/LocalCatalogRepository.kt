@@ -115,7 +115,12 @@ class LocalCatalogRepository @Inject constructor(
 
     suspend fun book(bookId: String): BookDto? = withContext(Dispatchers.IO) {
         val book = dao.book(bookId) ?: return@withContext null
-        bookDto(row(book), file = dao.fileForBook(bookId))
+        // Same projection as rows(): without the progress row, bookDetail() answers with
+        // readProgress=null and the reader can neither resume the page nor know the book was
+        // already in progress (which also relaxes the progress-recording gate to one page).
+        // The series title must be resolved the same way, or a linked-folder book loses it here.
+        val series = book.seriesId?.let { dao.series(it) }
+        bookDto(row(book, dao.progress(bookId), series), file = dao.fileForBook(bookId))
     }
 
     /**

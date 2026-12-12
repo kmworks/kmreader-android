@@ -12,11 +12,13 @@ import com.kmworks.kmreader.core.data.ReaderReadListContext
 import com.kmworks.kmreader.core.data.ReaderRepository
 import com.kmworks.kmreader.core.download.DownloadKind
 import com.kmworks.kmreader.core.download.OfflineLibrary
+import com.kmworks.kmreader.core.local.content.LocalBookFormat
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.reading.ReadListReadingService
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.core.settings.DivinaSettingsStore
 import com.kmworks.kmreader.data.Book
+import com.kmworks.kmreader.data.PageDimensionFallback
 import com.kmworks.kmreader.data.ReaderPage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.File
@@ -31,7 +33,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /** Three-state page list (no fake-data fallback; failures go to the error state with retry). */
 enum class ReaderPagesStatus { Loading, Ready, Error }
@@ -40,8 +45,13 @@ data class ReaderUiState(
     val status: ReaderPagesStatus = ReaderPagesStatus.Loading,
     /** The book these pages belong to (the reader stays open across books, so the screen keeps them apart). */
     val bookId: Int? = null,
-    /** Real pages (width/height from PageDto). */
+    /** Real pages (width/height from PageDto; a measured ratio may fill in unknown dimensions). */
     val pages: List<ReaderPage> = emptyList(),
+    /**
+     * Bumped when a measured ratio changes the page geometry, so the screen can re-anchor its pager
+     * on the cell it was showing. Layout/solo-page changes regenerate cells without touching this.
+     */
+    val dimensionsVersion: Int = 0,
     /** Komga id of the current book (null when unmapped; pages unavailable). */
     val bookDtoId: String? = null,
     /**
@@ -126,6 +136,25 @@ class ReaderViewModel @Inject constructor(
     private val extractingPages = ConcurrentHashMap.newKeySet<Int>()
 
     /**
+     * Ratios measured on this book (server page number → width/height), the counterpart of the
+     * webui's `measuredDims`. Only pages whose server dimensions are null ever land here; cleared
+     * on every book change so one book's measurements cannot answer for another.
+     */
+    private val measuredDims = ConcurrentHashMap<Int, Float>()
+
+    /**
+     * Look-ahead probes derive local pages in the background. PDF derivation renders a 1600px
+     * bitmap and JPEG-encodes it, so it gets a smaller budget than archive/EPUB extraction (which
+     * only streams one entry to disk). Both are kept off the on-screen page's path.
+     */
+    private val pdfProbeSemaphore = Semaphore(PROBE_CONCURRENCY_PDF)
+    private val archiveProbeSemaphore = Semaphore(PROBE_CONCURRENCY_NON_PDF)
+
+    /** Format of the open On My Device book, resolved once per load so probePage stays synchronous. */
+    @Volatile
+    private var localBookIsPdf: Boolean = false
+
+    /**
      * Bumped whenever a page becomes readable from disk. Compose reads it in [pageImageUrl], so the
      * image that was waiting on a background archive extraction recomposes with its local file.
      */
@@ -169,10 +198,13 @@ class ReaderViewModel @Inject constructor(
         localArchiveEntries = emptyMap()
         localKind = null
         extractingPages.clear()
+        measuredDims.clear()
+        localBookIsPdf = false
         // Reset progress-gate state on book change (mirrors the original rebuilding the gate on every loadBook)
         sessionStartPage = null
         hasRecordedProgress = false
         lastReportedPage = 0
+        lastSettledPage = 0
         val dtoId = readerRepository.bookDtoId(book.id)
         if (dtoId == null) {
             _uiState.value = ReaderUiState(status = ReaderPagesStatus.Error, bookId = book.id)
@@ -184,6 +216,14 @@ class ReaderViewModel @Inject constructor(
             bookDtoId = dtoId,
         )
         viewModelScope.launch {
+            // One catalog read per book decides how many look-ahead derivations may run at once.
+            // Done before Ready so the first probe window already uses the right budget.
+            if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
+                val isPdf = runCatching { localPageProvider.book(dtoId)?.mediaType }
+                    .getOrNull()
+                    ?.let(LocalBookFormat::isPdf) == true
+                if (_uiState.value.bookDtoId == dtoId) localBookIsPdf = isPdf
+            }
             // Solo-page set (persisted locally; failures do not block)
             runCatching { settingsStore.soloPages(dtoId).first() }
                 .onSuccess { _soloPages.value = it }
@@ -227,23 +267,26 @@ class ReaderViewModel @Inject constructor(
                     }
                 else -> emptyList()
             }
-            _uiState.value = when {
-                pages.isEmpty() -> ReaderUiState(
-                    status = ReaderPagesStatus.Error,
-                    bookId = book.id,
-                    bookDtoId = dtoId,
-                )
-                else -> {
-                    // Mirrors the original loadBook: incognito or completed → start from page 0; startAtEnd
-                    // (only explicit end-of-book entries now) lands on the last page instead
-                    val resumePage = when {
-                        startAtEnd -> pages.lastOrNull()?.number
-                        incognito || progress?.completed == true -> null
-                        else -> progress?.page?.takeIf { page -> pages.any { it.number == page } }
-                    }
-                    // Gate anchor = resume page (otherwise the pager jumping from 0 to the resume page would count as "turned N pages" and record immediately)
-                    sessionStartPage = resumePage ?: pages.firstOrNull()?.number
-                    ReaderUiState(
+            // Mirrors the original loadBook: incognito or completed → start from page 0; startAtEnd
+            // (only explicit end-of-book entries now) lands on the last page instead
+            val resumePage = when {
+                startAtEnd -> pages.lastOrNull()?.number
+                incognito || progress?.completed == true -> null
+                else -> progress?.page?.takeIf { page -> pages.any { it.number == page } }
+            }
+            // Gate anchor = resume page (otherwise the pager jumping from 0 to the resume page would count as "turned N pages" and record immediately)
+            sessionStartPage = resumePage ?: pages.firstOrNull()?.number
+            // update{}, not value = copy(): a measurement can land between the read and the write,
+            // and a stale whole-state assignment used to erase it (and the resulting re-layout).
+            _uiState.update { current ->
+                if (current.bookDtoId != dtoId) return@update current
+                when {
+                    pages.isEmpty() -> ReaderUiState(
+                        status = ReaderPagesStatus.Error,
+                        bookId = book.id,
+                        bookDtoId = dtoId,
+                    )
+                    else -> ReaderUiState(
                         status = ReaderPagesStatus.Ready,
                         bookId = book.id,
                         pages = pages,
@@ -261,10 +304,12 @@ class ReaderViewModel @Inject constructor(
                 val context = resolveReadListContext(dtoId, readListStableId)
                 if (_uiState.value.bookDtoId != dtoId) return@launch
                 if (context != null) {
-                    _uiState.value = _uiState.value.copy(
-                        readListId = context.readListId,
-                        readListName = context.name,
-                    )
+                    _uiState.update { state ->
+                        if (state.bookDtoId != dtoId) state else state.copy(
+                            readListId = context.readListId,
+                            readListName = context.name,
+                        )
+                    }
                     readListReadingService.record(context.readListId, dtoId)
                 }
                 resolveAdjacent(dtoId, context?.readListId)
@@ -308,14 +353,18 @@ class ReaderViewModel @Inject constructor(
         val adjacent = adjacentBooksResolver.resolve(dtoId, readListId)
         // A different book was opened while the lookup was in flight
         if (_uiState.value.bookDtoId != dtoId) return
-        _uiState.value = _uiState.value.copy(adjacent = adjacent)
+        _uiState.update { state ->
+            if (state.bookDtoId != dtoId) state else state.copy(adjacent = adjacent)
+        }
     }
 
     /** Retry the sibling lookup after it failed (offline during the end page). */
     fun retryAdjacent() {
         val state = _uiState.value
         val dtoId = state.bookDtoId ?: return
-        _uiState.value = state.copy(adjacent = ReaderAdjacentBooks())
+        _uiState.update { current ->
+            if (current.bookDtoId != dtoId) current else current.copy(adjacent = ReaderAdjacentBooks())
+        }
         viewModelScope.launch { resolveAdjacent(dtoId, state.readListId) }
     }
 
@@ -333,7 +382,9 @@ class ReaderViewModel @Inject constructor(
                 detail?.seriesId?.let { detailRepository.seriesDetail(it) }
             }.getOrNull() ?: return@launch
             if (_uiState.value.bookDtoId != dtoId) return@launch
-            _uiState.value = _uiState.value.copy(unreadCount = series.booksUnreadCount)
+            _uiState.update { state ->
+                if (state.bookDtoId != dtoId) state else state.copy(unreadCount = series.booksUnreadCount)
+            }
         }
     }
 
@@ -366,6 +417,36 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    // ---- Page geometry fallback (mirrors the webui's measuredDims / recordMeasured) ----
+    /**
+     * Records a measured width/height ratio for a page the server left dimensionless: On My Device
+     * books, offline downloads, and Komga libraries that have not run `analyze_dimensions`.
+     *
+     * Only the ratio is kept — never a stand-in for `PageDto.width/height` — because a decoded
+     * painter may have been border-cropped or upscaled. Server metadata wins, an unchanged value is
+     * dropped so Compose sees the same list object, and a late answer for another book is ignored.
+     */
+    fun reportDims(number: Int, ratio: Float) {
+        val dtoId = _uiState.value.bookDtoId ?: return
+        recordRatio(dtoId, number, ratio)
+    }
+
+    private fun recordRatio(dtoId: String, number: Int, ratio: Float) {
+        val state = _uiState.value
+        if (state.bookDtoId != dtoId || state.status != ReaderPagesStatus.Ready) return
+        val accepted = PageDimensionFallback.accept(state.pages, number, ratio, measuredDims) ?: return
+        if (measuredDims.putIfAbsent(number, accepted) != null) return
+        _uiState.update { current ->
+            if (current.bookDtoId != dtoId || current.status != ReaderPagesStatus.Ready) return@update current
+            val pages = PageDimensionFallback.merge(current.pages, number, accepted)
+            // Same object when the measurement no longer applies: no needless re-layout.
+            if (pages === current.pages) current else current.copy(
+                pages = pages,
+                dimensionsVersion = current.dimensionsVersion + 1,
+            )
+        }
+    }
+
     /**
      * Full-page image URL: a downloaded page (or an archive/PDF page rasterized on demand) wins over
      * the server; null only when there is no session. Reading [localPageVersion] subscribes the
@@ -374,11 +455,8 @@ class ReaderViewModel @Inject constructor(
     fun pageImageUrl(pageNumber: Int): String? {
         val dtoId = _uiState.value.bookDtoId ?: return null
         localPageVersion.intValue
-        localPageFiles[pageNumber]?.let { return it.toURI().toString() }
-        archivePages[pageNumber]?.let { return it.toURI().toString() }
-        pdfPages[pageNumber]?.let { return it.toURI().toString() }
+        localPageFile(pageNumber)?.let { return it.toURI().toString() }
         if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
-            localPages[pageNumber]?.let { return it.toURI().toString() }
             requestLocalPage(dtoId, pageNumber)
             // No server stands behind a local page: until the extraction lands the cell shows its
             // placeholder, and the version bump recomposes it onto the file.
@@ -404,9 +482,30 @@ class ReaderViewModel @Inject constructor(
     fun pageShareUrl(pageNumber: Int): String? =
         _uiState.value.bookDtoId?.let { readerRepository.pageUrl(it, pageNumber) }
 
-    /** Page thumbnail URL (for the thumbnail strip). */
-    fun pageThumbnailUrl(pageNumber: Int): String? =
-        _uiState.value.bookDtoId?.let { readerRepository.pageThumbnailUrl(it, pageNumber) }
+    /** Local file that already stands in for this page, in the same precedence as [pageImageUrl]. */
+    private fun localPageFile(pageNumber: Int): java.io.File? =
+        localPageFiles[pageNumber]
+            ?: archivePages[pageNumber]
+            ?: pdfPages[pageNumber]
+            ?: localPages[pageNumber]
+
+    /**
+     * Preview model for the page-jump strip: a 300px server thumbnail, or the extracted local page
+     * file (the sheet decodes it at a bounded size). On My Device has no thumbnail endpoint, but it
+     * does have the same per-page file provider as the reader itself; a page that is not derived yet
+     * goes through [probePage], whose semaphore and extraction de-duplication bound how many
+     * derivations a fast scroll over the strip can start. [localPageVersion] then repaints the card.
+     */
+    fun pageThumbnailModel(pageNumber: Int): Any? {
+        val dtoId = _uiState.value.bookDtoId ?: return null
+        localPageVersion.intValue
+        localPageFile(pageNumber)?.let { return it.toURI().toString() }
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
+            probePage(pageNumber)
+            return null
+        }
+        return readerRepository.pageThumbnailUrl(dtoId, pageNumber)
+    }
 
     /**
      * First page of a neighbouring book: the end page and the continuation gesture open one of them
@@ -427,6 +526,7 @@ class ReaderViewModel @Inject constructor(
             extractingPages.remove(pageNumber)
             if (file != null && _uiState.value.bookDtoId == dtoId) {
                 archivePages[pageNumber] = file
+                localPageProvider.aspectRatio(file)?.let { recordRatio(dtoId, pageNumber, it) }
                 localPageVersion.intValue++
             }
         }
@@ -440,6 +540,7 @@ class ReaderViewModel @Inject constructor(
             extractingPages.remove(pageNumber)
             if (file != null && _uiState.value.bookDtoId == dtoId) {
                 pdfPages[pageNumber] = file
+                localPageProvider.aspectRatio(file)?.let { recordRatio(dtoId, pageNumber, it) }
                 localPageVersion.intValue++
             }
         }
@@ -452,13 +553,45 @@ class ReaderViewModel @Inject constructor(
      */
     private fun requestLocalPage(dtoId: String, pageNumber: Int) {
         if (!extractingPages.add(pageNumber)) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val file = runCatching { localPageProvider.pageFile(dtoId, pageNumber) }.getOrNull()
-            extractingPages.remove(pageNumber)
-            if (file != null && _uiState.value.bookDtoId == dtoId) {
-                localPages[pageNumber] = file
-                localPageVersion.intValue++
+        viewModelScope.launch(Dispatchers.IO) { extractLocalPage(dtoId, pageNumber) }
+    }
+
+    /**
+     * Look-ahead probe: deriving a local page also measures its header, so a spread a few pages
+     * ahead is known before it reaches the screen and the re-layout does not happen under the
+     * reader's finger. Equivalent to the webui's `new Image()` probe, but reading a local file
+     * header instead of issuing another network request.
+     *
+     * Deliberately windowed by the caller: measuring a whole book here would bump the geometry
+     * version hundreds of times and re-generate the cells on every single answer.
+     */
+    fun probePage(pageNumber: Int) {
+        val state = _uiState.value
+        val dtoId = state.bookDtoId ?: return
+        if (state.pages.firstOrNull { it.number == pageNumber }?.aspectRatio != null) return
+        // Downloaded page images already exist on disk: no derivation, just the header. Archive/PDF
+        // downloads are covered by requestArchivePage / requestPdfPage when their page is extracted.
+        localPageFiles[pageNumber]?.let { file ->
+            viewModelScope.launch(Dispatchers.IO) {
+                localPageProvider.aspectRatio(file)?.let { recordRatio(dtoId, pageNumber, it) }
             }
+            return
+        }
+        if (!com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) return
+        if (!extractingPages.add(pageNumber)) return
+        val semaphore = if (localBookIsPdf) pdfProbeSemaphore else archiveProbeSemaphore
+        viewModelScope.launch(Dispatchers.IO) {
+            semaphore.withPermit { extractLocalPage(dtoId, pageNumber) }
+        }
+    }
+
+    private suspend fun extractLocalPage(dtoId: String, pageNumber: Int) {
+        val file = runCatching { localPageProvider.pageFile(dtoId, pageNumber) }.getOrNull()
+        extractingPages.remove(pageNumber)
+        if (file != null && _uiState.value.bookDtoId == dtoId) {
+            localPages[pageNumber] = file
+            localPageProvider.aspectRatio(file)?.let { recordRatio(dtoId, pageNumber, it) }
+            localPageVersion.intValue++
         }
     }
 
@@ -473,6 +606,8 @@ class ReaderViewModel @Inject constructor(
     private var sessionStartPage: Int? = null
     private var hasRecordedProgress = false
     private var lastReportedPage: Int = 0
+    /** Last page of the most recently settled display cell (a dual pair reports its second page). */
+    private var lastSettledPage: Int = 0
 
     /** Reports reading progress (last page of the settled unit). Skipped when incognito; de-duplicated reporting only after passing the gate. */
     fun reportProgress(page: Int) {
@@ -481,6 +616,9 @@ class ReaderViewModel @Inject constructor(
         val dtoId = state.bookDtoId ?: return
         val pageCount = state.pages.size
         if (pageCount <= 0) return
+        // Remembered before the gate: even a rejected report identifies the cell on screen, and the
+        // exit flush must use this same page instead of the UI's first page of that cell.
+        lastSettledPage = page
         if (sessionStartPage == null) sessionStartPage = page
 
         val completed = page >= pageCount
@@ -510,22 +648,35 @@ class ReaderViewModel @Inject constructor(
         val state = _uiState.value
         val dtoId = state.bookDtoId ?: return
         val pageCount = state.pages.size
-        if (pageCount <= 0 || currentPage <= 0) return
-        if (currentPage == lastReportedPage) return
-        if (sessionStartPage == null) sessionStartPage = currentPage
-        val completed = currentPage >= pageCount
+        // Progress reports use the settled cell's last page; the UI's `page` is its first page.
+        // Using the latter here would write a dual pair's first page over its already reported
+        // second page, so reopening the book lands one page off (On My Device has no SSE echo).
+        val target = ReaderProgressFlush.target(
+            settledUnitLastPage = lastSettledPage,
+            uiPage = currentPage,
+            lastReportedPage = lastReportedPage,
+            pageCount = pageCount,
+        ) ?: return
+        if (target.alreadyReported) {
+            // The write already happened on the last settled page, but On My Device has no SSE echo
+            // and per-page reports are deliberately silent: without this announcement the shelves
+            // only catch up on a manual pull-to-refresh. The bus defers it while the reader is open
+            // and folds progress changes, so this stays one event for the whole session.
+            actionRepository.announceBookProgress(dtoId, target.completed, target.progress)
+            return
+        }
+        if (sessionStartPage == null) sessionStartPage = target.page
         // The exit flush is gated like every other report: a session that never crossed the threshold must not
         // turn an unread (or finished) book into an in-progress one just because the reader was opened.
-        if (!admitsRecording(currentPage, completed, pageCount)) return
+        if (!admitsRecording(target.page, target.completed, pageCount)) return
         hasRecordedProgress = true
-        lastReportedPage = currentPage
-        val progress = (currentPage.toFloat() / pageCount).coerceIn(0f, 1f)
+        lastReportedPage = target.page
         appScope.launch {
-            runCatching { actionRepository.updateBookReadProgress(dtoId, currentPage, completed) }
+            runCatching { actionRepository.updateBookReadProgress(dtoId, target.page, target.completed) }
                 .onSuccess { ok ->
-                    if (ok) actionRepository.announceBookProgress(dtoId, completed, progress)
+                    if (ok) actionRepository.announceBookProgress(dtoId, target.completed, target.progress)
                 }
-                .onFailure { AppLog.w("ReaderVM", "final progress PUT failed page=$currentPage: ${it.message}") }
+                .onFailure { AppLog.w("ReaderVM", "final progress PUT failed page=${target.page}: ${it.message}") }
         }
     }
 
@@ -540,6 +691,18 @@ class ReaderViewModel @Inject constructor(
         val requiredDistance = ReaderProgressRecordingGate
             .requiredDistance(progressThreshold, pageCount, _uiState.value.wasInProgress)
         return requiredDistance <= 0 || abs(page - start) >= requiredDistance
+    }
+
+    private companion object {
+        /** PDF page derivation rasterizes at 1600px + JPEG encode: at most three bitmaps in flight. */
+        const val PROBE_CONCURRENCY_PDF = 3
+
+        /**
+         * Archive/EPUB extraction only streams one entry to disk. Five permits cover most of the
+         * probe window (±2/+3 = 6 pages) in one wave while leaving the IO pool some headroom for
+         * the visible page's own derivation (which never takes a permit).
+         */
+        const val PROBE_CONCURRENCY_NON_PDF = 5
     }
 }
 

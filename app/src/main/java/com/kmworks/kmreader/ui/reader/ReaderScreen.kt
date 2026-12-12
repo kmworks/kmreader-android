@@ -140,6 +140,7 @@ import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.ReaderPage
 import com.kmworks.kmreader.data.ReaderViewItem
+import com.kmworks.kmreader.data.ReaderViewItemAnchor
 import com.kmworks.kmreader.data.ReaderViewItemGenerator
 import dagger.hilt.android.EntryPointAccessors
 import kotlin.math.abs
@@ -154,6 +155,10 @@ import kotlinx.coroutines.launch
 
 private val PageFill = Color(0xFF1C1C1F)
 private val PageLine = Color.White.copy(alpha = 0.12f)
+
+/** Look-ahead geometry probe window, in reader cells (ahead of the preload Wi-Fi gate). */
+private const val ProbeWindowBefore = 2
+private const val ProbeWindowAfter = 3
 
 /**
  * Comic reader (DIVINA): real page pipeline (ReaderViewModel → BookPagesApi). Every option in the
@@ -551,25 +556,59 @@ fun ReaderScreen(
         progressArmed = true
     }
 
-    // Turn state → page number (paged/vertical modes)
+    // Turn state → page number (paged/vertical modes). The page on screen is the cell's LAST page
+    // (`ReaderViewItem.currentPage`), the same value the progress report writes and the webui's
+    // `spreadCurrentPage` uses for its capsule: a dual pair's first page would make the capsule and
+    // the saved progress disagree by one, so the next open resumed on the following page.
     LaunchedEffect(turnState, items) {
         snapshotFlow { turnState.settledIndex }.collect { index ->
-            items.getOrNull(index)?.pages?.firstOrNull()?.let { page = it }
+            // `pageKeeping` refuses to move off a page the cell already shows: resuming into a dual
+            // pair whose spread size is not measured yet would otherwise hop to its neighbour.
+            items.getOrNull(index)?.pageKeeping(page)?.let { if (it != page) page = it }
         }
     }
     // Webtoon scroll → page number
     LaunchedEffect(webtoonState, isWebtoon, items) {
         if (!isWebtoon) return@LaunchedEffect
         snapshotFlow { webtoonState.firstVisibleItemIndex }.collect { index ->
-            items.getOrNull(index)?.pages?.firstOrNull()?.let { if (it != page) page = it }
+            items.getOrNull(index)?.currentPage?.let { if (it != page) page = it }
         }
     }
-    // Page number (slider/jump/thumbnails) → view
-    LaunchedEffect(page, items, isWebtoon) {
+    // Page number (slider/jump/thumbnails) → view, plus the geometry-regeneration anchor.
+    // A measured ratio regenerates the cells (a spread stops pairing with its neighbour, or turns
+    // into two halves) while the pager/list state stays keyed on the book: its index would then
+    // point at a different cell. Only geometry changes bump dimensionsVersion; layout, solo-page
+    // and direction changes keep their own "land on the current page" effect below.
+    var anchorCells by remember(uiState.bookDtoId) { mutableStateOf(items) }
+    var anchorVersion by remember(uiState.bookDtoId) { mutableStateOf(uiState.dimensionsVersion) }
+    LaunchedEffect(page, items, isWebtoon, uiState.dimensionsVersion) {
+        val before = anchorCells
+        val version = uiState.dimensionsVersion
+        val regenerated = version != anchorVersion && before != items
+        anchorCells = items
+        anchorVersion = version
         if (!pageInitialized) return@LaunchedEffect
+
+        val current = if (isWebtoon) webtoonState.firstVisibleItemIndex else turnState.currentIndex
+        // Re-navigate by page number and half side, like the webui does after measuredDims arrives.
+        // The page on screen wins over the old cell's last page: a pair that was formed before its
+        // spread was measured holds both the resumed page and its neighbour, and anchoring on the
+        // neighbour is what reopened the book one page past a wide image.
+        val previous = before.getOrNull(current)
+        val anchorPage = page.takeIf { number -> previous?.pages?.contains(number) == true }
+            ?: previous?.currentPage
+        val anchorTarget = if (regenerated) {
+            anchorPage?.let { number -> items.indexOfFirst { it.pages.contains(number) } } ?: -1
+        } else {
+            -1
+        }
         if (isWebtoon) {
-            val target = items.indexOfFirst { it.pages.contains(page) }
+            val target = if (anchorTarget >= 0) anchorTarget else items.indexOfFirst { it.pages.contains(page) }
             if (target >= 0 && target != webtoonState.firstVisibleItemIndex) webtoonState.scrollToItem(target)
+            return@LaunchedEffect
+        }
+        if (anchorTarget >= 0) {
+            if (anchorTarget != turnState.currentIndex) turnState.scrollTo(anchorTarget)
             return@LaunchedEffect
         }
         // A wide page cut in half is two cells that both report the same page number: only seek when
@@ -607,6 +646,13 @@ fun ReaderScreen(
             .debounce(300)
             .collect { index ->
                 if (uiState.bookDtoId == null) return@collect
+                // Look-ahead geometry probe (the webui's `new Image()` window, but a local file header):
+                // deriving a local page also measures its ratio, so a spread is known before the
+                // cell that shows it is composed. Deliberately outside the Wi-Fi gate — no network.
+                // The ViewModel de-duplicates extractions and bounds their concurrency.
+                for (i in (index - ProbeWindowBefore)..(index + ProbeWindowAfter)) {
+                    items.getOrNull(i)?.pages?.forEach(viewModel::probePage)
+                }
                 if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
                 val upscale = settings.upscale.takeIf { it.mode != UpscaleMode.Off }
                 val ahead = upscale?.preloadAhead ?: 0
@@ -665,8 +711,16 @@ fun ReaderScreen(
         if (!progressArmed) return@LaunchedEffect
         snapshotFlow { turnState.settledIndex }.collect { index ->
             if (uiState.bookDtoId == null) return@collect
-            // The end-of-book cell holds no pages (it must not be reported as a page)
-            items.getOrNull(index)?.pages?.maxOrNull()?.let { viewModel.reportProgress(it) }
+            val item = items.getOrNull(index)
+            // A final spread cut in half must not be marked read on its first half (webui #307):
+            // the second half is the one that finishes the book.
+            if (item is ReaderViewItem.Half && !item.secondHalf &&
+                item.page.number == uiState.pages.size
+            ) return@collect
+            // The end-of-book cell holds no pages (it must not be reported as a page). Same rule as
+            // the capsule: a cell that already holds the current page keeps it, so resuming into a
+            // temporarily paired spread does not report its neighbour.
+            item?.pageKeeping(page)?.let { viewModel.reportProgress(it) }
         }
     }
     // Webtoon: preloading + progress reporting
@@ -676,7 +730,15 @@ fun ReaderScreen(
             .debounce(300)
             .collect { index ->
                 if (uiState.bookDtoId == null) return@collect
-                items.getOrNull(index)?.pages?.maxOrNull()?.let { viewModel.reportProgress(it) }
+                val item = items.getOrNull(index)
+                if (item is ReaderViewItem.Half && !item.secondHalf &&
+                    item.page.number == uiState.pages.size
+                ) return@collect
+                item?.pageKeeping(page)?.let { viewModel.reportProgress(it) }
+                // Same look-ahead geometry probe as the paged reader, on the webtoon window.
+                for (i in (index - ProbeWindowBefore)..(index + ProbeWindowAfter)) {
+                    items.getOrNull(i)?.pages?.forEach(viewModel::probePage)
+                }
                 if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
                 val upscale = settings.upscale.takeIf { it.mode != UpscaleMode.Off }
                 val ahead = upscale?.preloadAhead ?: 0
@@ -1111,6 +1173,7 @@ fun ReaderScreen(
                         pageUrl = viewModel::pageImageUrl,
                         endPage = endPage,
                         previousEndPage = previousEndPage,
+                        onMeasuredRatio = viewModel::reportDims,
                     )
 
                     isVertical -> VerticalPager(
@@ -1148,6 +1211,7 @@ fun ReaderScreen(
                                     ImageEnhancer.PRIORITY_ADJACENT
                                 },
                                 cellVisible = index == pagerState.currentPage,
+                                onMeasuredRatio = viewModel::reportDims,
                             )
                         }
                     }
@@ -1188,6 +1252,7 @@ fun ReaderScreen(
                                 firstHalfOnLeft = firstHalfOnLeft,
                                 enhancementPriority = priority,
                                 cellVisible = isActive,
+                                onMeasuredRatio = viewModel::reportDims,
                             )
                         }
                     }
@@ -1237,6 +1302,7 @@ fun ReaderScreen(
                                         ImageEnhancer.PRIORITY_ADJACENT
                                     },
                                     cellVisible = index == pagerState.currentPage,
+                                    onMeasuredRatio = viewModel::reportDims,
                                 )
                             }
                         }
@@ -1652,7 +1718,7 @@ fun ReaderScreen(
             pageCount = pageCount,
             imageLoader = imageLoader,
             isRtl = directionNow == ReadingDirection.Rtl,
-            pageThumbnailModel = viewModel::pageThumbnailUrl,
+            pageThumbnailModel = viewModel::pageThumbnailModel,
             onJump = {
                 page = it.coerceIn(1, pageCount)
                 showPageJump = false
@@ -1725,6 +1791,8 @@ private fun WebtoonReader(
     pageUrl: (Int) -> String?,
     endPage: @Composable (Modifier) -> Unit,
     previousEndPage: @Composable (Modifier) -> Unit,
+    /** Decoded aspect ratio of a page whose server dimensions are unknown. */
+    onMeasuredRatio: (Int, Float) -> Unit,
 ) {
     val widthFraction = (pageWidthPercentage / 100f).coerceIn(0.5f, 1f)
     // The strip is ONE long LazyColumn, so every cell is measured with an INFINITE max height. The
@@ -1765,6 +1833,7 @@ private fun WebtoonReader(
                             ),
                             pageUrl = pageUrl,
                             modifier = Modifier.fillMaxWidth(widthFraction),
+                            onMeasuredRatio = onMeasuredRatio,
                         )
                     }
                 }
@@ -1786,6 +1855,7 @@ private fun WebtoonItem(
     contentColor: Color,
     pageUrl: (Int) -> String?,
     modifier: Modifier = Modifier,
+    onMeasuredRatio: (Int, Float) -> Unit,
 ) {
     when (item) {
         is ReaderViewItem.Single -> PageImage(
@@ -1796,6 +1866,7 @@ private fun WebtoonItem(
             rotationDegrees = rotationDegrees,
             contentColor = contentColor,
             modifier = modifier,
+            onMeasuredRatio = onMeasuredRatio,
         )
 
         // Dual-page pair (mirrors the original dual cell: no spacing; the two pages align
@@ -1810,6 +1881,7 @@ private fun WebtoonItem(
                 contentColor = contentColor,
                 modifier = Modifier.weight(1f),
                 alignment = Alignment.CenterEnd,
+                onMeasuredRatio = onMeasuredRatio,
             )
             PageImage(
                 page = item.second,
@@ -1820,6 +1892,7 @@ private fun WebtoonItem(
                 contentColor = contentColor,
                 modifier = Modifier.weight(1f),
                 alignment = Alignment.CenterStart,
+                onMeasuredRatio = onMeasuredRatio,
             )
         }
 
@@ -1832,6 +1905,7 @@ private fun WebtoonItem(
             contentColor = contentColor,
             modifier = modifier,
             half = if (item.secondHalf) 1 else 0,
+            onMeasuredRatio = onMeasuredRatio,
         )
 
         // The end pages own no pages and are rendered by the caller
@@ -1856,6 +1930,8 @@ private fun ViewerPage(
     /** True when this cell is the page on screen; null where the host has no such notion (a
      * plain composable call site), which keeps the badge rule conservative. */
     cellVisible: Boolean? = null,
+    /** Decoded aspect ratio of a page whose server dimensions are unknown. */
+    onMeasuredRatio: (Int, Float) -> Unit,
 ) {
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -1870,6 +1946,7 @@ private fun ViewerPage(
                 rotationDegrees = rotationDegrees,
                 contentColor = contentColor,
                 enhancementPriority = enhancementPriority,
+                onMeasuredRatio = onMeasuredRatio,
             )
 
             // Dual-page pair (mirrors the original: no spacing; the two pages align toward the gutter)
@@ -1887,6 +1964,7 @@ private fun ViewerPage(
                     modifier = Modifier.weight(1f),
                     alignment = Alignment.CenterEnd,
                     enhancementPriority = enhancementPriority,
+                    onMeasuredRatio = onMeasuredRatio,
                 )
                 PageImage(
                     page = item.second,
@@ -1898,6 +1976,7 @@ private fun ViewerPage(
                     modifier = Modifier.weight(1f),
                     alignment = Alignment.CenterStart,
                     enhancementPriority = enhancementPriority,
+                    onMeasuredRatio = onMeasuredRatio,
                 )
             }
 
@@ -1912,6 +1991,7 @@ private fun ViewerPage(
                 firstHalfOnLeft = firstHalfOnLeft,
                 enhancementPriority = enhancementPriority,
                 cellVisible = cellVisible,
+                onMeasuredRatio = onMeasuredRatio,
             )
 
             // The end pages own no pages and are rendered by the caller
@@ -1943,6 +2023,8 @@ private fun PageImage(
     enhancementPriority: Int = ImageEnhancer.PRIORITY_VISIBLE,
     /** True when this cell is the page on screen; null where the host has no such notion. */
     cellVisible: Boolean? = null,
+    /** Geometry fallback for a dimensionless page; the ViewModel keeps server dimensions authoritative. */
+    onMeasuredRatio: (Int, Float) -> Unit,
 ) {
     // The box is sized from the decoded page once it is available, like iOS (which fits by the loaded
     // UIImage size): the server page.width/height is only the pre-load guess, so missing or stale
@@ -1959,17 +2041,24 @@ private fun PageImage(
     // strip that moves the LazyColumn's item height for a frame, which is what reads as "the scroll
     // position jumped when the 2x page replaced the source".
     var lastRatio by remember(page.number, half) { mutableStateOf<Float?>(null) }
+    val needsMeasuredRatio = page.aspectRatio == null
     LaunchedEffect(imageState) {
         (imageState as? AsyncImagePainter.State.Success)?.let { state ->
             lastPainter = state.painter
             state.painter.intrinsicSize
-                ?.takeIf { it.width > 0f && it.height > 0f }
+                .takeIf { it.width > 0f && it.height > 0f }
                 ?.let { it.width / it.height }
                 ?.takeIf { it.isFinite() && it > 0f }
-                ?.let { lastRatio = it }
+                ?.let { ratio ->
+                    lastRatio = ratio
+                    // Same source as the webui's onLoad -> recordMeasured: no extra request, just the
+                    // already-decoded painter. Only the ratio is reported; border crop / 2x upscale
+                    // change the bitmap's pixels, so this must never pose as PageDto.width/height.
+                    if (needsMeasuredRatio) onMeasuredRatio(page.number, ratio)
+                }
         }
     }
-    val metadataRatio = if (page.width > 0 && page.height > 0) page.width.toFloat() / page.height.toFloat() else 0f
+    val metadataRatio = page.aspectRatio ?: 0f
     val fullRatio = lastRatio
         ?: metadataRatio.takeIf { it.isFinite() && it > 0f }
         ?: 0.7f
