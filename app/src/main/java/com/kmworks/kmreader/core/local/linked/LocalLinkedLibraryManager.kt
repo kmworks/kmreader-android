@@ -324,7 +324,11 @@ class LocalLinkedLibraryManager @Inject constructor(
         var updated = 0
         var unchanged = 0
         var skipped = 0
-        val touched = mutableSetOf<String>()
+        // Real ids per outcome, so the change signal says what actually happened. A scan can add and
+        // remove rows as well as refresh them; a blanket Touched only tells screens to re-read rows
+        // they already show, which cannot bring a new book onto the shelf or take a removed one off.
+        val addedIds = mutableSetOf<String>()
+        val updatedIds = mutableSetOf<String>()
         try {
             val root = children(treeUri, DocumentsContract.getTreeDocumentId(treeUri))
             for (entry in root) {
@@ -347,12 +351,12 @@ class LocalLinkedLibraryManager @Inject constructor(
                             forceOneshot = source.oneshotLibrary,
                         )
                         when (outcome.status) {
-                            IngestStatus.ADDED -> added++
-                            IngestStatus.UPDATED -> updated++
+                            IngestStatus.ADDED -> { added++; outcome.bookId?.let { addedIds += it } }
+                            IngestStatus.UPDATED -> { updated++; outcome.bookId?.let { updatedIds += it } }
                             IngestStatus.UNCHANGED -> unchanged++
                             IngestStatus.SKIPPED -> skipped++
                         }
-                        outcome.bookId?.let { seen += it; touched += it }
+                        outcome.bookId?.let { seen += it }
                     }
                 } else {
                     val outcome = ingest(
@@ -361,12 +365,12 @@ class LocalLinkedLibraryManager @Inject constructor(
                         forceOneshot = source.oneshotLibrary,
                     )
                     when (outcome.status) {
-                        IngestStatus.ADDED -> added++
-                        IngestStatus.UPDATED -> updated++
+                        IngestStatus.ADDED -> { added++; outcome.bookId?.let { addedIds += it } }
+                        IngestStatus.UPDATED -> { updated++; outcome.bookId?.let { updatedIds += it } }
                         IngestStatus.UNCHANGED -> unchanged++
                         IngestStatus.SKIPPED -> skipped++
                     }
-                    outcome.bookId?.let { seen += it; touched += it }
+                    outcome.bookId?.let { seen += it }
                 }
             }
         } catch (error: Exception) {
@@ -392,10 +396,7 @@ class LocalLinkedLibraryManager @Inject constructor(
         }
 
         val removed = reconciler.pruneMissing(libraryId, seen)
-        removed.forEach { bookId ->
-            pages.deleteDerived(bookId)
-            touched += bookId
-        }
+        removed.forEach { pages.deleteDerived(it) }
         reconciler.rebuildSeries(libraryId)
         reconciler.rebuildLists()
         val now = System.currentTimeMillis()
@@ -407,15 +408,33 @@ class LocalLinkedLibraryManager @Inject constructor(
             ) ?: source.copy(scanState = LocalSourceScanState.IDLE, lastScanAtMs = now),
         )
         _scanning.value = _scanning.value - libraryId
-        // A re-read volume can be the first to declare a list, so `updated` belongs here too.
-        if (added > 0 || updated > 0 || removed.isNotEmpty()) {
+        // Name the real outcomes. A scan adds rows, removes rows and re-reads changed ones; `Touched` only asks
+        // a screen to re-read rows it already shows, which cannot put a new book on the shelf or take a removed
+        // one off it. Series aggregates are rebuilt for the whole library, so a touched Series event rides along
+        // for every scan that found anything (including a pure re-read that first declares a list).
+        if (addedIds.isNotEmpty()) {
             contentChangeBus.notify(
-                ContentChange.Books(touched, ContentChangeKind.Touched, libraryId = libraryId),
+                ContentChange.Books(addedIds, ContentChangeKind.Created, libraryId = libraryId),
             )
         }
-        contentChangeBus.notify(
-            ContentChange.Libraries(setOf(libraryId), ContentChangeKind.Touched),
-        )
+        if (removed.isNotEmpty()) {
+            contentChangeBus.notify(
+                ContentChange.Books(removed.toSet(), ContentChangeKind.Deleted, libraryId = libraryId),
+            )
+        }
+        if (updatedIds.isNotEmpty()) {
+            contentChangeBus.notify(
+                ContentChange.Books(updatedIds, ContentChangeKind.Touched, libraryId = libraryId),
+            )
+        }
+        if (added > 0 || updated > 0 || removed.isNotEmpty()) {
+            contentChangeBus.notify(
+                ContentChange.Series(dao.seriesForLibrary(libraryId).map { it.seriesId }.toSet(), ContentChangeKind.Touched, libraryId = libraryId),
+            )
+        }
+        // A scan never changes library configuration (name, root, membership): those writes already emit their
+        // own Libraries event from add/remove/setOneshot. Emitting Libraries(Touched) here made every foreground
+        // pass look like a config change and, once coalesced, hid the real Books event from list screens.
         LocalScanResult(
             libraryId = libraryId,
             added = added,

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** What a write did to the entities it touched. */
 enum class ContentChangeKind {
@@ -341,6 +342,18 @@ enum class PatchOutcome {
 }
 
 /**
+ * A [ContentChange] that cannot be answered by re-reading the rows it names on screen.
+ *
+ * Only a Books/Series [ContentChangeKind.Touched] carries ids a list screen can resolve to rows it already
+ * shows (see [com.kmworks.kmreader.core.data.DetailRepository.stableIdsOf] and [observeChanges]). A `Libraries`
+ * change names no detail row at all, and Created/Deleted ids may never have been displayed, so none of those can
+ * be patched in place — they need the screen's query re-run.
+ */
+fun ContentChange.needsFullReload(): Boolean =
+    this !is ContentChange.Books && this !is ContentChange.Series ||
+        kind != ContentChangeKind.Touched
+
+/**
  * Feeds one screen from the change signal (local writes and forwarded SSE events).
  *
  * [patch] applies what the screen can represent in place. A [PatchOutcome.Declined] change is coalesced into a
@@ -350,6 +363,10 @@ enum class PatchOutcome {
  *
  * [reload] and [settle] suspend because a screen may have to fetch the touched rows before it can patch them (see
  * [ContentChangeKind.Touched]); the reload path is where that fetch happens.
+ *
+ * The coalesced value is deliberately [ContentChange.Unknown] whenever the batch held anything that could not be
+ * patched: keeping the last individual change used to surface a harmless-looking `Libraries(Touched)` from a
+ * linked-folder scan as the reload request and drop the `Books(Created)` that actually needed a re-query.
  */
 suspend fun ContentChangeBus.observeChanges(
     patch: suspend (ContentChange) -> PatchOutcome,
@@ -359,24 +376,49 @@ suspend fun ContentChangeBus.observeChanges(
     settleDebounceMillis: Long = SETTLE_DEBOUNCE_MILLIS,
 ) {
     coroutineScope {
-        val reloads = Channel<ContentChange>(Channel.CONFLATED)
+        // Unlimited: the collector below drains every element and decides what the batch means. A CONFLATED
+        // channel used to overwrite the first change of a scan with its last one before that decision ran.
+        val reloads = Channel<ContentChange>(Channel.UNLIMITED)
         val settles = Channel<ContentChange>(Channel.CONFLATED)
         launch {
             changes.collect { change ->
                 // An unclassifiable change cannot be patched; it can only cost one reload.
                 if (change is ContentChange.Unknown) {
-                    reloads.trySend(change)
+                    reloads.send(change)
                     return@collect
                 }
                 when (patch(change)) {
                     PatchOutcome.Patched -> Unit
                     PatchOutcome.PendingSettle -> settles.trySend(change)
-                    PatchOutcome.Declined -> reloads.trySend(change)
+                    PatchOutcome.Declined -> reloads.send(change)
                 }
             }
         }
         launch {
-            reloads.receiveAsFlow().debounce(reloadDebounceMillis).collect { reload(it) }
+            while (true) {
+                var batched: ContentChange? = reloads.receive()
+                // Keep draining for a quiet window; any change in the batch that a screen cannot patch turns
+                // the whole batch into one full-reload signal instead of letting the last id win.
+                while (true) {
+                    val next = withTimeoutOrNull(reloadDebounceMillis) { reloads.receive() } ?: break
+                    val first = batched ?: next
+                    batched = if (first is ContentChange.Unknown || next is ContentChange.Unknown ||
+                        first.needsFullReload() || next.needsFullReload()
+                    ) {
+                        ContentChange.Unknown
+                    } else {
+                        // Two id-only touches: keep both id sets so the screen can re-read every row.
+                        when {
+                            first is ContentChange.Books && next is ContentChange.Books ->
+                                ContentChange.Books(first.dtoIds + next.dtoIds, ContentChangeKind.Touched)
+                            first is ContentChange.Series && next is ContentChange.Series ->
+                                ContentChange.Series(first.dtoIds + next.dtoIds, ContentChangeKind.Touched)
+                            else -> ContentChange.Unknown
+                        }
+                    }
+                }
+                batched?.let { reload(it) }
+            }
         }
         launch {
             settles.receiveAsFlow().debounce(settleDebounceMillis).collect { settle(it) }

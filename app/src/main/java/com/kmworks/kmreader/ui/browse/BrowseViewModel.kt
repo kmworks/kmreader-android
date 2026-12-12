@@ -462,9 +462,14 @@ class BrowseViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Re-run the current query after content changed elsewhere. [performSearch] normally keeps the pages a kind
+     * already loaded when the query signature is unchanged; that reuse makes sense for a scope switch that lands
+     * on the same query, but it turns a refresh into a no-op. Force every in-scope kind back to page 0 here.
+     */
     private fun refreshSearch() {
         val request = currentRequest ?: return
-        viewModelScope.launch { performSearch(request) }
+        viewModelScope.launch { performSearch(request, force = true) }
     }
 
     /** Pin/unpin a collection or read list straight from a search result's long-press menu. */
@@ -811,9 +816,11 @@ class BrowseViewModel @Inject constructor(
         }
     }
 
-    private suspend fun performSearch(request: SearchRequest) {
+    private suspend fun performSearch(request: SearchRequest, force: Boolean = false) {
         val previousRequest = currentRequest
         currentRequest = request
+        // A forced re-read must not reuse anything: the rows behind the signature changed, not the query.
+        if (force) kindSignatures.clear()
         // No session or blank query: clear results and let the screen show its empty state (no fake-data fallback)
         if (!request.hasSession || request.query.isBlank()) {
             kindSignatures.clear()

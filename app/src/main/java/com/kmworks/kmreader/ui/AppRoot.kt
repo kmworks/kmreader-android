@@ -572,6 +572,8 @@ fun AppRoot(
                         onOpenBook = openBook,
                         onVisitSeries = visitSeriesOfBook,
                         onReadBook = openReader,
+                        // A pushed page covers the tab: keep its state, but don't re-query the shelf under it.
+                        active = pages.isEmpty(),
                     )
 
                     AppTab.Lists -> ListsScreen(

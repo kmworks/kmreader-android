@@ -30,6 +30,7 @@ import com.kmworks.kmreader.core.data.PatchOutcome
 import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.SeriesRepository
 import com.kmworks.kmreader.core.data.toListEntry
+import com.kmworks.kmreader.core.data.needsFullReload
 import com.kmworks.kmreader.core.data.observeChanges
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
@@ -191,6 +192,15 @@ class LibraryViewModel @Inject constructor(
 
     private var query: Query? = null
     private var generation = 0
+    /**
+     * Whether the library tab is the page on screen. Both flags are touched from the main thread (the
+     * change-bus collector runs in this view model's scope, and the screen reports visibility from Compose).
+     * A content change that needs a re-query while the tab is covered only leaves a dirty mark: re-reading
+     * the list under a page the user is not looking at buys nothing and can shift the rows the scroll
+     * position points at by the time the tab is shown again.
+     */
+    private var active = false
+    private var pendingReload = false
     /**
      * List feeds. They read [query] at call time, so a reload of the same scope/sort re-reads the pages the user
      * already scrolled through instead of shrinking the list back to page one (see [PagedFeed]).
@@ -386,6 +396,20 @@ class LibraryViewModel @Inject constructor(
     }
 
     /**
+     * Called by the library screen when the tab becomes visible or gets covered. Covered means another
+     * page is pushed on top: the tab stays composed so its scroll state survives, but it is not the page
+     * being read. A re-query deferred from a covered tab is paid when it becomes visible again.
+     */
+    fun setActive(visible: Boolean) = synchronized(this) {
+        if (active == visible) return@synchronized
+        active = visible
+        if (visible && pendingReload) {
+            pendingReload = false
+            refresh()
+        }
+    }
+
+    /**
      * Re-fetch the list content (content sync after a successful action, an SSE event or a
      * pull-to-refresh). The returned job completes when the reload landed, so a caller can keep its
      * refresh indicator up meanwhile while the work itself stays in this view model's scope.
@@ -498,11 +522,24 @@ class LibraryViewModel @Inject constructor(
     }
 
     /**
-     * The path for a change this screen could not apply itself. A [ContentChangeKind.Touched] change (the server
-     * announced an id but sent no values) is turned into fresh rows, one request per row on screen.
+     * The path for a change this screen could not apply itself. Only a Books/Series [ContentChangeKind.Touched]
+     * (the server announced an id but sent no values) is turned into fresh rows, one request per row on screen.
+     * A `Libraries` change names no detail row and a Created/Deleted id may never have been displayed, so those
+     * re-run the query instead of silently doing nothing.
      */
     private suspend fun applyReload(change: ContentChange) {
-        if (change.kind == ContentChangeKind.Touched) {
+        val visible = synchronized(this) {
+            if (active) {
+                true
+            } else {
+                // The rows can be re-read later without losing anything: the change bus has already
+                // delivered the fact, and the query re-run reads the catalogue as it stands then.
+                pendingReload = true
+                false
+            }
+        }
+        if (!visible) return
+        if (!change.needsFullReload()) {
             applyTouched(change)
             return
         }

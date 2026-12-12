@@ -881,6 +881,9 @@ class SeriesDetailViewModel @Inject constructor(
                 patch = { patchContentChange(it) },
                 reload = { change ->
                     when {
+                        // A coalesced batch arrives as Unknown: it carries no ids to re-read, so re-run the
+                        // whole screen rather than letting applyTouched quietly drop it.
+                        change is ContentChange.Unknown -> reloadDetail()
                         change.kind == ContentChangeKind.Touched -> applyTouched(change)
                         change is ContentChange.Books -> reloadBooks()
                         else -> reloadDetail()
