@@ -45,6 +45,19 @@ sealed interface ReaderViewItem {
      */
     val currentPage: Int? get() = pages.lastOrNull()
 
+    /**
+     * The page to stay on when the settled cell becomes this one.
+     *
+     * A spread whose dimensions are still unknown is paired with its neighbour, so the cell that
+     * holds a resumed wide page also holds the page after it. Taking [currentPage] there moved the
+     * reader onto the neighbour, and the measurement that then split the pair anchored on it: the
+     * book reopened one page past the wide image. Keeping [previous] whenever the cell already
+     * shows it fixes that, while a real turn into a fresh cell still reports its last page like
+     * the webui's `spreadCurrentPage`.
+     */
+    fun pageKeeping(previous: Int?): Int? =
+        if (previous != null && pages.contains(previous)) previous else currentPage
+
     /** Single page. */
     data class Single(val page: ReaderPage) : ReaderViewItem {
         override val pages: List<Int> = listOf(page.number)

@@ -562,7 +562,9 @@ fun ReaderScreen(
     // the saved progress disagree by one, so the next open resumed on the following page.
     LaunchedEffect(turnState, items) {
         snapshotFlow { turnState.settledIndex }.collect { index ->
-            items.getOrNull(index)?.currentPage?.let { page = it }
+            // `pageKeeping` refuses to move off a page the cell already shows: resuming into a dual
+            // pair whose spread size is not measured yet would otherwise hop to its neighbour.
+            items.getOrNull(index)?.pageKeeping(page)?.let { if (it != page) page = it }
         }
     }
     // Webtoon scroll → page number
@@ -589,8 +591,14 @@ fun ReaderScreen(
 
         val current = if (isWebtoon) webtoonState.firstVisibleItemIndex else turnState.currentIndex
         // Re-navigate by page number and half side, like the webui does after measuredDims arrives.
+        // The page on screen wins over the old cell's last page: a pair that was formed before its
+        // spread was measured holds both the resumed page and its neighbour, and anchoring on the
+        // neighbour is what reopened the book one page past a wide image.
+        val previous = before.getOrNull(current)
+        val anchorPage = page.takeIf { number -> previous?.pages?.contains(number) == true }
+            ?: previous?.currentPage
         val anchorTarget = if (regenerated) {
-            before.getOrNull(current)?.let { ReaderViewItemAnchor.indexOf(items, it) } ?: -1
+            anchorPage?.let { number -> items.indexOfFirst { it.pages.contains(number) } } ?: -1
         } else {
             -1
         }
@@ -709,8 +717,10 @@ fun ReaderScreen(
             if (item is ReaderViewItem.Half && !item.secondHalf &&
                 item.page.number == uiState.pages.size
             ) return@collect
-            // The end-of-book cell holds no pages (it must not be reported as a page)
-            item?.pages?.maxOrNull()?.let { viewModel.reportProgress(it) }
+            // The end-of-book cell holds no pages (it must not be reported as a page). Same rule as
+            // the capsule: a cell that already holds the current page keeps it, so resuming into a
+            // temporarily paired spread does not report its neighbour.
+            item?.pageKeeping(page)?.let { viewModel.reportProgress(it) }
         }
     }
     // Webtoon: preloading + progress reporting
@@ -724,7 +734,7 @@ fun ReaderScreen(
                 if (item is ReaderViewItem.Half && !item.secondHalf &&
                     item.page.number == uiState.pages.size
                 ) return@collect
-                item?.pages?.maxOrNull()?.let { viewModel.reportProgress(it) }
+                item?.pageKeeping(page)?.let { viewModel.reportProgress(it) }
                 // Same look-ahead geometry probe as the paged reader, on the webtoon window.
                 for (i in (index - ProbeWindowBefore)..(index + ProbeWindowAfter)) {
                     items.getOrNull(i)?.pages?.forEach(viewModel::probePage)

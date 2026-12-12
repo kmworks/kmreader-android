@@ -120,6 +120,18 @@ class ReaderPageGeometryTest {
     }
 
     @Test
+    fun `a cell keeps the page already on screen`() {
+        val pair = ReaderViewItem.Dual(page(10), page(11))
+        // Resuming on the wide page 10 while the pair is still unmeasured stays on 10.
+        assertEquals(10, pair.pageKeeping(10))
+        // A real turn into the pair reports its last page, like the webui's spreadCurrentPage.
+        assertEquals(11, pair.pageKeeping(9))
+        assertEquals(11, pair.pageKeeping(null))
+        assertEquals(20, ReaderViewItem.Single(page(20)).pageKeeping(20))
+        assertNull(ReaderViewItem.End.pageKeeping(3))
+    }
+
+    @Test
     fun `fallback only accepts a finite positive ratio for a dimensionless page`() {
         val pages = listOf(page(1), page(2, width = 800, height = 1200))
         assertEquals(2f, PageDimensionFallback.accept(pages, 1, 2f, emptyMap()))
