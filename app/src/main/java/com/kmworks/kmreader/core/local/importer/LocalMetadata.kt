@@ -1,6 +1,8 @@
 package com.kmworks.kmreader.core.local.importer
 
+import com.kmworks.kmreader.core.local.content.LocalArchive
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
+import com.kmworks.kmreader.core.local.content.MAX_COMIC_INFO_BYTES
 import java.io.File
 import java.io.InputStream
 import kotlinx.serialization.Serializable
@@ -146,7 +148,7 @@ object ComicInfoParser {
 
     fun parse(file: File, mediaType: String): LocalBookMetadata? {
         if (!LocalBookFormat.isArchive(mediaType)) return null
-        return readFromArchive(file)
+        return readFromArchive(file, mediaType)
     }
 
     /**
@@ -157,12 +159,9 @@ object ComicInfoParser {
         parseStream(bytes.inputStream())
     }.getOrNull()
 
-    private fun readFromArchive(file: File): LocalBookMetadata? = runCatching {
-        java.util.zip.ZipFile(file).use { zip ->
-            val entry = zip.entries().asSequence().firstOrNull { entry ->
-                !entry.isDirectory && entry.name.substringAfterLast('/').equals("ComicInfo.xml", ignoreCase = true)
-            } ?: return null
-            zip.getInputStream(entry).use { parseStream(it) }
+    private fun readFromArchive(file: File, mediaType: String): LocalBookMetadata? = runCatching {
+        LocalArchive.open(file, mediaType)?.use { archive ->
+            archive.comicInfoBytes(MAX_COMIC_INFO_BYTES)?.let(::parse)
         }
     }.getOrNull()
 

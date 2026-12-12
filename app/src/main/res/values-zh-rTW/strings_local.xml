@@ -6,7 +6,7 @@
     <string name="local_importing">正在匯入 %1$s</string>
     <string name="local_importing_generic">正在匯入…</string>
     <string name="local_empty_title">還沒有書籍</string>
-    <string name="local_empty_body">CBZ、ZIP 和 PDF 會保存在本機，不會上傳到任何地方。</string>
+    <string name="local_empty_body">CBZ、CBR、ZIP、PDF 與 EPUB 會保存在本機，不會上傳到任何地方。</string>
     <string name="local_import_unsupported">暫不支援該檔案類型。</string>
     <string name="local_login_entry">使用本機模式</string>
     <string name="local_import_failed">匯入失敗：%1$d 個</string>

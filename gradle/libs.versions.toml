@@ -21,6 +21,9 @@ coil = "3.6.3"
 haze = "1.7.3"
 miuix = "0.9.4"
 jsoup = "1.18.3"
+# 1.1.7 requires compileSdk 37.2; this app pins 37. 1.1.6 already ships libarchive 3.8.1
+# with 16 KB page-size support and the same reader API.
+libarchive = "1.1.6"
 kotlinxCoroutines = "1.11.0"
 kotlinxSerialization = "1.12.0"
 openapiGenerator = "7.14.0"
@@ -72,6 +75,8 @@ miuix-blur = { group = "top.yukonga.miuix.kmp", name = "miuix-blur-android", ver
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
+# Same archive engine iOS uses (LibArchive): RAR4/RAR5 pages and ComicInfo for CBR.
+libarchive = { group = "me.zhanghai.android.libarchive", name = "library", version.ref = "libarchive" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }

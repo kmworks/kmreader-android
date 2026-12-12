@@ -56,11 +56,11 @@ On My Device card on the server account page; the saved server session is kept, 
 never needs a new login. Local Mode uses the same tabs, detail pages and readers as a server — it is
 an instance, not a second app.
 
-- **Managed imports** (CBZ/ZIP/PDF/EPUB) from the library tab or from Open-In / share sheets. Files
-  stream into staging, are hashed while copying, and commit through a WorkManager queue whose rows
-  outlive the process, so an interrupted import resumes. Duplicates are detected by content hash, a
-  pre-flight check refuses an import that does not fit in free storage, and a full disk is reported
-  instead of retried.
+- **Managed imports** (CBZ/CBR/ZIP/PDF/EPUB; `.rar` is treated as CBR) from the library tab or from
+  Open-In / share sheets. Files stream into staging, are hashed while copying, and commit through a
+  WorkManager queue whose rows outlive the process, so an interrupted import resumes. Duplicates are
+  detected by content hash, a pre-flight check refuses an import that does not fit in free storage,
+  and a full disk is reported instead of retried.
 - **Linked folders** through SAF: pick a directory and it becomes a library of its own. First-level
   sub-directories are series, files at the root are one-shots (a folder can be marked one-shot to
   drop the grouping), and EPUB metadata can name a series. Scanning happens on add, on demand, and on
@@ -247,7 +247,8 @@ docs/         Static design reference
 ## Acknowledgements
 
 KMReader for Android is built on Jetpack Compose and Material 3, Coil, OkHttp, Retrofit,
-kotlinx.serialization/coroutines, Room, DataStore, WorkManager, and Hilt. EPUB rendering follows
+kotlinx.serialization/coroutines, Room, DataStore, WorkManager, Hilt, and libarchive (RAR/CBR
+decoding). EPUB rendering follows
 the Readium CSS approach; PDFs use the AndroidX PDF viewer and its bundled PDFium by default and can
 instead be read through the DIVINA comic reader, whose downloaded PDFs are rasterized with the
 platform `PdfRenderer`.

@@ -7,7 +7,7 @@
     <string name="local_importing">Importing %1$s</string>
     <string name="local_importing_generic">Importing…</string>
     <string name="local_empty_title">No books yet</string>
-    <string name="local_empty_body">CBZ, ZIP, PDF and EPUB files stay on this device. Nothing is uploaded anywhere.</string>
+    <string name="local_empty_body">CBZ, CBR, ZIP, PDF and EPUB files stay on this device. Nothing is uploaded anywhere.</string>
     <string name="local_import_unsupported">That file type is not supported yet.</string>
     <string name="local_import_queued">Importing to On My Device…</string>
     <string name="local_login_entry">Use On My Device</string>
