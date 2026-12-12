@@ -57,6 +57,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -162,6 +163,9 @@ fun LibraryScreen(
     // A pushed filtered list gets a page-scoped view model from the AppRoot; the library tab keeps its own
     viewModel: LibraryViewModel = hiltViewModel(),
     komfViewModel: KomfSeriesViewModel = hiltViewModel(),
+    // False while another tab is selected or a page is pushed above this one. The tab stays composed so its
+    // scroll state survives; only content-change re-queries are held back until it is actually on screen.
+    active: Boolean = true,
 ) {
     // rememberSaveable so the chip choice survives leaving the tab (the tab content is wrapped in a
     // SaveableStateProvider in AppRoot; a plain remember would reset to Series on every tab switch).
@@ -177,6 +181,15 @@ fun LibraryScreen(
     val importPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris -> viewModel.importLocal(uris) }
+    // Report visibility to the view model: a scan that lands while another tab (or a pushed page)
+    // covers this one leaves a dirty mark instead of re-querying under the user's scroll position.
+    // The onDispose also covers leaving the tab entirely, where the view model outlives this screen.
+    DisposableEffect(active) {
+        viewModel.setActive(active)
+        onDispose {
+            if (active) viewModel.setActive(false)
+        }
+    }
     LaunchedEffect(initialFilter?.route) {
         val request = initialFilter ?: return@LaunchedEffect
         contentType = request.contentType
