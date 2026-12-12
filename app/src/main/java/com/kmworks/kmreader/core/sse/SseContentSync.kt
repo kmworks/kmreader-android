@@ -11,9 +11,12 @@ import com.kmworks.kmreader.core.data.readListsChanged
 import com.kmworks.kmreader.core.data.seriesChanged
 import com.kmworks.kmreader.core.data.smartListsChanged
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.reading.ProgressSyncService
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -46,6 +49,8 @@ class SseContentSync @Inject constructor(
     private val thumbnailCache: ThumbnailCache,
     private val taskQueueStore: TaskQueueStore,
     private val scope: CoroutineScope,
+    private val sessionManager: SessionManager,
+    private val progressSyncService: ProgressSyncService,
 ) {
 
     private var job: Job? = null
@@ -121,6 +126,15 @@ class SseContentSync @Inject constructor(
                     taskQueueStore.update(queue.count, queue.countByType)
                 }
                 return@collect
+            }
+            // Progress events carry ids only. Re-read the book so the mirror (and therefore an
+            // offline resume) converges with a change made on the web UI or another device. The
+            // store refuses to overwrite a pending local write, so this cannot undo the reader.
+            parser.readProgressEntity(event)?.let { (name, entityId) ->
+                val namespace = sessionManager.clients.value?.cacheNamespace ?: return@let
+                scope.launch(Dispatchers.IO) {
+                    progressSyncService.refreshFromSse(namespace, name, entityId)
+                }
             }
             val parsed = runCatching { parser.parse(event) }.getOrNull() ?: return@collect
             if (parsed.coverDtoIds.isNotEmpty()) refreshCovers(event, parsed)

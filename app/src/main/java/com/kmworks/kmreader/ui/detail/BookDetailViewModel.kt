@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.BookDto
+import com.kmworks.kmreader.core.api.model.ReadProgressDto
 import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.CatalogCache
 import com.kmworks.kmreader.ui.lists.ListSelection
@@ -28,6 +29,8 @@ import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.reading.OfflineProgressResolver
+import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
 import com.kmworks.kmreader.data.BookMetadataLocks
@@ -57,6 +60,11 @@ data class BookDetailUiState(
     val thumbnail: String? = null,
     /** Cover saved with this book's download; used when the server thumbnail cannot load (offline/other server). */
     val localCoverFile: File? = null,
+    /**
+     * Read fraction folded from the durable progress store, for a page that has no DTO to paint at all
+     * (offline, and no metadata snapshot yet). The screen applies it to the entry it navigated with.
+     */
+    val offlineProgress: Float? = null,
     /** Owning read lists (real data; mapped by Mappers.toListEntry, taps bubble up via
      *  onOpenReadList). */
     val readLists: List<ListEntry> = emptyList(),
@@ -87,6 +95,7 @@ class BookDetailViewModel @Inject constructor(
     private val imageCacheStore: ImageCacheStore,
     private val catalogCache: CatalogCache,
     private val contentChangeBus: ContentChangeBus,
+    private val progressStore: OfflineProgressStore,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BookDetailUiState())
@@ -160,13 +169,21 @@ class BookDetailViewModel @Inject constructor(
         return when (change.kind) {
             ContentChangeKind.ReadStateChanged -> {
                 val read = change.read ?: return true
-                _uiState.update { it.copy(book = it.book?.copy(progress = if (read) 1f else null)) }
+                _uiState.update {
+                    it.copy(
+                        book = it.book?.copy(progress = if (read) 1f else null),
+                        // A page with no DTO reads its fraction from here, so the row must move too.
+                        offlineProgress = if (read) 1f else null,
+                    )
+                }
                 true
             }
             // A reader flushed its page on exit: the book on this page keeps its own fraction.
             ContentChangeKind.ProgressChanged -> {
                 val progress = change.progress ?: return true
-                _uiState.update { it.copy(book = it.book?.copy(progress = progress)) }
+                _uiState.update {
+                    it.copy(book = it.book?.copy(progress = progress), offlineProgress = progress)
+                }
                 true
             }
             // This book's own deletion closes the page, so there is nothing left to re-read.
@@ -180,6 +197,74 @@ class BookDetailViewModel @Inject constructor(
         val stableId = loadedId ?: return
         loadedId = null
         load(stableId)
+    }
+
+    /**
+     * The page's own progress: the server sample folded with the durable offline queue/mirror.
+     *
+     * A downloaded book read offline has no live `readProgress`, so without this the read button kept
+     * saying "Start reading" and the status row "Unread" even though the reader had already recorded
+     * pages. The mirror also outranks a snapshot taken at download time (see [newerServerSample]).
+     */
+    private suspend fun BookDto.withOfflineProgress(dtoId: String): Book {
+        val namespace = progressNamespace()
+        val local = namespace?.let { runCatching { progressStore.state(it, dtoId) }.getOrNull() }
+        val resolved = OfflineProgressResolver.resolve(
+            server = OfflineProgressResolver.newerServerSample(readProgress, local?.mirror),
+            mirror = local?.mirror,
+            pending = local?.pending,
+        )
+        return toUiBook().copy(
+            progress = OfflineProgressResolver.displayFraction(resolved, media.pagesCount),
+        )
+    }
+
+    /** Instance namespace of the progress store; null when a Komga session does not own the app. */
+    private fun progressNamespace(): String? =
+        (sessionManager.activeSession.value as? ActiveSession.Komga)?.config?.cacheNamespace
+
+    /**
+     * Read fraction known locally, resolved *without* a server sample.
+     *
+     * This is the only progress a page can show when it has no DTO at all: offline, a downloaded book
+     * answers `bookDetail` with null, and a download made before metadata snapshots existed has no
+     * cached body either. The screen then paints the entry it navigated with, whose progress is always
+     * null — so without this the read button said "Start reading" while the reader had pages stored.
+     */
+    private suspend fun localProgressFraction(dtoId: String): Float? {
+        val namespace = progressNamespace() ?: return null
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) return null
+        val local = runCatching { progressStore.state(namespace, dtoId) }.getOrNull() ?: return null
+        if (local.pending == null && local.mirror == null) return null
+        val pageCount = downloadRepository.downloadedPageCount(dtoId) ?: 0
+        val resolved = OfflineProgressResolver.resolve(
+            server = null,
+            mirror = local.mirror,
+            pending = local.pending,
+        )
+        return OfflineProgressResolver.displayFraction(resolved, pageCount)
+    }
+
+    /**
+     * Remembers a live `readProgress` for the next offline resume, unless a local write is queued (that
+     * write is the user's latest action and must not be replaced by the server's older answer).
+     */
+    private suspend fun mirrorServerProgress(dtoId: String, readProgress: ReadProgressDto?) {
+        val namespace = progressNamespace() ?: return
+        if (readProgress == null || (!readProgress.completed && readProgress.page <= 0)) return
+        val local = runCatching { progressStore.state(namespace, dtoId) }.getOrNull()
+        if (local?.pending != null) return
+        runCatching {
+            progressStore.updateMirror(
+                namespace,
+                dtoId,
+                OfflineProgressResolver.mirrorFromServer(
+                    readProgress,
+                    // Komga's BookDto has no WebPub locator; keep the one an EPUB report mirrored.
+                    progressionJson = local?.mirror?.progressionJson,
+                ),
+            )
+        }
     }
 
     /** Admin role of [clients]' session: the recorded role, else a live lookup (an API-key login records none). */
@@ -205,24 +290,62 @@ class BookDetailViewModel @Inject constructor(
             _downloaded.value = null
         }
         loadJob = viewModelScope.launch {
-            // A downloaded book keeps its cover on disk; resolve it before the session check so the
-            // offline shell (and a book from another server) still has a cover to fall back to.
+            // A downloaded book keeps its cover and metadata on disk; resolve both before the session
+            // check so the offline shell (and a book from another server) still renders in full.
             val localCover = dtoId?.let { downloadRepository.coverFile(it) }
-            if (localCover != null) _uiState.update { it.copy(localCoverFile = localCover) }
+            // The file scan answers "is this downloaded" and "where did the reader stop" without a
+            // network round trip: both must be known before the (possibly failing) detail GET, or the
+            // offline page shows a download button and "Start reading" for a book that is on disk.
+            if (dtoId != null && !isLocal) {
+                _downloaded.value = downloadRepository.isBookDownloaded(dtoId)
+                val fraction = localProgressFraction(dtoId)
+                _uiState.update { if (it.offlineProgress == fraction) it else it.copy(offlineProgress = fraction) }
+            }
+            // Cache-first, but only for an entry that has nothing on screen yet: a forced refresh of the
+            // page already showing the live answer must not flash the older snapshot over it.
+            val cached = if (contentId != stableId) {
+                dtoId?.let { runCatching { downloadRepository.cachedBook(it) }.getOrNull() }
+            } else {
+                null
+            }
+            if (cached != null && dtoId != null) {
+                val cachedBook = cached.withOfflineProgress(dtoId)
+                _uiState.update {
+                    it.copy(
+                        hasSession = signedIn,
+                        isLocal = isLocal,
+                        loading = false,
+                        book = cachedBook,
+                        meta = cached.toBookDetailMeta(),
+                        thumbnail = detailRepository.bookThumbnailUrl(cached.id),
+                        localCoverFile = localCover,
+                    )
+                }
+                contentId = stableId
+                _downloaded.value = true
+            } else if (localCover != null) {
+                _uiState.update { it.copy(localCoverFile = localCover) }
+            }
             if (!signedIn || dtoId == null) {
                 _uiState.update { it.copy(hasSession = signedIn, loading = false) }
                 return@launch
             }
+            // Only a page with no cached body shows the spinner; a cached page refreshes underneath.
             _uiState.update {
-                it.copy(hasSession = true, isLocal = isLocal, loading = true, error = null)
+                it.copy(hasSession = true, isLocal = isLocal, loading = it.book == null, error = null)
             }
             try {
                 val isAdmin = clients?.let { resolveIsAdmin(it) } ?: false
                 val dto = detailRepository.bookDetail(dtoId)
                 if (dto == null) {
+                    // Server unreachable: keep the cached page (and cover) instead of blanking it.
                     _uiState.update { it.copy(loading = false, isAdmin = isAdmin) }
                     return@launch
                 }
+                // The live answer is authoritative: refresh the snapshot for the next offline visit and
+                // mirror its progress, so an offline resume does not fall back to the download-time page.
+                if (cached != dto) downloadRepository.saveCachedBook(dtoId, dto)
+                mirrorServerProgress(dtoId, dto.readProgress)
                 val meta = dto.toBookDetailMeta()
                 val memberships = detailRepository.bookReadLists(dtoId)
                     .map { it.toListEntry() }
@@ -242,10 +365,11 @@ class BookDetailViewModel @Inject constructor(
                 } else {
                     null
                 }
+                val book = dto.withOfflineProgress(dtoId)
                 _uiState.update {
                     it.copy(
                         loading = false,
-                        book = dto.toUiBook(),
+                        book = book,
                         meta = meta,
                         thumbnail = detailRepository.bookThumbnailUrl(dto.id),
                         localCoverFile = localCover,

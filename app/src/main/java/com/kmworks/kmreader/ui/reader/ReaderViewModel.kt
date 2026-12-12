@@ -11,10 +11,16 @@ import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ReaderReadListContext
 import com.kmworks.kmreader.core.data.ReaderRepository
 import com.kmworks.kmreader.core.download.DownloadKind
+import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.reading.OfflineProgressResolver
+import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.core.reading.ReadListReadingService
+import com.kmworks.kmreader.core.reading.ResolvedReadingProgress
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.core.settings.DivinaSettingsStore
 import com.kmworks.kmreader.data.Book
@@ -81,10 +87,13 @@ data class ReaderUiState(
 class ReaderViewModel @Inject constructor(
     private val readerRepository: ReaderRepository,
     private val offlineLibrary: OfflineLibrary,
+    private val downloadRepository: DownloadRepository,
     private val actionRepository: ActionRepository,
     private val detailRepository: DetailRepository,
     private val settingsStore: DivinaSettingsStore,
     private val appSettings: AppSettingsStore,
+    private val sessionManager: SessionManager,
+    private val progressStore: OfflineProgressStore,
     private val readListReadingService: ReadListReadingService,
     private val adjacentBooksResolver: AdjacentBooksResolver,
     /** Application scope: the exit flush must survive this view model being cleared with the page. */
@@ -229,7 +238,42 @@ class ReaderViewModel @Inject constructor(
                 .onSuccess { _soloPages.value = it }
 
             val detail = runCatching { detailRepository.bookDetail(dtoId) }.getOrNull()
-            val progress = detail?.readProgress
+            // A downloaded book still has a server DTO id. The server may be unreachable, so the
+            // durable local intent/mirror is folded in before deciding where to resume; the metadata
+            // saved with the download supplies the server's last sample (and whether it was started at
+            // all) when the GET itself could not answer.
+            val cachedProgress = if (detail == null) {
+                runCatching { downloadRepository.cachedBook(dtoId)?.readProgress }.getOrNull()
+            } else {
+                null
+            }
+            val namespace = (sessionManager.activeSession.value as? ActiveSession.Komga)
+                ?.config?.cacheNamespace
+            val localProgress = namespace
+                ?.takeIf { !com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId) }
+                ?.let { runCatching { progressStore.state(it, dtoId) }.getOrNull() }
+            val serverProgress = detail?.readProgress ?: cachedProgress
+            val resolved = OfflineProgressResolver.resolve(
+                server = serverProgress,
+                mirror = localProgress?.mirror,
+                pending = localProgress?.pending,
+            )
+            // Only a live answer may be mirrored: the download's cached sample is the older one this
+            // mirror is supposed to beat, so writing it back would move the resume point backwards.
+            val liveProgress = detail?.readProgress
+            if (namespace != null && liveProgress != null && localProgress?.pending == null) {
+                runCatching {
+                    progressStore.updateMirror(
+                        namespace,
+                        dtoId,
+                        OfflineProgressResolver.mirrorFromServer(
+                            liveProgress,
+                            // Keep the WebPub locator an EPUB report stored; the book DTO has none.
+                            progressionJson = localProgress?.mirror?.progressionJson,
+                        ),
+                    )
+                }
+            }
             val series = runCatching {
                 detail?.seriesId?.let { detailRepository.seriesDetail(it) }
             }.getOrNull()
@@ -271,8 +315,8 @@ class ReaderViewModel @Inject constructor(
             // (only explicit end-of-book entries now) lands on the last page instead
             val resumePage = when {
                 startAtEnd -> pages.lastOrNull()?.number
-                incognito || progress?.completed == true -> null
-                else -> progress?.page?.takeIf { page -> pages.any { it.number == page } }
+                incognito || resolved.completed -> null
+                else -> resolved.page?.takeIf { page -> pages.any { it.number == page } }
             }
             // Gate anchor = resume page (otherwise the pager jumping from 0 to the resume page would count as "turned N pages" and record immediately)
             sessionStartPage = resumePage ?: pages.firstOrNull()?.number
@@ -292,7 +336,8 @@ class ReaderViewModel @Inject constructor(
                         pages = pages,
                         bookDtoId = dtoId,
                         initialPage = resumePage,
-                        wasInProgress = progress != null && progress.completed != true,
+                        wasInProgress = resolved.source != ResolvedReadingProgress.Source.NONE &&
+                            !resolved.completed,
                         seriesDirection = seriesDirection,
                         unreadCount = unreadCount,
                     )

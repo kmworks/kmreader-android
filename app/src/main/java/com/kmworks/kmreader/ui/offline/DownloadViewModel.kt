@@ -113,7 +113,10 @@ class DownloadViewModel @Inject constructor(
             _storage.value = downloadRepository.usedBytes() to downloadRepository.totalBytes()
             // Historical downloads have no saved cover yet; once the owning server is active again the
             // backfill stores it next to the book, so later server switches keep showing it.
-            if (downloadRepository.backfillDownloadedCovers()) {
+            val coverSaved = downloadRepository.backfillDownloadedCovers()
+            // Same for the metadata snapshot the detail page paints offline (pre-snapshot downloads).
+            downloadRepository.backfillDownloadedSnapshots()
+            if (coverSaved) {
                 _downloaded.value = downloadRepository.downloadedBooks()
                 _storage.value = downloadRepository.usedBytes() to downloadRepository.totalBytes()
             }
