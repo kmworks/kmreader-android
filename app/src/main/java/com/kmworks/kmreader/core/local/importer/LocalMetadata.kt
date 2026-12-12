@@ -35,7 +35,59 @@ data class LocalBookMetadata(
     val alternateNumber: String = "",
     val storyArcs: List<String> = emptyList(),
     val storyArcNumbers: List<String> = emptyList(),
+    /**
+     * The direction the file itself declares, in Komga's series vocabulary (`LEFT_TO_RIGHT` /
+     * `RIGHT_TO_LEFT`): EPUB `page-progression-direction` or ComicInfo `<Manga>`. null means the
+     * file said nothing, so the series keeps whatever it had instead of being forced to LTR.
+     */
+    val readingDirection: String? = null,
 )
+
+/**
+ * Bumped when the local metadata parser learns a field. Scans compare it to decide whether a file
+ * must be re-read, and the one-time backfill drains every row below it.
+ * 4 reads the file's reading direction (EPUB progression / ComicInfo `<Manga>`).
+ */
+internal const val LOCAL_METADATA_PARSER_VERSION = 4
+
+/** Komga's series reading-direction tokens; the wire and the catalog both speak these names. */
+internal const val READING_DIRECTION_LEFT_TO_RIGHT = "LEFT_TO_RIGHT"
+internal const val READING_DIRECTION_RIGHT_TO_LEFT = "RIGHT_TO_LEFT"
+
+/**
+ * ComicInfo `<Manga>` → direction, exactly as Komga's `ComicInfoProvider` maps it (`No` is explicit
+ * LTR, `YesAndRightToLeft` is RTL; `Yes`/`Unknown` say nothing about direction).
+ */
+internal fun comicInfoReadingDirection(value: String?): String? =
+    when (value?.trim()?.lowercase()) {
+        "yesandrighttoleft" -> READING_DIRECTION_RIGHT_TO_LEFT
+        "no" -> READING_DIRECTION_LEFT_TO_RIGHT
+        else -> null
+    }
+
+/**
+ * EPUB `page-progression-direction` → direction. Komga maps only `rtl`/`ltr`; `ttb`/`btt` describe
+ * a vertical publication the series enum cannot express, and the EPUB reader handles them itself.
+ */
+internal fun epubReadingDirection(progression: String?): String? =
+    when (progression?.trim()?.lowercase()) {
+        "rtl" -> READING_DIRECTION_RIGHT_TO_LEFT
+        "ltr" -> READING_DIRECTION_LEFT_TO_RIGHT
+        else -> null
+    }
+
+/**
+ * The value a series takes: Komga aggregates the books' patches with `most_frequent`, so the
+ * direction most volumes declare wins; a tie keeps the first value seen.
+ */
+internal fun mostFrequentReadingDirection(values: List<String?>): String? {
+    val counts = LinkedHashMap<String, Int>()
+    for (value in values) {
+        val key = value?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+        counts[key] = (counts[key] ?: 0) + 1
+    }
+    return counts.maxByOrNull { it.value }?.key
+}
 
 /**
  * Series metadata the user edited on device (Komga's SERIES_METADATA equivalent). Null means "not
@@ -49,6 +101,8 @@ data class LocalSeriesMetadata(
     val genres: List<String>? = null,
     val writers: List<String>? = null,
     val year: Int? = null,
+    /** A user-chosen series direction; null keeps the value derived from the books. */
+    val readingDirection: String? = null,
 ) {
     /** Patch semantics: a non-null field wins, a null field keeps the previous override. */
     operator fun plus(patch: LocalSeriesMetadata): LocalSeriesMetadata = LocalSeriesMetadata(
@@ -58,6 +112,7 @@ data class LocalSeriesMetadata(
         genres = patch.genres ?: genres,
         writers = patch.writers ?: writers,
         year = patch.year ?: year,
+        readingDirection = patch.readingDirection ?: readingDirection,
     )
 }
 
@@ -155,6 +210,7 @@ object ComicInfoParser {
             alternateNumber = values["alternatenumber"].orEmpty(),
             storyArcs = values["storyarc"].splitList(),
             storyArcNumbers = values["storyarcnumber"].splitList(),
+            readingDirection = comicInfoReadingDirection(values["manga"]),
         )
     }
 
@@ -164,5 +220,6 @@ object ComicInfoParser {
     private val knownFields = setOf(
         "title", "series", "number", "summary", "writer", "genre", "publisher", "year",
         "seriesgroup", "alternateseries", "alternatenumber", "storyarc", "storyarcnumber",
+        "manga",
     )
 }

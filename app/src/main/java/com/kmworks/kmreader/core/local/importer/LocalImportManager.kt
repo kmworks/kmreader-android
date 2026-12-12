@@ -14,6 +14,7 @@ import androidx.core.net.toUri
 import androidx.work.workDataOf
 import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
+import com.kmworks.kmreader.core.local.content.LocalComicPages
 import com.kmworks.kmreader.core.local.content.LocalEpub
 import com.kmworks.kmreader.core.local.content.LocalPageProvider
 import com.kmworks.kmreader.core.local.content.pageCountOf
@@ -292,8 +293,10 @@ class LocalImportManager @Inject constructor(
         val oneshot = metadata.seriesTitle.isBlank()
         val number = metadata.number
         // A comic EPUB is DIVINA content (page images in the spine), exactly as a server book with
-        // `epubDivinaCompatible` opens in the comic reader.
-        val epubDivinaCompatible = epub?.let { LocalEpub.comicPageHrefs(staging).isNotEmpty() }
+        // `epubDivinaCompatible` opens in the comic reader. One heuristic pass answers both the
+        // routing flag and the page list the reader consumes, so neither re-parses the file.
+        val comicPages = epub?.let { LocalEpub.comicPages(staging) } ?: emptyList()
+        val epubDivinaCompatible = epub?.let { comicPages.isNotEmpty() }
         val now = System.currentTimeMillis()
 
         jobDao.upsert(job.copy(state = LocalImportState.COMMITTING, stagingPath = staging.path))
@@ -324,6 +327,7 @@ class LocalImportManager @Inject constructor(
             oneshot = oneshot,
             mediaStatus = "READY",
             epubDivinaCompatible = epubDivinaCompatible,
+            comicPagesJson = epub?.let { LocalComicPages.encode(comicPages) },
             createdAtMs = now,
             lastModifiedAtMs = now,
             metadataJson = LocalMetadataCodec.encode(metadata.copy(title = title, seriesTitle = seriesTitle)),
@@ -469,8 +473,8 @@ class LocalImportManager @Inject constructor(
         const val TAG = "LocalImport"
         const val MAX_ATTEMPTS = 3
 
-        /** Bumped when the parser learns a field, so a rescan can re-evaluate old rows deliberately. */
-        const val PARSER_VERSION = 3
+        /** Single source of truth: [LOCAL_METADATA_PARSER_VERSION]. */
+        const val PARSER_VERSION = LOCAL_METADATA_PARSER_VERSION
 
         /**
          * How many recent jobs a share intent checks for the same document. A share re-sent while
@@ -495,6 +499,9 @@ internal fun LocalEpub.Package.toLocalMetadata(): LocalBookMetadata = LocalBookM
     summary = summary,
     writers = authors,
     publisher = publisher,
+    // The publication's own direction, so a right-to-left manga EPUB reaches the series metadata
+    // (Komga `EpubProvider.getSeriesMetadataFromBook`).
+    readingDirection = epubReadingDirection(readingProgression),
 )
 
 /** Hilt entry point for the worker (WorkManager is not Hilt-aware in this app). */

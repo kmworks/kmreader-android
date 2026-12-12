@@ -33,8 +33,8 @@ class LocalPageProvider @Inject constructor(
     private val sources: LocalSourceResolver,
 ) {
 
-    /** Spine image hrefs of a comic EPUB, keyed by source identity (parsing the package is not free). */
-    private val comicPageCache = ConcurrentHashMap<String, List<String>>()
+    /** Comic-EPUB pages, keyed by source identity (parsing the package is not free). */
+    private val comicPageCache = ConcurrentHashMap<String, List<LocalEpub.ComicPage>>()
 
     /** Recent "no cover could be derived" answers, so a shelf does not re-decode them on every pass. */
     private val coverMisses = CoverMissCache()
@@ -63,9 +63,29 @@ class LocalPageProvider @Inject constructor(
     suspend fun pages(bookId: String): List<PageDto> {
         val book = dao.book(bookId) ?: return emptyList()
         if (book.pageCount <= 0) return emptyList()
+        // A comic EPUB answers with the page list persisted at import/scan time, so each page
+        // carries its own image media type exactly like a server page DTO does. Falling back to the
+        // book's `application/epub+zip` left the DIVINA reader with a type it cannot decode.
+        val comic = comicPagesOf(book)
+        if (comic.isNotEmpty()) {
+            return comic.mapIndexed { index, page ->
+                PageDto(number = index + 1, mediaType = page.mediaType)
+            }
+        }
         return (1..book.pageCount).map { number ->
             PageDto(number = number, mediaType = book.mediaType)
         }
+    }
+
+    /**
+     * The persisted page list, or — for a row imported before the list was stored — one derivation
+     * from the source. The backfill writes it back, so this runs at most once per old book.
+     */
+    private suspend fun comicPagesOf(book: LocalBookEntity): List<LocalEpub.ComicPage> {
+        LocalComicPages.decode(book.comicPagesJson).takeIf { it.isNotEmpty() }?.let { return it }
+        if (!LocalBookFormat.isEpub(book.mediaType) || book.epubDivinaCompatible != true) return emptyList()
+        val file = source(book.bookId)?.randomAccessFile() ?: return emptyList()
+        return LocalEpub.comicPages(file)
     }
 
     /**
@@ -210,8 +230,8 @@ class LocalPageProvider @Inject constructor(
     ): Boolean = runCatching {
         val file = source.randomAccessFile() ?: return@runCatching false
         val key = "$bookId@${source.identity}"
-        val pages = comicPageCache.getOrPut(key) { LocalEpub.comicPageHrefs(file) }
-        val href = pages.getOrNull(pageNumber - 1) ?: return@runCatching false
+        val pages = comicPageCache.getOrPut(key) { LocalEpub.comicPages(file) }
+        val href = pages.getOrNull(pageNumber - 1)?.href ?: return@runCatching false
         ZipFile(file).use { zip ->
             val entry = zip.getEntry(href) ?: zip.entries().asSequence().firstOrNull { candidate ->
                 !candidate.isDirectory && candidate.name.equals(href, ignoreCase = true)
