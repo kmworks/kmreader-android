@@ -473,8 +473,8 @@ class LocalImportManager @Inject constructor(
         const val TAG = "LocalImport"
         const val MAX_ATTEMPTS = 3
 
-        /** Bumped when the parser learns a field, so a rescan can re-evaluate old rows deliberately. */
-        const val PARSER_VERSION = 3
+        /** Single source of truth: [LOCAL_METADATA_PARSER_VERSION]. */
+        const val PARSER_VERSION = LOCAL_METADATA_PARSER_VERSION
 
         /**
          * How many recent jobs a share intent checks for the same document. A share re-sent while
@@ -499,6 +499,9 @@ internal fun LocalEpub.Package.toLocalMetadata(): LocalBookMetadata = LocalBookM
     summary = summary,
     writers = authors,
     publisher = publisher,
+    // The publication's own direction, so a right-to-left manga EPUB reaches the series metadata
+    // (Komga `EpubProvider.getSeriesMetadataFromBook`).
+    readingDirection = epubReadingDirection(readingProgression),
 )
 
 /** Hilt entry point for the worker (WorkManager is not Hilt-aware in this app). */

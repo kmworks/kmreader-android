@@ -18,6 +18,7 @@ import com.kmworks.kmreader.core.local.db.LocalMetadataIndexEntity
 import com.kmworks.kmreader.core.local.importer.LocalBookMetadata
 import com.kmworks.kmreader.core.local.importer.LocalMetadataCodec
 import com.kmworks.kmreader.core.local.importer.LocalSeriesMetadata
+import com.kmworks.kmreader.core.local.importer.mostFrequentReadingDirection
 import com.kmworks.kmreader.core.local.db.LocalReadListBookEntity
 import com.kmworks.kmreader.core.local.db.LocalReadListEntity
 import com.kmworks.kmreader.core.local.db.LocalReadingProgressEntity
@@ -319,12 +320,20 @@ class LocalLibraryReconciler @Inject constructor(
                 val first = volumes.first()
                 val title = previous?.title
                     ?: LocalMetadataCodec.decode(first.metadataJson).seriesTitle.ifBlank { first.title }
+                // Komga derives a series' direction from its books (`most_frequent` of the patches);
+                // a direction the user set on the series itself outranks that, exactly like the title.
+                val derivedDirection = mostFrequentReadingDirection(
+                    volumes.map { LocalMetadataCodec.decode(it.metadataJson).readingDirection },
+                )
+                val overrideDirection = previous
+                    ?.takeIf { it.metadataEdited }
+                    ?.let { LocalMetadataCodec.decodeSeries(it.metadataJson).readingDirection }
                 catalog.upsertSeries(
                     LocalSeriesEntity(
                         seriesId = seriesId,
                         libraryId = libraryId,
                         title = title,
-                        readDirection = previous?.readDirection,
+                        readDirection = overrideDirection ?: derivedDirection ?: previous?.readDirection,
                         bookCount = volumes.size,
                         unreadCount = (volumes.size - read).coerceAtLeast(0),
                         createdAtMs = previous?.createdAtMs ?: volumes.minOf { it.createdAtMs },
@@ -733,17 +742,41 @@ class LocalLibraryReconciler @Inject constructor(
     }
 
     /**
-     * Persist one book's comic-EPUB page list for the one-time backfill. An empty list is the
-     * explicit "analysed and not a comic" answer, which also turns the routing flag off.
+     * Persist one book's one-time re-read. The file's comic page list (empty = analysed, not a
+     * comic) and its reading direction are facts about the publication; a user's metadata edit
+     * still wins, except that the direction is merged in because it is not editable per book.
      */
-    suspend fun updateComicAnalysis(bookId: String, pages: List<LocalEpub.ComicPage>): Boolean = exclusive {
+    suspend fun applyBackfill(
+        bookId: String,
+        metadata: LocalBookMetadata?,
+        pageCount: Int?,
+        comicPages: List<LocalEpub.ComicPage>?,
+        parserVersion: Int,
+    ): Boolean = exclusive {
         val book = catalog.book(bookId) ?: return@exclusive false
-        catalog.upsertBook(
-            book.copy(
-                epubDivinaCompatible = pages.isNotEmpty(),
-                comicPagesJson = LocalComicPages.encode(pages),
-            ),
-        )
+        val effective = when {
+            metadata == null -> LocalMetadataCodec.decode(book.metadataJson)
+            book.metadataEdited -> LocalMetadataCodec.decode(book.metadataJson).let { edited ->
+                edited.copy(readingDirection = metadata.readingDirection ?: edited.readingDirection)
+            }
+            else -> metadata
+        }
+        val file = catalog.fileForBook(bookId)
+        catalog.transaction {
+            catalog.upsertBook(
+                book.copy(
+                    pageCount = pageCount?.takeIf { it > 0 } ?: book.pageCount,
+                    title = effective.title.ifBlank { effective.seriesTitle }.ifBlank { book.title },
+                    metadataJson = LocalMetadataCodec.encode(effective),
+                    epubDivinaCompatible = comicPages?.isNotEmpty() ?: book.epubDivinaCompatible,
+                    comicPagesJson = comicPages?.let { LocalComicPages.encode(it) } ?: book.comicPagesJson,
+                    metadataParserVersion = parserVersion,
+                ),
+            )
+            // The file row is what a linked-folder scan compares against; leaving it at the old
+            // version would make every scan re-read the same book forever.
+            if (file != null) catalog.upsertFile(file.copy(metadataParserVersion = parserVersion))
+        }
         true
     }
 
@@ -761,6 +794,9 @@ class LocalLibraryReconciler @Inject constructor(
         catalog.upsertSeries(
             series.copy(
                 title = merged.title?.takeIf { it.isNotBlank() } ?: series.title,
+                // The direction lives on the row as well as in the JSON: every reader resolves it
+                // from `series.readDirection`, not from the metadata blob.
+                readDirection = merged.readingDirection ?: series.readDirection,
                 metadataJson = LocalMetadataCodec.encodeSeries(merged),
                 metadataEdited = true,
                 lastModifiedAtMs = System.currentTimeMillis(),

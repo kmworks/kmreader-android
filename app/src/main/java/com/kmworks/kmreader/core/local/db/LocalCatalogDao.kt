@@ -58,11 +58,22 @@ abstract class LocalCatalogDao {
     abstract suspend fun allBooks(): List<LocalBookEntity>
 
     /**
-     * EPUB rows that have never had the comic heuristic run (`comicPagesJson IS NULL`). The one-time
-     * backfill drains this set and writes `"[]"` for non-comics, so it terminates.
+     * Rows the one-time backfill must re-read: an EPUB whose comic page list was never stored
+     * (`comicPagesJson IS NULL`), or any row parsed by an older build — the parser may now read a
+     * field the row does not carry (the file's reading direction). Both checks terminate: the
+     * backfill writes the answer (`"[]"` for a non-comic) and the current parser version.
      */
-    @Query("SELECT * FROM local_books WHERE mediaType = :mediaType AND comicPagesJson IS NULL")
-    abstract suspend fun booksNeedingComicPages(mediaType: String): List<LocalBookEntity>
+    @Query(
+        """
+        SELECT * FROM local_books
+        WHERE (mediaType = :epubMediaType AND comicPagesJson IS NULL)
+           OR metadataParserVersion < :parserVersion
+        """,
+    )
+    abstract suspend fun booksNeedingBackfill(
+        epubMediaType: String,
+        parserVersion: Int,
+    ): List<LocalBookEntity>
 
     @Query("SELECT COUNT(*) FROM local_books")
     abstract suspend fun bookCount(): Int

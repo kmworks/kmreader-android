@@ -67,7 +67,7 @@ class LocalCatalogRepository @Inject constructor(
     private val pages: LocalPageProvider,
     private val reconciler: LocalLibraryReconciler,
     private val metadataCache: LocalMetadataCache,
-    private val comicBackfill: LocalComicBackfill,
+    private val bookBackfill: LocalBookBackfill,
     @ApplicationContext private val context: Context,
 ) {
 
@@ -87,9 +87,10 @@ class LocalCatalogRepository @Inject constructor(
      * of a hidden second shelf.
      */
     suspend fun libraries(): List<LibraryDto> = withContext(Dispatchers.IO) {
-        // A shelf load is the first place every session reaches: use it to drain the one-time EPUB
-        // comic re-analysis, so pre-existing books route correctly without a manual rescan.
-        comicBackfill.schedule()
+        // A shelf load is the first place every session reaches: use it to drain the one-time
+        // re-analysis (comic page lists, then the file's reading direction), so pre-existing books
+        // route and read correctly without a manual rescan.
+        bookBackfill.schedule()
         // The managed shelf is always listed, even before the first import writes its source row:
         // it is where 导入 puts books. Returning only the rows that exist made the shelf vanish the
         // moment a linked folder was added, and the imported books became unreachable — they live in

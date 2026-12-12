@@ -16,6 +16,7 @@ import com.kmworks.kmreader.core.local.content.LocalComicPages
 import com.kmworks.kmreader.core.local.content.LocalEpub
 import com.kmworks.kmreader.core.local.content.LocalPageProvider
 import com.kmworks.kmreader.core.local.content.NaturalOrder
+import com.kmworks.kmreader.core.local.importer.LOCAL_METADATA_PARSER_VERSION
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
@@ -850,8 +851,8 @@ class LocalLinkedLibraryManager @Inject constructor(
     private companion object {
         const val TAG = "LocalLinked"
         const val LINKED_PREFIX = "local-linked-"
-        /** 3 reads ComicInfo's list fields (`SeriesGroup` / `AlternateSeries` / `StoryArc`). */
-        const val PARSER_VERSION = 3
+        /** Single source of truth: [LOCAL_METADATA_PARSER_VERSION]. */
+        const val PARSER_VERSION = LOCAL_METADATA_PARSER_VERSION
 
         /** `local_series_sources.sourceKind` for a series derived from a sub-directory. */
         const val SERIES_SOURCE_FOLDER = "folder"
