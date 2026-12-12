@@ -1,8 +1,14 @@
 package com.kmworks.kmreader.core.epub
 
 import com.kmworks.kmreader.core.data.LocalApiFactory
+import com.kmworks.kmreader.core.data.RemoteWriteResult
+import com.kmworks.kmreader.core.data.awaitRemoteWrite
 import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.reading.OfflineProgressStore
+import com.kmworks.kmreader.core.reading.PendingProgress
+import com.kmworks.kmreader.core.reading.ProgressIntent
+import com.kmworks.kmreader.core.reading.ProgressMirror
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -184,6 +190,7 @@ interface EpubApi {
 class EpubRepository @Inject constructor(
     private val sessionManager: SessionManager,
     private val localContent: LocalEpubContent,
+    private val progressStore: OfflineProgressStore,
 ) {
 
     private val json = Json {
@@ -207,21 +214,44 @@ class EpubRepository @Inject constructor(
     suspend fun positions(bookDtoId: String): EpubPositionsDto? =
         if (LocalIds.isBook(bookDtoId)) localContent.positions(bookDtoId) else fetchOrNull { api?.positions(bookDtoId) }
 
-    /** Server-saved progress; 404 / empty body / empty locator count as missing → null (mirrors the original decodeRemoteWebPubProgression). */
+    /**
+     * WebPub progression for resume. A downloaded server book has no network when offline, so the
+     * local pending write wins, then the server, then the last acknowledged mirror — the same
+     * precedence as [com.kmworks.kmreader.core.reading.OfflineProgressResolver].
+     */
     suspend fun savedProgression(bookDtoId: String): EpubProgressionDto? = withContext(Dispatchers.IO) {
         if (LocalIds.isBook(bookDtoId)) return@withContext localContent.savedProgression(bookDtoId)
-        runCatching {
+        val namespace = sessionManager.clients.value?.cacheNamespace
+        val local = namespace?.let { progressStore.state(it, bookDtoId) }
+        val remote = runCatching {
             val response = api?.progression(bookDtoId)?.execute() ?: return@runCatching null
             if (!response.isSuccessful) return@runCatching null
             val body = response.body()?.string().orEmpty()
             if (body.isBlank()) return@runCatching null
             val progression = json.decodeFromString<EpubProgressionDto>(body)
-            if (progression.locator.href.isBlank() && progression.locator.locations == null) {
-                null
-            } else {
-                progression
+            progression.takeIf {
+                it.locator.href.isNotBlank() || it.locator.locations != null
             }
         }.getOrNull()
+
+        val remoteJson = remote?.let { json.encodeToString(it) }
+        if (namespace != null && remoteJson != null && local?.pending?.progressionJson == null) {
+            progressStore.updateMirror(
+                namespace,
+                bookDtoId,
+                ProgressMirror(
+                    page = local?.mirror?.page ?: 0,
+                    completed = local?.mirror?.completed ?: false,
+                    progressionJson = remoteJson,
+                    lastModifiedIso = remote.modified,
+                ),
+            )
+        }
+        val chosen = local?.pending?.progressionJson
+            ?: remoteJson
+            ?: local?.mirror?.progressionJson
+            ?: return@withContext null
+        runCatching { json.decodeFromString<EpubProgressionDto>(chosen) }.getOrNull()
     }
 
     /** Throttled read-progress reporting (PUT progression, body mirrors the original R2Progression). */
@@ -233,31 +263,60 @@ class EpubRepository @Inject constructor(
         deviceId: String,
         deviceName: String,
         completed: Boolean = false,
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (LocalIds.isBook(bookDtoId)) {
-            return@withContext localContent.saveProgression(
-                bookId = bookDtoId,
+    ): Boolean {
+        val progression = EpubProgressionDto(
+            modified = java.time.Instant.now().toString(),
+            device = EpubDeviceDto(id = deviceId, name = deviceName),
+            locator = EpubLocatorDto(
                 href = href,
-                chapterFraction = chapterFraction,
-                totalProgression = totalProgression,
-                completed = completed,
-            )
-        }
-        runCatching {
-            val progression = EpubProgressionDto(
-                modified = java.time.Instant.now().toString(),
-                device = EpubDeviceDto(id = deviceId, name = deviceName),
-                locator = EpubLocatorDto(
-                    href = href,
-                    type = "text/html",
-                    locations = EpubLocatorLocationsDto(
-                        progression = chapterFraction,
-                        totalProgression = totalProgression,
-                    ),
+                type = "text/html",
+                locations = EpubLocatorLocationsDto(
+                    progression = chapterFraction,
+                    totalProgression = totalProgression,
                 ),
+            ),
+        )
+        val result = reportProgressionResult(bookDtoId, progression)
+        if (result is RemoteWriteResult.Accepted) return true
+        // Offline (or retryable) writes are queued before the request. Telling the reader "failed"
+        // for those would suppress its session gate and its final progress announcement, even
+        // though the position is safely on disk and will be replayed.
+        val namespace = sessionManager.clients.value?.cacheNamespace ?: return false
+        return progressStore.state(namespace, bookDtoId).pending != null
+    }
+
+    /**
+     * Optimistic progression write: the locator is durable before the request, so an offline report
+     * survives and the sync service can replay exactly what the reader showed.
+     */
+    suspend fun reportProgressionResult(
+        bookDtoId: String,
+        progression: EpubProgressionDto,
+    ): RemoteWriteResult = withContext(Dispatchers.IO) {
+        if (LocalIds.isBook(bookDtoId)) {
+            val ok = localContent.saveProgression(
+                bookId = bookDtoId,
+                href = progression.locator.href,
+                chapterFraction = progression.locator.locations?.progression ?: 0f,
+                totalProgression = progression.locator.locations?.totalProgression ?: 0f,
+                completed = (progression.locator.locations?.totalProgression ?: 0f) >= 0.999f,
             )
-            api?.updateProgression(bookDtoId, progression)?.execute()?.isSuccessful == true
-        }.getOrDefault(false)
+            return@withContext if (ok) RemoteWriteResult.Accepted else RemoteWriteResult.Unavailable
+        }
+        val namespace = sessionManager.clients.value?.cacheNamespace
+            ?: return@withContext RemoteWriteResult.Unavailable
+        val pending = PendingProgress(
+            intent = ProgressIntent.EPUB,
+            createdAtMs = System.currentTimeMillis(),
+            progressionJson = json.encodeToString(progression),
+        )
+        progressStore.queue(namespace, bookDtoId, pending)
+        val result = api?.updateProgression(bookDtoId, progression)?.awaitRemoteWrite()
+            ?: RemoteWriteResult.Unavailable
+        if (result is RemoteWriteResult.Accepted) {
+            progressStore.acknowledge(namespace, bookDtoId, pending)
+        }
+        result
     }
 
     /** Full server bookmark list; any failure leaves the caller's local cache untouched. */

@@ -6,8 +6,13 @@ import com.kmworks.kmreader.core.api.model.ReadListUpdateDto
 import com.kmworks.kmreader.core.api.model.ReadProgressUpdateDto
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.local.importer.LocalSeriesMetadata
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.reading.OfflineProgressResolver
+import com.kmworks.kmreader.core.reading.OfflineProgressStore
+import com.kmworks.kmreader.core.reading.PendingProgress
+import com.kmworks.kmreader.core.reading.ProgressIntent
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -31,6 +36,7 @@ class ActionRepository @Inject constructor(
     private val sessionManager: SessionManager,
     private val contentChangeBus: ContentChangeBus,
     private val localCatalog: com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository,
+    private val progressStore: OfflineProgressStore,
 ) {
     private companion object {
         const val TAG = "Actions"
@@ -77,8 +83,29 @@ class ActionRepository @Inject constructor(
         )
     }
 
+    /** Single-book actions queue durably: a read/unread tap must survive being offline. */
     suspend fun markBookRead(bookDtoId: String): Boolean = actionOrFalse {
-        markBookReadOrThrow(bookDtoId)
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
+            markBookReadOrThrow(bookDtoId)
+            return@actionOrFalse
+        }
+        val queued = queueAndPush(
+            bookDtoId,
+            PendingProgress(
+                intent = ProgressIntent.MARK_READ,
+                completed = true,
+                createdAtMs = System.currentTimeMillis(),
+            ),
+        ) { clients ->
+            clients.books.markBookReadProgress(
+                bookDtoId,
+                ReadProgressUpdateDto(completed = true),
+            ).awaitRemoteWrite()
+        }
+        if (!queued) throw NoActiveSessionException()
+        contentChangeBus.notify(
+            booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = true),
+        )
     }
 
     suspend fun markBookReadOrThrow(bookDtoId: String) {
@@ -100,7 +127,21 @@ class ActionRepository @Inject constructor(
     }
 
     suspend fun markBookUnread(bookDtoId: String): Boolean = actionOrFalse {
-        markBookUnreadOrThrow(bookDtoId)
+        if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
+            markBookUnreadOrThrow(bookDtoId)
+            return@actionOrFalse
+        }
+        val queued = queueAndPush(
+            bookDtoId,
+            PendingProgress(
+                intent = ProgressIntent.MARK_UNREAD,
+                createdAtMs = System.currentTimeMillis(),
+            ),
+        ) { clients -> clients.books.deleteBookReadProgress(bookDtoId).awaitRemoteWrite() }
+        if (!queued) throw NoActiveSessionException()
+        contentChangeBus.notify(
+            booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = false),
+        )
     }
 
     suspend fun markBookUnreadOrThrow(bookDtoId: String) {
@@ -119,14 +160,59 @@ class ActionRepository @Inject constructor(
         )
     }
 
-    /** Not broadcast: the reader reports progress on every settled page, so callers get the debounced SSE path. */
+    /**
+     * Not broadcast: the reader reports progress on every settled page, so callers get the debounced SSE path.
+     *
+     * The write is durable before it is attempted: a downloaded book is still a server entity, and
+     * an offline PUT used to vanish without a trace. Returning true after a queued write lets the
+     * reader announce the session's final progress even though no HTTP request succeeded.
+     */
     suspend fun updateBookReadProgress(bookDtoId: String, page: Int, completed: Boolean = false): Boolean {
         if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
             return localCatalog.updateProgress(bookDtoId, page, completed)
         }
-        val clients = sessionManager.clients.value ?: return false
-        val body = ReadProgressUpdateDto(completed = if (completed) true else null, page = page)
-        return clients.books.markBookReadProgress(bookDtoId, body).awaitSuccess()
+        return queueAndPush(
+            bookDtoId,
+            PendingProgress(
+                intent = ProgressIntent.PAGE,
+                page = page,
+                completed = completed,
+                createdAtMs = System.currentTimeMillis(),
+            ),
+        ) { clients ->
+            clients.books.markBookReadProgress(
+                bookDtoId,
+                ReadProgressUpdateDto(completed = if (completed) true else null, page = page),
+            ).awaitRemoteWrite()
+        }
+    }
+
+    /**
+     * Stores the intent first, then tries the server once. A permanent rejection is dropped, a
+     * transient failure stays queued for `ProgressSyncService`, and a newer local write is never
+     * overwritten by a late acknowledgement (the store compares the whole pending value).
+     */
+    private suspend fun queueAndPush(
+        bookDtoId: String,
+        pending: PendingProgress,
+        request: suspend (ApiClients) -> RemoteWriteResult,
+    ): Boolean {
+        val namespace = (sessionManager.activeSession.value as? ActiveSession.Komga)
+            ?.config?.cacheNamespace ?: return false
+        progressStore.queue(namespace, bookDtoId, pending)
+        val clients = sessionManager.clients.value
+        if (clients != null && clients.cacheNamespace == namespace) {
+            when (val result = request(clients)) {
+                is RemoteWriteResult.Accepted -> progressStore.acknowledge(namespace, bookDtoId, pending)
+                is RemoteWriteResult.Rejected -> {
+                    if (OfflineProgressResolver.isPermanentRejection(result.code)) {
+                        progressStore.discard(namespace, bookDtoId, pending)
+                    }
+                }
+                RemoteWriteResult.Unavailable -> Unit
+            }
+        }
+        return true
     }
 
     /**

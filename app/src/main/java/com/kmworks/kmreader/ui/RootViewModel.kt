@@ -19,6 +19,7 @@ import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.network.SessionTokenStore
 import com.kmworks.kmreader.core.network.ServerFailoverCoordinator
 import com.kmworks.kmreader.core.reader.EpubBookmarkRepository
+import com.kmworks.kmreader.core.reading.ProgressSyncService
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import com.kmworks.kmreader.core.sse.SseConnectionState
 import com.kmworks.kmreader.core.sse.SseContentSync
@@ -66,6 +67,7 @@ class RootViewModel @Inject constructor(
     private val failoverCoordinator: ServerFailoverCoordinator,
     private val bookmarkRepository: EpubBookmarkRepository,
     private val localLibraries: LocalLinkedLibraryManager,
+    private val progressSyncService: ProgressSyncService,
 ) : ViewModel() {
 
     val config: StateFlow<ServerConfig?> = configStore.config
@@ -142,8 +144,13 @@ class RootViewModel @Inject constructor(
         } catch (_: Exception) {
             // Still unreachable: the interceptor already counted the failure.
         }
-        if (!serverReachability.offline.value && foreground.value && sseEnabled.value) {
-            sessionManager.clients.value?.let { sseService.restart(it, reason = "probe succeeded") }
+        if (!serverReachability.offline.value) {
+            // The probe is the proof we are back: queued progress from the offline stretch is
+            // replayed here as well as on the regular session/foreground gate.
+            replayPendingProgress()
+            if (foreground.value && sseEnabled.value) {
+                sessionManager.clients.value?.let { sseService.restart(it, reason = "probe succeeded") }
+            }
         }
     }
 
@@ -257,6 +264,14 @@ class RootViewModel @Inject constructor(
         }
     }
 
+    /** Same gate as bookmarks: startup, sign-in and every return to the foreground. */
+    private fun replayPendingProgress() {
+        val namespace = sessionManager.clients.value?.cacheNamespace ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            progressSyncService.syncPending(namespace)
+        }
+    }
+
     val sseConnectionState: StateFlow<SseConnectionState> = sseService.connectionState
 
     val sseLastEventAt: StateFlow<Long?> = sseService.lastEventAt
@@ -295,7 +310,10 @@ class RootViewModel @Inject constructor(
                     }
                     // Bookmarks queued while offline outlive the reader that made them, so they are
                     // drained whenever a session becomes active — even with the live stream off.
-                    if (clients != null && isForeground) replayPendingBookmarks()
+                    if (clients != null && isForeground) {
+                        replayPendingBookmarks()
+                        replayPendingProgress()
+                    }
                 }
         }
         // The last resort for the one failure nothing else can see: eligible (session, switch on, foreground) but

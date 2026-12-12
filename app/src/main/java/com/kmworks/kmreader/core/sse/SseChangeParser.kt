@@ -41,6 +41,22 @@ class SseChangeParser @Inject constructor() {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * Progress events carry only an id, but the offline progress mirror needs to know *which* book
+     * to re-read so another client's change is visible on the next offline resume. Returned
+     * separately from [parse], whose [ContentChange] deliberately carries no values.
+     */
+    fun readProgressEntity(event: SseEvent): Pair<String, String>? {
+        if (event.name !in PROGRESS_EVENTS) return null
+        val id = when (event.name) {
+            "ReadProgressChanged", "ReadProgressDeleted" ->
+                runCatching { json.decodeFromString<BookPayload>(event.data).bookId }.getOrNull()
+            else ->
+                runCatching { json.decodeFromString<SeriesPayload>(event.data).seriesId }.getOrNull()
+        } ?: return null
+        return event.name to id
+    }
+
     fun parse(event: SseEvent): ParsedSseChange? {
         val name = event.name
         // Nothing to act on: the long connection's keep-alive, the task queue counter and the session expiry
@@ -219,6 +235,11 @@ class SseChangeParser @Inject constructor() {
         /** Event names whose payload this class understands; anything else is a keep-alive or a category we skip. */
         val CONTENT_EVENT_PREFIXES = setOf(
             "Library", "Book", "Series", "ReadProgress", "Collection", "ReadList", "SmartList", "Thumbnail",
+        )
+
+        val PROGRESS_EVENTS = setOf(
+            "ReadProgressChanged", "ReadProgressDeleted",
+            "ReadProgressSeriesChanged", "ReadProgressSeriesDeleted",
         )
     }
 }
