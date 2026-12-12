@@ -101,9 +101,22 @@ class ReaderPageGeometryTest {
             ReaderViewItem.End
         // The old cell 0 was Dual(1,2); after the measurement it becomes Single(1), still index 0.
         assertEquals(0, ReaderViewItemAnchor.indexOf(after, before[0]))
-        // The old cell 1 was Dual(3,4); the new cell 2 is the one holding page 3.
-        assertEquals(2, ReaderViewItemAnchor.indexOf(after, before[1]))
+        // The old cell 1 was Dual(3,4) and stops pairing: re-anchor on its last page (4), the page
+        // the capsule and the progress report call current, so the reader lands one cell later.
+        assertEquals(3, ReaderViewItemAnchor.indexOf(after, before[1]))
         assertEquals(after.lastIndex, ReaderViewItemAnchor.indexOf(after, ReaderViewItem.End))
+    }
+
+    @Test
+    fun `the current page of a cell is its last page`() {
+        // webui's spreadCurrentPage: a real pair reports its second page, so the capsule, the
+        // progress write and the resume position all agree on the same number.
+        assertEquals(11, ReaderViewItem.Dual(page(10), page(11)).currentPage)
+        assertEquals(7, ReaderViewItem.Single(page(7)).currentPage)
+        assertEquals(4, ReaderViewItem.Half(page(4), secondHalf = false).currentPage)
+        assertEquals(4, ReaderViewItem.Half(page(4), secondHalf = true).currentPage)
+        assertNull(ReaderViewItem.End.currentPage)
+        assertNull(ReaderViewItem.PreviousEnd.currentPage)
     }
 
     @Test

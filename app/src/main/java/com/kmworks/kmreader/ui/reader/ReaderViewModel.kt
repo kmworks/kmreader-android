@@ -204,6 +204,7 @@ class ReaderViewModel @Inject constructor(
         sessionStartPage = null
         hasRecordedProgress = false
         lastReportedPage = 0
+        lastSettledPage = 0
         val dtoId = readerRepository.bookDtoId(book.id)
         if (dtoId == null) {
             _uiState.value = ReaderUiState(status = ReaderPagesStatus.Error, bookId = book.id)
@@ -605,6 +606,8 @@ class ReaderViewModel @Inject constructor(
     private var sessionStartPage: Int? = null
     private var hasRecordedProgress = false
     private var lastReportedPage: Int = 0
+    /** Last page of the most recently settled display cell (a dual pair reports its second page). */
+    private var lastSettledPage: Int = 0
 
     /** Reports reading progress (last page of the settled unit). Skipped when incognito; de-duplicated reporting only after passing the gate. */
     fun reportProgress(page: Int) {
@@ -613,6 +616,9 @@ class ReaderViewModel @Inject constructor(
         val dtoId = state.bookDtoId ?: return
         val pageCount = state.pages.size
         if (pageCount <= 0) return
+        // Remembered before the gate: even a rejected report identifies the cell on screen, and the
+        // exit flush must use this same page instead of the UI's first page of that cell.
+        lastSettledPage = page
         if (sessionStartPage == null) sessionStartPage = page
 
         val completed = page >= pageCount
@@ -642,29 +648,35 @@ class ReaderViewModel @Inject constructor(
         val state = _uiState.value
         val dtoId = state.bookDtoId ?: return
         val pageCount = state.pages.size
-        if (pageCount <= 0 || currentPage <= 0) return
-        val completed = currentPage >= pageCount
-        val progress = (currentPage.toFloat() / pageCount).coerceIn(0f, 1f)
-        if (currentPage == lastReportedPage) {
+        // Progress reports use the settled cell's last page; the UI's `page` is its first page.
+        // Using the latter here would write a dual pair's first page over its already reported
+        // second page, so reopening the book lands one page off (On My Device has no SSE echo).
+        val target = ReaderProgressFlush.target(
+            settledUnitLastPage = lastSettledPage,
+            uiPage = currentPage,
+            lastReportedPage = lastReportedPage,
+            pageCount = pageCount,
+        ) ?: return
+        if (target.alreadyReported) {
             // The write already happened on the last settled page, but On My Device has no SSE echo
             // and per-page reports are deliberately silent: without this announcement the shelves
             // only catch up on a manual pull-to-refresh. The bus defers it while the reader is open
             // and folds progress changes, so this stays one event for the whole session.
-            actionRepository.announceBookProgress(dtoId, completed, progress)
+            actionRepository.announceBookProgress(dtoId, target.completed, target.progress)
             return
         }
-        if (sessionStartPage == null) sessionStartPage = currentPage
+        if (sessionStartPage == null) sessionStartPage = target.page
         // The exit flush is gated like every other report: a session that never crossed the threshold must not
         // turn an unread (or finished) book into an in-progress one just because the reader was opened.
-        if (!admitsRecording(currentPage, completed, pageCount)) return
+        if (!admitsRecording(target.page, target.completed, pageCount)) return
         hasRecordedProgress = true
-        lastReportedPage = currentPage
+        lastReportedPage = target.page
         appScope.launch {
-            runCatching { actionRepository.updateBookReadProgress(dtoId, currentPage, completed) }
+            runCatching { actionRepository.updateBookReadProgress(dtoId, target.page, target.completed) }
                 .onSuccess { ok ->
-                    if (ok) actionRepository.announceBookProgress(dtoId, completed, progress)
+                    if (ok) actionRepository.announceBookProgress(dtoId, target.completed, target.progress)
                 }
-                .onFailure { AppLog.w("ReaderVM", "final progress PUT failed page=$currentPage: ${it.message}") }
+                .onFailure { AppLog.w("ReaderVM", "final progress PUT failed page=${target.page}: ${it.message}") }
         }
     }
 

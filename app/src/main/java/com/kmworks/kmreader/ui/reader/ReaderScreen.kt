@@ -556,17 +556,20 @@ fun ReaderScreen(
         progressArmed = true
     }
 
-    // Turn state → page number (paged/vertical modes)
+    // Turn state → page number (paged/vertical modes). The page on screen is the cell's LAST page
+    // (`ReaderViewItem.currentPage`), the same value the progress report writes and the webui's
+    // `spreadCurrentPage` uses for its capsule: a dual pair's first page would make the capsule and
+    // the saved progress disagree by one, so the next open resumed on the following page.
     LaunchedEffect(turnState, items) {
         snapshotFlow { turnState.settledIndex }.collect { index ->
-            items.getOrNull(index)?.pages?.firstOrNull()?.let { page = it }
+            items.getOrNull(index)?.currentPage?.let { page = it }
         }
     }
     // Webtoon scroll → page number
     LaunchedEffect(webtoonState, isWebtoon, items) {
         if (!isWebtoon) return@LaunchedEffect
         snapshotFlow { webtoonState.firstVisibleItemIndex }.collect { index ->
-            items.getOrNull(index)?.pages?.firstOrNull()?.let { if (it != page) page = it }
+            items.getOrNull(index)?.currentPage?.let { if (it != page) page = it }
         }
     }
     // Page number (slider/jump/thumbnails) → view, plus the geometry-regeneration anchor.

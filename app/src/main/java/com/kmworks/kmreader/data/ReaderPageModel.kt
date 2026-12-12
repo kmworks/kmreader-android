@@ -34,6 +34,17 @@ sealed interface ReaderViewItem {
     /** Page numbers covered by this cell (a dual pair covers two pages). */
     val pages: List<Int>
 
+    /**
+     * The page this cell is "on": the last page it covers, so a dual pair reports its second page.
+     *
+     * The webui names the same value `spreadCurrentPage` (`spread[1].number` for a real pair) and
+     * drives the page capsule, the progress write and the resume position from it. Using the first
+     * page here made the UI disagree with the progress report by one page on every dual cell:
+     * leaving at `Dual(10,11)` stored 11 while the capsule showed 10, so reopening landed one
+     * page ahead of what the reader had seen.
+     */
+    val currentPage: Int? get() = pages.lastOrNull()
+
     /** Single page. */
     data class Single(val page: ReaderPage) : ReaderViewItem {
         override val pages: List<Int> = listOf(page.number)
@@ -225,7 +236,9 @@ object ReaderViewItemAnchor {
 
         is ReaderViewItem.End -> items.indexOfFirst { it is ReaderViewItem.End }
         is ReaderViewItem.PreviousEnd -> items.indexOfFirst { it is ReaderViewItem.PreviousEnd }
-        else -> previous.pages.firstOrNull()?.let { number ->
+        // Re-anchor on the cell's last page: that is the page the reader treats as current, so a
+        // dual pair that stops pairing lands on its second page instead of its first.
+        else -> previous.currentPage?.let { number ->
             items.indexOfFirst { it.pages.contains(number) }
         } ?: -1
     }
