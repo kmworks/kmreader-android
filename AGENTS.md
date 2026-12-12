@@ -78,6 +78,13 @@ post-generation fixes in `core/api/build.gradle.kts`.
   `isLocal` flags, server-only rows). A query key must also carry the instance: identical scope and
   filters on two instances (both unfiltered, same search text) is not the same result set, so the
   library `Query` and the browse reuse keys include `cacheNamespace`.
+- **A downloaded book carries its own presentation state**: `filesDir/downloads/<id>` keeps `cover.img`
+  and `book.json` (a serialized `BookDto`) beside the content, and `OfflineProgressStore` keeps its
+  progress mirror/queue. The detail page paints that snapshot first and lets the live answer overwrite it
+  (`BookDetailViewModel`, `DownloadedBookSnapshot`), so opening a download offline shows cover, metadata
+  and the read button's page instead of the shell it was navigated from. Never read progress from the
+  network alone either: `bookDetail` answers null offline, and `OfflineProgressResolver`
+  (pending > server > mirror) is where a resume point comes from.
 - **Local Mode foundation**: `kmreader_local.db` is a durable user catalog, physically separate
   from the disposable `kmreader_cache.db`; it has no destructive fallback and exports schema.
   Managed originals live under `filesDir/local-library`, derived content under `noBackupFilesDir`,

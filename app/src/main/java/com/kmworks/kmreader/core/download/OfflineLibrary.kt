@@ -25,6 +25,8 @@ import kotlinx.coroutines.withContext
  * ```
  * filesDir/downloads/<bookId>/
  *   meta.txt            title, pageCount, kind, format
+ *   book.json           cached BookDto (detail metadata while the server is unreachable)
+ *   cover.img           cover saved with the download
  *   001.jpg ...         DownloadKind.Pages page images
  *   book.epub           DownloadKind.Epub
  *   book.pdf            DownloadKind.Pdf

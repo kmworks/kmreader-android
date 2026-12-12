@@ -89,6 +89,66 @@ class OfflineProgressResolverTest {
     }
 
     @Test
+    fun `cached snapshot sample only wins while it is not older than the acknowledged mirror`() {
+        val older = "2026-12-12T09:00:00Z"
+        val newer = "2026-12-12T11:00:00Z"
+        val cachedSample = server(page = 40, modified = older)
+        val newerMirror = ProgressMirror(page = 90, lastModifiedIso = newer)
+
+        // The mirror was acked after the snapshot was saved: showing the snapshot would go backwards.
+        assertNull(OfflineProgressResolver.newerServerSample(cachedSample, newerMirror))
+        assertEquals(
+            cachedSample,
+            OfflineProgressResolver.newerServerSample(cachedSample, ProgressMirror(page = 5, lastModifiedIso = older)),
+        )
+        // No mirror, or an unusable timestamp, keeps the snapshot's sample rather than losing progress.
+        assertEquals(cachedSample, OfflineProgressResolver.newerServerSample(cachedSample, null))
+        assertEquals(
+            cachedSample,
+            OfflineProgressResolver.newerServerSample(cachedSample, ProgressMirror(page = 5, lastModifiedIso = "")),
+        )
+        assertNull(OfflineProgressResolver.newerServerSample(null, newerMirror))
+    }
+
+    @Test
+    fun `read button fraction comes from the resume point of the resolved progress`() {
+        val middle = OfflineProgressResolver.resolve(server(page = 71), mirror = null, pending = null)
+        val finished = OfflineProgressResolver.resolve(server(page = 142, completed = true), null, null)
+        val begun = OfflineProgressResolver.resolve(server = null, mirror = null, pending = null)
+
+        assertEquals(0.5f, OfflineProgressResolver.displayFraction(middle, 142)!!, 0.001f)
+        assertEquals(1f, OfflineProgressResolver.displayFraction(finished, 142))
+        assertNull(OfflineProgressResolver.displayFraction(begun, 142))
+        // A page count the server got wrong must not push the button past "finished".
+        assertEquals(1f, OfflineProgressResolver.displayFraction(middle, 50))
+        assertNull(OfflineProgressResolver.displayFraction(middle, 0))
+    }
+
+    @Test
+    fun `an epub report shows its fraction even though it carries no page number`() {
+        val locator = """{"locator":{"href":"Text/ch3.xhtml","locations":{"progression":0.4,"totalProgression":0.25}}}"""
+        val queued = OfflineProgressResolver.resolve(
+            server = null,
+            mirror = null,
+            pending = PendingProgress(
+                intent = ProgressIntent.EPUB,
+                createdAtMs = 1L,
+                progressionJson = locator,
+            ),
+        )
+
+        // An EPUB write stores no page, so the page route cannot answer; the Readium total does.
+        assertNull(queued.page)
+        assertEquals(0.25f, OfflineProgressResolver.displayFraction(queued, 142)!!, 0.001f)
+        assertEquals(0.25f, OfflineProgressResolver.progressionFraction(locator)!!, 0.001f)
+        // A book already open at position 0 is still "not started", and junk must not crash the page.
+        assertNull(OfflineProgressResolver.displayFraction(queued.copy(progressionJson = null), 142))
+        assertNull(OfflineProgressResolver.progressionFraction(""))
+        assertNull(OfflineProgressResolver.progressionFraction("{\"locator\":{}}"))
+        assertNull(OfflineProgressResolver.progressionFraction("not json"))
+    }
+
+    @Test
     fun staleDetectionUsesClockSkewToleranceAndIgnoresBadTimestamps() {
         val queuedAt = Instant.parse("2026-12-12T10:00:00Z").toEpochMilli()
         val slightlyNewer = Instant.parse("2026-12-12T10:00:30Z").toString()

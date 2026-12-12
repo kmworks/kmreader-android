@@ -259,7 +259,15 @@ internal fun BookDetailBody(
     val state by viewModel.uiState.collectAsState()
     val readLists by viewModel.readLists.collectAsState()
     LaunchedEffect(book.id) { viewModel.load(book.id) }
-    val baseBook = state.book ?: book
+    // With no DTO on screen (offline, nothing cached) the page paints the entry it was opened with,
+    // whose progress is always null. The durable store still knows where the reader stopped, so that
+    // fraction fills in until a real book body replaces this one.
+    val stateBook = state.book
+    val baseBook = if (stateBook == null) {
+        state.offlineProgress?.let { book.copy(progress = it) } ?: book
+    } else {
+        stateBook
+    }
     // design mock: mark-read / download toggle locally for instant feedback
     var progressToggled by remember(book.id) { mutableStateOf(false) }
     // Download state: the real file state wins (VM file scan); without a session a local demo

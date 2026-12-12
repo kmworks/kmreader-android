@@ -9,9 +9,11 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.kmworks.kmreader.core.api.model.BookDto
 import com.kmworks.kmreader.core.data.CatalogCache
 import com.kmworks.kmreader.core.data.CoverUrlRegistry
 import com.kmworks.kmreader.core.data.StableIds
+import com.kmworks.kmreader.core.data.awaitBody
 import com.kmworks.kmreader.core.data.bookThumbnailUrl
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.network.SessionManager
@@ -70,6 +72,9 @@ class DownloadRepository @Inject constructor(
      * that has never seen the book does not hammer its thumbnail endpoint on every rescan.
      */
     private val coverBackfillAttempts = ConcurrentHashMap.newKeySet<String>()
+
+    /** Same guard for the metadata snapshots: one fetch per `server#book` pair per process. */
+    private val snapshotBackfillAttempts = ConcurrentHashMap.newKeySet<String>()
 
     /**
      * Latest queue state as badge marks (bookDtoId → mark). The file scan needs it to publish a single
@@ -474,16 +479,69 @@ class DownloadRepository @Inject constructor(
         saved
     }
 
+    /**
+     * Fetches the metadata snapshot for completed downloads that do not have one yet (every download
+     * made before snapshots existed). Same ownership and once-per-process rules as
+     * [backfillDownloadedCovers]: probing with the wrong server misses, and the owning server heals the
+     * row the next time it is active. Until then the detail page simply has no cached body to paint.
+     */
+    suspend fun backfillDownloadedSnapshots(): Boolean = withContext(Dispatchers.IO) {
+        val clients = sessionManager.clients.value ?: return@withContext false
+        var saved = false
+        downloadsDir.listFiles()?.filter { it.isDirectory }?.forEach { dir ->
+            val meta = DownloadMeta.read(dir) ?: return@forEach
+            if (!meta.isComplete(dir) || DownloadedBookSnapshot.read(dir) != null) return@forEach
+            if (meta.cacheNamespace.isNotBlank() && meta.cacheNamespace != clients.cacheNamespace) {
+                return@forEach
+            }
+            if (!snapshotBackfillAttempts.add("${clients.cacheNamespace}#${dir.name}")) return@forEach
+            val dto = runCatching { clients.books.getBookById(dir.name).awaitBody() }.getOrNull()
+                ?: return@forEach
+            if (DownloadedBookSnapshot.write(dir, dto)) saved = true
+        }
+        saved
+    }
+
     /** Integrity check: the directory exists and holds everything the meta kind requires. */
     suspend fun isBookDownloaded(bookDtoId: String): Boolean = withContext(Dispatchers.IO) {
         val dir = File(downloadsDir, bookDtoId)
         DownloadMeta.read(dir)?.isComplete(dir) == true
     }
 
+    /**
+     * Page count recorded with the completed download. The detail page needs it to turn a stored page
+     * into the fraction the read button shows while the server (and any metadata snapshot) is absent.
+     */
+    suspend fun downloadedPageCount(bookDtoId: String): Int? = withContext(Dispatchers.IO) {
+        val dir = File(downloadsDir, bookDtoId)
+        DownloadMeta.read(dir)
+            ?.takeIf { it.isComplete(dir) }
+            ?.pageCount
+            ?.takeIf { it > 0 }
+    }
+
     /** Cover saved with a completed download, for offline detail pages and server-switch fallback. */
     suspend fun coverFile(bookDtoId: String): File? = withContext(Dispatchers.IO) {
         val dir = File(downloadsDir, bookDtoId)
         DownloadMeta.read(dir)?.coverFile(dir)
+    }
+
+    /**
+     * Metadata saved with this book's download, for a detail page that has to render while the server is
+     * unreachable (or before it answers). Null when the book was never downloaded.
+     */
+    suspend fun cachedBook(bookDtoId: String): BookDto? = withContext(Dispatchers.IO) {
+        DownloadedBookSnapshot.read(File(downloadsDir, bookDtoId))
+    }
+
+    /**
+     * Refreshes the saved metadata from a live answer. Only downloaded books have a directory to write
+     * into — a book with no download keeps the plain network path, so this is a no-op there.
+     */
+    suspend fun saveCachedBook(bookDtoId: String, dto: BookDto): Boolean = withContext(Dispatchers.IO) {
+        val dir = File(downloadsDir, bookDtoId)
+        if (!dir.isDirectory) return@withContext false
+        DownloadedBookSnapshot.write(dir, dto)
     }
 
     /** Cancel the task and delete the downloaded content. */

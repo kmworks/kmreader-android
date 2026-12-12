@@ -9,8 +9,9 @@ import java.io.File
  * kind-aware downloader — `kind` and `format`. Directories written by older versions only have
  * `title`/`pageCount`; they parse as [DownloadKind.Pages] with [DownloadSpec.FORMAT_IMAGES].
  *
- * A completed download also keeps its book cover as [COVER_FILE] next to the content, so the offline
- * list never has to ask whichever server happens to be active for a book downloaded from another one.
+ * A completed download also keeps its book cover as [COVER_FILE] and its metadata as [SNAPSHOT_FILE]
+ * next to the content, so neither the offline list nor the detail page has to ask whichever server
+ * happens to be active for a book downloaded from another one.
  */
 data class DownloadMeta(
     val title: String?,
@@ -37,6 +38,7 @@ data class DownloadMeta(
         dir.listFiles().orEmpty().filter {
             it.isFile &&
                 it.name != COVER_FILE &&
+                it.name != SNAPSHOT_FILE &&
                 !it.name.endsWith(PART_SUFFIX) &&
                 it.name != DownloadWorker.META_FILE
         }
@@ -56,6 +58,12 @@ data class DownloadMeta(
 
         /** Cover image saved with the download; not a page and not part of the content file. */
         const val COVER_FILE = "cover.img"
+
+        /**
+         * Cached book metadata (a serialized `BookDto`) saved with the download. Not content either:
+         * a page scan that counted it would let an incomplete download look one page fuller.
+         */
+        const val SNAPSHOT_FILE = "book.json"
 
         fun read(dir: File): DownloadMeta? {
             val file = File(dir, DownloadWorker.META_FILE).takeIf { it.isFile } ?: return null
@@ -102,6 +110,7 @@ data class DownloadMeta(
             dir.listFiles().orEmpty().count {
                 it.isFile &&
                     it.name != COVER_FILE &&
+                    it.name != SNAPSHOT_FILE &&
                     !it.name.endsWith(PART_SUFFIX) &&
                     it.name != DownloadWorker.META_FILE
             }

@@ -11,6 +11,7 @@ import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ReaderReadListContext
 import com.kmworks.kmreader.core.data.ReaderRepository
 import com.kmworks.kmreader.core.download.DownloadKind
+import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
 import com.kmworks.kmreader.core.local.session.ActiveSession
@@ -86,6 +87,7 @@ data class ReaderUiState(
 class ReaderViewModel @Inject constructor(
     private val readerRepository: ReaderRepository,
     private val offlineLibrary: OfflineLibrary,
+    private val downloadRepository: DownloadRepository,
     private val actionRepository: ActionRepository,
     private val detailRepository: DetailRepository,
     private val settingsStore: DivinaSettingsStore,
@@ -237,24 +239,38 @@ class ReaderViewModel @Inject constructor(
 
             val detail = runCatching { detailRepository.bookDetail(dtoId) }.getOrNull()
             // A downloaded book still has a server DTO id. The server may be unreachable, so the
-            // durable local intent/mirror is folded in before deciding where to resume.
+            // durable local intent/mirror is folded in before deciding where to resume; the metadata
+            // saved with the download supplies the server's last sample (and whether it was started at
+            // all) when the GET itself could not answer.
+            val cachedProgress = if (detail == null) {
+                runCatching { downloadRepository.cachedBook(dtoId)?.readProgress }.getOrNull()
+            } else {
+                null
+            }
             val namespace = (sessionManager.activeSession.value as? ActiveSession.Komga)
                 ?.config?.cacheNamespace
             val localProgress = namespace
                 ?.takeIf { !com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId) }
                 ?.let { runCatching { progressStore.state(it, dtoId) }.getOrNull() }
-            val serverProgress = detail?.readProgress
+            val serverProgress = detail?.readProgress ?: cachedProgress
             val resolved = OfflineProgressResolver.resolve(
                 server = serverProgress,
                 mirror = localProgress?.mirror,
                 pending = localProgress?.pending,
             )
-            if (namespace != null && serverProgress != null && localProgress?.pending == null) {
+            // Only a live answer may be mirrored: the download's cached sample is the older one this
+            // mirror is supposed to beat, so writing it back would move the resume point backwards.
+            val liveProgress = detail?.readProgress
+            if (namespace != null && liveProgress != null && localProgress?.pending == null) {
                 runCatching {
                     progressStore.updateMirror(
                         namespace,
                         dtoId,
-                        OfflineProgressResolver.mirrorFromServer(serverProgress),
+                        OfflineProgressResolver.mirrorFromServer(
+                            liveProgress,
+                            // Keep the WebPub locator an EPUB report stored; the book DTO has none.
+                            progressionJson = localProgress?.mirror?.progressionJson,
+                        ),
                     )
                 }
             }

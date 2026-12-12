@@ -202,7 +202,9 @@ private fun BoxScope.SelectionStateOverlay(selected: Boolean) {
  *   singleton loader so Komga credentials are never sent to third-party image hosts.
  *
  * [fallbackImageUrl] is used when the primary source has no URL yet or fails to load. Downloads pass
- * the locally saved cover here, so a book downloaded from another server still renders its cover.
+ * the locally saved cover here, so a book downloaded from another server still renders its cover; it is
+ * also painted *underneath* the primary, so the cached cover is on screen at once and the server copy
+ * only replaces it once it has actually loaded.
  */
 @Composable
 fun CoverArt(
@@ -479,6 +481,31 @@ fun CoverArt(
                 )
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 Box(modifier = coverFrame) {
+                    // A download's own cover is painted underneath the server cover: the cached copy shows
+                    // immediately (offline, or while the request is still in flight) and a fresher server
+                    // thumbnail simply lands on top when it arrives. Only while the primary really is the
+                    // server image — once it has failed, the fallback request below paints this same file.
+                    if (fallbackResolvedUrl != null && !usingFallback) {
+                        AsyncImage(
+                            model = fallbackResolvedUrl,
+                            contentDescription = null,
+                            imageLoader = externalLoader,
+                            contentScale = effectiveScale,
+                            alignment = effectiveAlignment,
+                            filterQuality = FilterQuality.High,
+                            modifier = coverImage,
+                            onSuccess = { state ->
+                                if (loadedAspect == null) {
+                                    val image = state.result.image
+                                    if (image.height > 0) {
+                                        val aspect = image.width.toFloat() / image.height.toFloat()
+                                        loadedAspect = aspect
+                                        aspectKey?.let { CoverAspectCache.put(it, aspect) }
+                                    }
+                                }
+                            },
+                        )
+                    }
                     AsyncImage(
                         model = model,
                         contentDescription = null,

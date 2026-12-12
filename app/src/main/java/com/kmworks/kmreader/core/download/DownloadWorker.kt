@@ -7,6 +7,7 @@ import androidx.work.workDataOf
 import dagger.hilt.android.EntryPointAccessors
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
+import com.kmworks.kmreader.core.data.awaitBody
 import com.kmworks.kmreader.core.data.bookThumbnailUrl
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.settings.AppSettingsStore
@@ -92,6 +93,14 @@ class DownloadWorker(
                 format = format,
                 cacheNamespace = cacheNamespace,
             )
+            // The detail page paints this snapshot instead of an empty shell when the server is
+            // unreachable. Best effort and after the content: a download that already has no network
+            // for this call is still complete. Auto-downloaded books never pass through a detail page,
+            // which is why this cannot be left to the UI.
+            runCatching { clients.books.getBookById(bookId).awaitBody() }
+                .getOrNull()
+                ?.let { dto -> DownloadedBookSnapshot.write(dir, dto) }
+            if (!isOwnerActive()) throw DownloadSessionChangedException()
             AppLog.i("Download", "done: $title ($kind, $pageCount pages, concurrency $concurrency)")
             Result.success()
         } catch (e: CancellationException) {
