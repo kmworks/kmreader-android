@@ -249,9 +249,10 @@ object ReaderViewItemAnchor {
 
         is ReaderViewItem.End -> items.indexOfFirst { it is ReaderViewItem.End }
         is ReaderViewItem.PreviousEnd -> items.indexOfFirst { it is ReaderViewItem.PreviousEnd }
-        // Re-anchor on the cell's last page: that is the page the reader treats as current, so a
-        // dual pair that stops pairing lands on its second page instead of its first.
-        else -> previous.currentPage?.let { number ->
+        // Fallback only: the reader passes the page it is showing when the old cell still holds it
+        // (`pageKeeping`), and this is used when it cannot. The first page of the old cell is the
+        // conservative choice — a pair that stops pairing lands on its own start, not its neighbour.
+        else -> previous.pages.firstOrNull()?.let { number ->
             items.indexOfFirst { it.pages.contains(number) }
         } ?: -1
     }
