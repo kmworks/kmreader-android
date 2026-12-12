@@ -93,6 +93,8 @@
     <string name="lists_create_failed">创建列表失败。</string>
     <string name="lists_reorder_hint">长按拖动调整顺序</string>
     <string name="lists_reorder_requires_ordered">该列表为自动排序。在「编辑」中开启手动排序后，即可拖动调整条目顺序。</string>
+    <!-- 只有当页面显示列表自身顺序时才可拖动：按字段排序或降序显示时，松手后的顺序不会保留下来。 -->
+    <string name="lists_reorder_requires_list_order">调整顺序需要显示列表自身的顺序。请把排序切回「列表顺序」升序后再拖动。</string>
     <string name="lists_reorder_action">调整顺序</string>
     <string name="lists_sort_list_order">列表顺序</string>
 </resources>

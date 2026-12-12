@@ -143,7 +143,14 @@ internal object LocalBrowse {
             "series" -> compareBy<Row>({ it.seriesTitle.lowercase() }, { it.book.numberSort })
             "createdDate" -> compareBy { it.book.createdAtMs }
             "lastModifiedDate" -> compareBy { it.book.lastModifiedAtMs }
-            "metadata.releaseDate" -> compareBy { it.metadata.year ?: 0 }
+            // Release date is the default of an unordered read list, but a local import only keeps the
+            // year: without a secondary key every book of one year would fall through to an id order
+            // that means nothing, so same-year books keep the series/volume reading order instead.
+            "metadata.releaseDate" -> compareBy<Row>(
+                { it.metadata.year ?: 0 },
+                { it.seriesTitle.lowercase() },
+                { it.book.numberSort },
+            )
             "readProgress.readDate" -> compareBy { it.lastReadAtMs ?: 0L }
             "media.pagesCount" -> compareBy { it.book.pageCount }
             // fileSize and name have no separate local column: both resolve to the stored title.
@@ -209,7 +216,12 @@ internal object LocalBrowse {
             "lastModifiedDate" -> compareBy { it.series.lastModifiedAtMs }
             "readDate" -> compareBy { it.lastReadAtMs ?: 0L }
             "booksCount" -> compareBy { it.bookCount }
-            "booksMetadata.releaseDate" -> compareBy { row -> row.books.mapNotNull { it.metadata.year }.maxOrNull() ?: 0 }
+            // A series has no release date of its own: its newest book's year stands in, and the title
+            // keeps same-year series in a readable order instead of an id order.
+            "booksMetadata.releaseDate" -> compareBy<SeriesRow>(
+                { row -> row.books.mapNotNull { it.metadata.year }.maxOrNull() ?: 0 },
+                { it.series.title.lowercase() },
+            )
             // "random" must stay stable within one browse session, so it is derived from the id rather
             // than shuffled: the same catalog yields the same order on every page request.
             "random" -> compareBy { it.series.seriesId.hashCode() }

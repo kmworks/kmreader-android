@@ -94,6 +94,8 @@
     <string name="lists_create_failed">Could not create the list.</string>
     <string name="lists_reorder_hint">Long-press and drag to reorder</string>
     <string name="lists_reorder_requires_ordered">This list is sorted automatically. Turn on Ordered in Edit to arrange it by dragging.</string>
+    <!-- Reordering is only offered while the page shows the list's own sequence: a field sort or a reversed view would not keep the dragged order. -->
+    <string name="lists_reorder_requires_list_order">Reordering needs this list’s own sequence. Set the sort back to “List order”, ascending, to drag items.</string>
     <string name="lists_reorder_action">Reorder items</string>
     <string name="lists_sort_list_order">List order</string>
 </resources>
