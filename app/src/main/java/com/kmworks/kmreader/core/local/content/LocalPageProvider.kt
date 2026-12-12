@@ -112,7 +112,7 @@ class LocalPageProvider @Inject constructor(
         val ok = when {
             LocalBookFormat.isArchive(book.mediaType) ->
                 source.randomAccessFile()?.let { file ->
-                    LocalArchive.open(file)?.use { it.extract(pageNumber, target) } ?: false
+                    LocalArchive.open(file, book.mediaType)?.use { it.extract(pageNumber, target) } ?: false
                 } ?: false
 
             LocalBookFormat.isPdf(book.mediaType) ->

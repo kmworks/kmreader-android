@@ -6,7 +6,7 @@
     <string name="local_importing">正在导入 %1$s</string>
     <string name="local_importing_generic">正在导入…</string>
     <string name="local_empty_title">还没有书籍</string>
-    <string name="local_empty_body">CBZ、ZIP、PDF 与 EPUB 都保存在本机，不会上传到任何地方。</string>
+    <string name="local_empty_body">CBZ、CBR、ZIP、PDF 与 EPUB 都保存在本机，不会上传到任何地方。</string>
     <string name="local_import_unsupported">暂不支持该文件类型。</string>
     <string name="local_import_queued">正在导入到本机…</string>
     <string name="local_login_entry">使用本机模式</string>

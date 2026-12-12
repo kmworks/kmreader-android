@@ -47,9 +47,29 @@ class LocalContentFormatTest {
             LocalBookFormat.MEDIA_TYPE_CBZ,
             LocalBookFormat.mediaTypeFor("no-extension", "application/vnd.comicbook+zip"),
         )
+        assertEquals(LocalBookFormat.MEDIA_TYPE_CBR, LocalBookFormat.mediaTypeFor("Saga 01.cbr"))
+        assertEquals(LocalBookFormat.MEDIA_TYPE_CBR, LocalBookFormat.mediaTypeFor("Saga 01.RAR"))
+        // A provider that reports a RAR MIME on an extensionless document still names a book.
+        assertEquals(
+            LocalBookFormat.MEDIA_TYPE_CBR,
+            LocalBookFormat.mediaTypeFor("no-extension", "application/x-rar-compressed"),
+        )
         assertNull(LocalBookFormat.mediaTypeFor("notes.txt"))
-        assertNull(LocalBookFormat.mediaTypeFor("book.cbr"))
-        assertNull(LocalBookFormat.mediaTypeFor("book.rar"))
+        assertEquals(
+            LocalBookFormat.MEDIA_TYPE_CBR,
+            LocalBookFormat.mediaTypeFor("notes.txt", "application/x-rar-compressed"),
+        )
+    }
+
+    @Test
+    fun `archive entry paths are normalized and system files are dropped`() {
+        assertEquals("ch2/page 1.jpg", normalizedArchiveName("ch2\\page 1.jpg"))
+        assertEquals("page1.jpg", normalizedArchiveName("./page1.jpg"))
+        assertEquals("page1.jpg", normalizedArchiveName("/page1.jpg"))
+        assertNull(normalizedArchiveName("__MACOSX/._page1.jpg"))
+        assertNull(normalizedArchiveName("ch2/.DS_Store"))
+        assertNull(normalizedArchiveName("../../outside.jpg"))
+        assertNull(normalizedArchiveName(null))
     }
 
     @Test
@@ -65,7 +85,10 @@ class LocalContentFormatTest {
     fun `format families do not overlap`() {
         assertTrue(LocalBookFormat.isArchive(LocalBookFormat.MEDIA_TYPE_CBZ))
         assertTrue(LocalBookFormat.isArchive(LocalBookFormat.MEDIA_TYPE_ZIP))
+        assertTrue(LocalBookFormat.isArchive(LocalBookFormat.MEDIA_TYPE_CBR))
+        assertTrue(LocalBookFormat.isCbr(LocalBookFormat.MEDIA_TYPE_CBR))
         assertEquals(false, LocalBookFormat.isArchive(LocalBookFormat.MEDIA_TYPE_PDF))
+        assertEquals(false, LocalBookFormat.isZip(LocalBookFormat.MEDIA_TYPE_CBR))
         assertTrue(LocalBookFormat.isPdf(LocalBookFormat.MEDIA_TYPE_PDF))
     }
 }

@@ -96,11 +96,16 @@ post-generation fixes in `core/api/build.gradle.kts`.
   local ids too, so the detail pages and the reader are shared, not mirrored. Covers are *registered*
   only when already derived (`LocalPageProvider.existingCoverFile`): rendering page 1 inside list
   projection stalls a large shelf, so the one render happens on the import path instead.
-  Managed imports (CBZ/ZIP/PDF/EPUB) stream into staging, hash while copying, and commit through the
-  reconciler under a WorkManager job whose row outlives the process; a committed import notifies
-  `ContentChangeBus` so open shelves re-read, and pages/covers are derived into the rebuildable
-  `local-derived` / cache directories on demand. The import button and its queue state live on the
-  library tab (`LibraryUiState.isLocal`).
+  Managed imports (CBZ/CBR/ZIP/PDF/EPUB; `.rar` is CBR) stream into staging, hash while copying, and
+  commit through the reconciler under a WorkManager job whose row outlives the process; a committed
+  import notifies `ContentChangeBus` so open shelves re-read, and pages/covers are derived into the
+  rebuildable `local-derived` / cache directories on demand. The import button and its queue state
+  live on the library tab (`LibraryUiState.isLocal`).
+- **Local archives**: `LocalArchive` is the one page/ComicInfo reader for CBZ/ZIP and CBR/RAR.
+  `ZipLocalArchive` keeps `ZipFile`; `LocalRarArchive` uses libarchive (RAR4/RAR5) — the same engine
+  iOS uses — and opens a fresh cursor per operation, so every entry is consumed or skipped before
+  advancing. Import, linked-folder scan, metadata and page extraction all dispatch through this
+  interface; never add a second ZIP/RAR branch to those callers. Encrypted RAR fails closed.
 - **One binary source for local bytes**: `LocalBinarySource` (`ManagedLocalSource` /
   `LinkedLocalSource`) is the only way pages, PDFs and EPUBs reach a local file. A linked SAF
   document that cannot be seeked is materialized into `local-derived/<bookId>/materialized` — derived,

@@ -11,11 +11,14 @@ import com.kmworks.kmreader.core.data.ContentChange
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.ContentChangeKind
 import com.kmworks.kmreader.core.local.LocalIds
+import com.kmworks.kmreader.core.local.content.LocalArchive
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
 import com.kmworks.kmreader.core.local.content.LocalComicPages
 import com.kmworks.kmreader.core.local.content.LocalEpub
 import com.kmworks.kmreader.core.local.content.LocalPageProvider
+import com.kmworks.kmreader.core.local.content.MAX_COMIC_INFO_BYTES
 import com.kmworks.kmreader.core.local.content.NaturalOrder
+import com.kmworks.kmreader.core.local.content.readBytesCapped
 import com.kmworks.kmreader.core.local.importer.LOCAL_METADATA_PARSER_VERSION
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
@@ -33,7 +36,6 @@ import com.kmworks.kmreader.core.local.storage.LocalStorageLayout
 import com.kmworks.kmreader.core.logging.AppLog
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
-import java.io.InputStream
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.ZipInputStream
@@ -640,6 +642,8 @@ class LocalLinkedLibraryManager @Inject constructor(
                 if (pageCount <= 0) return null
                 Analysis(hash, pageCount, LocalBookMetadata(), "", "", null)
             }
+            LocalBookFormat.isCbr(mediaType) -> analyzeRar(uri, mediaType)
+
             LocalBookFormat.isArchive(mediaType) -> {
                 val hash = hashOf(uri) ?: return null
                 val scan = scanArchive(uri) ?: return null
@@ -749,7 +753,31 @@ class LocalLinkedLibraryManager @Inject constructor(
     private class ArchiveScan(val pageCount: Int, val metadata: LocalBookMetadata)
 
     /**
-     * One sequential pass over an archive: counts the pages a reader would see and picks up
+     * A RAR is indexed from a short-lived staging copy: libarchive needs a seekable file, and a SAF
+     * provider may only hand out a pipe. The copy is deleted before this returns; the original is
+     * never touched. Hashing happens in the same pass, so a scan reads the document only once.
+     */
+    private suspend fun analyzeRar(uri: Uri, mediaType: String): Analysis? {
+        val stagingDirectory = layout.createStagingDirectory("rar-${UUID.randomUUID()}")
+        val staged = File(stagingDirectory, "source.rar")
+        return try {
+            val hash = copyAndHash(uri, staged) ?: return null
+            val scan = scanArchiveFile(staged, mediaType) ?: return null
+            if (scan.pageCount <= 0) return null
+            Analysis(hash, scan.pageCount, scan.metadata, "", "", null)
+        } finally {
+            stagingDirectory.deleteRecursively()
+        }
+    }
+
+    private fun scanArchiveFile(file: File, mediaType: String): ArchiveScan? =
+        LocalArchive.open(file, mediaType)?.use { archive ->
+            val comicInfo = archive.comicInfoBytes(MAX_COMIC_INFO_BYTES)
+            ArchiveScan(archive.pageCount, comicInfo?.let(ComicInfoParser::parse) ?: LocalBookMetadata())
+        }
+
+    /**
+     * One sequential pass over a ZIP archive: counts the pages a reader would see and picks up
      * `ComicInfo.xml`. No extraction, no copy — a linked CBZ is not duplicated just to be indexed.
      */
     private fun scanArchive(uri: Uri): ArchiveScan? = runCatching {
@@ -772,18 +800,6 @@ class LocalLinkedLibraryManager @Inject constructor(
         }
         ArchiveScan(pages, comicInfo?.let(ComicInfoParser::parse) ?: LocalBookMetadata())
     }.getOrNull()
-
-    private fun InputStream.readBytesCapped(limit: Int): ByteArray? {
-        val buffer = java.io.ByteArrayOutputStream()
-        val chunk = ByteArray(16 * 1024)
-        while (true) {
-            val read = read(chunk)
-            if (read < 0) break
-            if (buffer.size() + read > limit) return null
-            buffer.write(chunk, 0, read)
-        }
-        return buffer.toByteArray()
-    }
 
     private fun metadataIndex(
         bookId: String,
@@ -875,9 +891,6 @@ class LocalLinkedLibraryManager @Inject constructor(
 
         /** `local_series_sources.sourceKind` for a series derived from a sub-directory. */
         const val SERIES_SOURCE_FOLDER = "folder"
-
-        /** A ComicInfo document is kilobytes; a bigger one is not metadata, it is a payload. */
-        const val MAX_COMIC_INFO_BYTES = 1 * 1024 * 1024
 
         /**
          * `LocalLibraryReconciler.automaticScanInterval` on iOS. One value, both platforms: a return
