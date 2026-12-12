@@ -90,7 +90,9 @@ import androidx.compose.runtime.SideEffect
 import com.kmworks.kmreader.data.listOrderTokenFor
 import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.data.defaultListOrderOptions
-import com.kmworks.kmreader.data.listOrderSortFields
+import com.kmworks.kmreader.data.listSortFields
+import com.kmworks.kmreader.data.listOptionsFor
+import com.kmworks.kmreader.data.defaultUnorderedListSortField
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.BrowseContentType
@@ -166,6 +168,11 @@ fun CollectionDetailScreen(
     val options by viewModel.options.collectAsState()
     // A standing catalogue choice: restoring it goes through the same setter as the filter panel.
     PersistentBrowseOptions(BrowseOptionsScope.CollectionDetail, options, viewModel::setOptions)
+    // The sort this page can actually show: an unordered collection has no sequence, so a list-order
+    // choice (the scope default, or one an older build stored) reads as title order here and in the
+    // panel. The ViewModel narrows its own copy the same way before it queries; this keeps the first
+    // frame -- chip, panel, drag handles -- in step with it.
+    val pageOptions = listOptionsFor(BrowseContentType.Series, options, displayCollection.ordered)
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<CollectionSelectionMode?>(null) }
     // Drag ordering belongs to member management, and to the list layout: a grid cell has no single
@@ -200,8 +207,14 @@ fun CollectionDetailScreen(
         ) { value, _ -> memberReorder.settle(value) }
         memberReorder.finishSettle()
     }
+    // A drag commits the *visible* order as the manual one, so it is only sound while the view is the
+    // membership order itself: the list's own sequence, ascending. Sorted by a field (or reversed) a
+    // release would write an order the user never arranged -- projectMemberOrder resolves slots against
+    // the untouched membership, which only describes the gesture when the display order is that order.
+    val listOrderSort = pageOptions.sortField == listOrderTokenFor(BrowseContentType.Series) &&
+        pageOptions.sortAscending
     val reordering = selectionMode == CollectionSelectionMode.Members && layout == BrowseLayout.List &&
-        displayCollection.ordered
+        displayCollection.ordered && listOrderSort
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var batchEditOpen by remember { mutableStateOf(false) }
     var batchDeleteOpen by remember { mutableStateOf(false) }
@@ -348,9 +361,16 @@ fun CollectionDetailScreen(
                 )
 
                 CollectionSelectionMode.Members -> Column {
-                    if (!displayCollection.ordered) {
+                    // Two different reasons hide the handles, and they need different instructions:
+                    // turning Ordered on, or getting back to the page's own sequence.
+                    val blockedHint = when {
+                        !displayCollection.ordered -> R.string.lists_reorder_requires_ordered
+                        !listOrderSort -> R.string.lists_reorder_requires_list_order
+                        else -> null
+                    }
+                    if (blockedHint != null) {
                         Text(
-                            text = stringResource(R.string.lists_reorder_requires_ordered),
+                            text = stringResource(blockedHint),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -509,8 +529,8 @@ fun CollectionDetailScreen(
                             selectionMode = selectionMode,
                             canBatch = state.isAdmin && state.hasSession && !offline,
                             canManageMembers = state.canManageMembers,
-                            listOrder = options.sortField == listOrderTokenFor(BrowseContentType.Series),
-                            options = options,
+                            listOrder = pageOptions.sortField == listOrderTokenFor(BrowseContentType.Series),
+                            options = pageOptions,
                             loading = state.loading,
                             layout = layout,
                             onLayoutChange = { setLayout(it) },
@@ -568,8 +588,8 @@ fun CollectionDetailScreen(
                         selectionMode = selectionMode,
                         canBatch = state.isAdmin && state.hasSession && !offline,
                         canManageMembers = state.canManageMembers,
-                        listOrder = options.sortField == listOrderTokenFor(BrowseContentType.Series),
-                        options = options,
+                        listOrder = pageOptions.sortField == listOrderTokenFor(BrowseContentType.Series),
+                        options = pageOptions,
                         loading = state.loading,
                         layout = layout,
                         onLayoutChange = { setLayout(it) },
@@ -671,10 +691,16 @@ fun CollectionDetailScreen(
     }
     if (optionsOpen) {
         BrowseOptionsSheet(
-            initialOptions = options,
-            // Same rule as the read list: an ordered collection offers its own sequence first.
-            // List order is always offered, ordered or not: it is also the page's default sort.
-            sortFields = listOrderSortFields(BrowseContentType.Series),
+            initialOptions = pageOptions,
+            // Its own sequence only when the collection declares one: an unordered collection is
+            // sorted by title (Komga's own contract), and offering 列表顺序 there would sort by the
+            // position members happen to sit in.
+            sortFields = listSortFields(BrowseContentType.Series, displayCollection.ordered),
+            defaultSortField = if (displayCollection.ordered) {
+                listOrderTokenFor(BrowseContentType.Series)
+            } else {
+                defaultUnorderedListSortField(BrowseContentType.Series)
+            },
             onConfirm = { viewModel.setOptions(it) },
             onDismiss = { optionsOpen = false },
             contentType = BrowseContentType.Series,

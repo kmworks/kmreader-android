@@ -94,7 +94,9 @@ import androidx.compose.runtime.SideEffect
 import com.kmworks.kmreader.data.listOrderTokenFor
 import com.kmworks.kmreader.data.sortFieldsFor
 import com.kmworks.kmreader.data.defaultListOrderOptions
-import com.kmworks.kmreader.data.listOrderSortFields
+import com.kmworks.kmreader.data.listSortFields
+import com.kmworks.kmreader.data.listOptionsFor
+import com.kmworks.kmreader.data.defaultUnorderedListSortField
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.data.Book
@@ -210,10 +212,15 @@ fun ReadListDetailScreen(
     }
     val options by viewModel.options.collectAsState()
     PersistentBrowseOptions(BrowseOptionsScope.ReadListDetail, options, viewModel::setOptions)
+    // The sort this page can actually show: an unordered read list has no sequence, so a list-order
+    // choice (the scope default, or one an older build stored) reads as release-date order here and in
+    // the panel. The ViewModel narrows its own copy the same way before it queries; this keeps the
+    // first frame -- chip, panel, drag handles -- in step with it.
+    val pageOptions = listOptionsFor(BrowseContentType.Books, options, displayReadList.ordered)
     var optionsOpen by remember { mutableStateOf(false) }
     var selectionMode by remember { mutableStateOf<ReadListSelectionMode?>(null) }
     // Dragging is only meaningful when the list declares a manual order: an unordered list is sorted
-    // by volume, so a moved row would not stay where the user put it.
+    // by release date (Komga's own contract), so a moved row would not stay where the user put it.
     val density = LocalDensity.current
     val windowInfo = LocalWindowInfo.current
     // The edge is the *screen's* edge, not a container's: that is where the user drags to, and it
@@ -233,8 +240,14 @@ fun ReadListDetailScreen(
         ) { value, _ -> memberReorder.settle(value) }
         memberReorder.finishSettle()
     }
+    // A drag commits the *visible* order as the manual one, so it is only sound while the view is the
+    // membership order itself: the list's own sequence, ascending. Sorted by a field (or reversed) a
+    // release would write an order the user never arranged -- projectMemberOrder resolves slots against
+    // the untouched membership, which only describes the gesture when the display order is that order.
+    val listOrderSort = pageOptions.sortField == listOrderTokenFor(BrowseContentType.Books) &&
+        pageOptions.sortAscending
     val reordering = selectionMode == ReadListSelectionMode.Members && layout == BrowseLayout.List &&
-        displayReadList.ordered
+        displayReadList.ordered && listOrderSort
     var selected by remember { mutableStateOf(setOf<Int>()) }
     var batchEditOpen by remember { mutableStateOf(false) }
     var batchEditLoading by remember { mutableStateOf(false) }
@@ -386,9 +399,16 @@ fun ReadListDetailScreen(
                 )
 
                 ReadListSelectionMode.Members -> Column {
-                    if (!displayReadList.ordered) {
+                    // Two different reasons hide the handles, and they need different instructions:
+                    // turning Ordered on, or getting back to the page's own sequence.
+                    val blockedHint = when {
+                        !displayReadList.ordered -> R.string.lists_reorder_requires_ordered
+                        !listOrderSort -> R.string.lists_reorder_requires_list_order
+                        else -> null
+                    }
+                    if (blockedHint != null) {
                         Text(
-                            text = stringResource(R.string.lists_reorder_requires_ordered),
+                            text = stringResource(blockedHint),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -554,8 +574,8 @@ fun ReadListDetailScreen(
                             selectionMode = selectionMode,
                             canBatch = state.isAdmin && state.hasSession && !offline,
                             canManageMembers = state.canManageMembers,
-                            listOrder = options.sortField == listOrderTokenFor(BrowseContentType.Books),
-                            options = options,
+                            listOrder = pageOptions.sortField == listOrderTokenFor(BrowseContentType.Books),
+                            options = pageOptions,
                             loading = state.loading,
                             layout = layout,
                             onLayoutChange = { setLayout(it) },
@@ -616,8 +636,8 @@ fun ReadListDetailScreen(
                         selectionMode = selectionMode,
                         canBatch = state.isAdmin && state.hasSession && !offline,
                         canManageMembers = state.canManageMembers,
-                        listOrder = options.sortField == listOrderTokenFor(BrowseContentType.Books),
-                        options = options,
+                        listOrder = pageOptions.sortField == listOrderTokenFor(BrowseContentType.Books),
+                        options = pageOptions,
                         loading = state.loading,
                         layout = layout,
                         onLayoutChange = { setLayout(it) },
@@ -658,11 +678,16 @@ fun ReadListDetailScreen(
 
     if (optionsOpen) {
         BrowseOptionsSheet(
-            initialOptions = options,
-            // An ordered list offers its own sequence as a sort field, exactly like relevance on
-            // the search tab; without this the panel normalizes the token back to a field sort.
-            // List order is always offered, ordered or not: it is also the page's default sort.
-            sortFields = listOrderSortFields(BrowseContentType.Books),
+            initialOptions = pageOptions,
+            // Its own sequence only when the read list declares one: an unordered read list is sorted
+            // by release date (Komga's own contract), and offering 列表顺序 there would sort by the
+            // position books happen to sit in.
+            sortFields = listSortFields(BrowseContentType.Books, displayReadList.ordered),
+            defaultSortField = if (displayReadList.ordered) {
+                listOrderTokenFor(BrowseContentType.Books)
+            } else {
+                defaultUnorderedListSortField(BrowseContentType.Books)
+            },
             onConfirm = { viewModel.setOptions(it) },
             onDismiss = { optionsOpen = false },
             contentType = BrowseContentType.Books,

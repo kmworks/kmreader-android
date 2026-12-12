@@ -165,6 +165,60 @@ fun defaultListOrderOptions(contentType: BrowseContentType): BrowseOptions =
     defaultBrowseOptions(contentType).copy(sortField = listOrderTokenFor(contentType))
 
 /**
+ * The field an *unordered* collection/read list sorts by, mirroring Komga: title for series, release
+ * date for books. Komga's detail endpoints return members in their raw `seriesIds` / `bookIds` array
+ * order and its docs state an unordered collection is alphabetical while an unordered read list is by
+ * release date; the iOS app defaults the same way (`CollectionSeriesBrowseOptions` → title,
+ * `ReadListBookBrowseOptions` → release date). Neither list keeps a sequence worth showing, so this is
+ * the field the page falls back to instead of its list order.
+ */
+fun defaultUnorderedListSortField(contentType: BrowseContentType): String = when (contentType) {
+    BrowseContentType.Series -> "metadata.titleSort"
+    BrowseContentType.Books -> "metadata.releaseDate"
+}
+
+/**
+ * Sort vocabulary of a list detail page: its own sequence only when the list declares one, then the
+ * catalogue fields. An unordered list has no sequence to offer -- sorting it by 列表顺序 would order
+ * the members by the position they happen to occupy in the array, which is not a decision anyone made.
+ */
+fun listSortFields(contentType: BrowseContentType, ordered: Boolean): List<String> =
+    if (ordered) listOrderSortFields(contentType) else sortFieldsFor(contentType)
+
+/**
+ * [options] as a list of [ordered] members can express them: a list-order choice on an unordered list
+ * (this page's default, or one an older build stored) becomes that page's own field default, ascending,
+ * since the sequence it names does not exist there. Ordered lists keep every field they can sort by,
+ * sequence included. Mirrors the iOS app, whose unordered lists default to title/release date and never
+ * offer their sequence.
+ */
+fun listOptionsFor(
+    contentType: BrowseContentType,
+    options: BrowseOptions,
+    ordered: Boolean,
+): BrowseOptions {
+    if (ordered || options.sortField != listOrderTokenFor(contentType)) return options
+    return options.copy(sortField = defaultUnorderedListSortField(contentType), sortAscending = true)
+}
+
+/**
+ * [options] after the list's own ordered flag was toggled to [ordered]. Turning it on shows the
+ * sequence the list now declares -- a field sort picked while the list had none is not a choice about
+ * an order that did not exist yet, and the drag handle belongs to that sequence. Turning it off falls
+ * back to the page's field default (see [listOptionsFor]). Mirrors the iOS app, which reloads the
+ * members from the first page on the same toggle.
+ */
+fun listOptionsAfterOrderedChange(
+    contentType: BrowseContentType,
+    options: BrowseOptions,
+    ordered: Boolean,
+): BrowseOptions = if (ordered) {
+    options.copy(sortField = listOrderTokenFor(contentType), sortAscending = true)
+} else {
+    listOptionsFor(contentType, options, ordered = false)
+}
+
+/**
  * A filter panel whose sort and conditions survive leaving and re-entering its page (mirrors the
  * per-context `@AppStorage` browse options of the iOS app: seriesBrowseOptions, bookBrowseOptions,
  * collectionSeriesBrowseOptions, …).
@@ -311,9 +365,20 @@ fun SavedFilter.appliedTo(contentType: BrowseContentType, sortFields: List<Strin
  * Options a filter panel starts from when its reset is pressed: every condition back to default and
  * the sort back to the first entry of the panel's own vocabulary -- relevance on the search tab, the
  * type's default field in the catalogues.
+ *
+ * [defaultSortField] overrides that: a list detail page resets to the sort it is defined by (title /
+ * release date when unordered), not to the first entry of a vocabulary whose order is about
+ * presentation.
  */
-fun resetOptionsFor(contentType: BrowseContentType, sortFields: List<String>): BrowseOptions =
-    defaultBrowseOptions(contentType).copy(sortField = sortFields.firstOrNull() ?: defaultBrowseOptions(contentType).sortField)
+fun resetOptionsFor(
+    contentType: BrowseContentType,
+    sortFields: List<String>,
+    defaultSortField: String? = null,
+): BrowseOptions {
+    val fallback = defaultBrowseOptions(contentType).sortField
+    val field = defaultSortField?.takeIf { it in sortFields } ?: sortFields.firstOrNull() ?: fallback
+    return defaultBrowseOptions(contentType).copy(sortField = field)
+}
 
 /**
  * Whether a sort field has a direction. 随机 of the series list is an unordered shuffle, so the

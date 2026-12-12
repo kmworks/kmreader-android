@@ -5,9 +5,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
 import com.kmworks.kmreader.data.listOrderTokenFor
-import com.kmworks.kmreader.data.sortFieldsFor
+import com.kmworks.kmreader.data.listOptionsAfterOrderedChange
+import com.kmworks.kmreader.data.listOptionsFor
 import com.kmworks.kmreader.data.defaultListOrderOptions
-import com.kmworks.kmreader.data.listOrderSortFields
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.data.ActionRepository
@@ -37,7 +37,6 @@ import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
-import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.ui.components.completionMessage
 import com.kmworks.kmreader.ui.components.failureMessage
@@ -120,6 +119,12 @@ class ReadListDetailViewModel @Inject constructor(
 
     /** On My Device: the read list is derived from ComicInfo, so nothing on this page may edit it. */
     private fun isLocalSession() = sessionManager.activeSession.value is ActiveSession.Local
+
+    /** Whether the book list currently shows the read list's own sequence, ascending. */
+    private fun showingListOrder(): Boolean {
+        val options = _options.value
+        return options.sortField == listOrderTokenFor(BrowseContentType.Books) && options.sortAscending
+    }
 
     private val _readLists = MutableStateFlow<List<ListEntry>?>(null)
     val readLists: StateFlow<List<ListEntry>?> = _readLists.asStateFlow()
@@ -318,7 +323,17 @@ class ReadListDetailViewModel @Inject constructor(
                     _uiState.update { it.copy(loading = false) }
                     return@launch
                 }
-                val books = booksFeed.reload(current, keepPages, newQuery = !sameContent)
+                // An unordered read list has no sequence to show: its books sort by release date, so the
+                // list-order choice this page defaults to (or an older build stored) must not reach the
+                // query. Narrowed here, before the feed runs, so the first page is already the right one
+                // and the panel's vocabulary matches what the page can offer.
+                val chosen = _options.value
+                val narrowed = listOptionsFor(BrowseContentType.Books, chosen, ordered = readList.ordered)
+                val narrowedChanged = narrowed != chosen
+                if (narrowedChanged) _options.value = narrowed
+                // A narrowed sort is a different query over a different order: `newQuery` resets the feed,
+                // so the pages loaded for the old order are dropped instead of being kept under it.
+                val books = booksFeed.reload(current, keepPages, newQuery = !sameContent || narrowedChanged)
                 if (gen != generation) return@launch
                 // The detail DTO is the authoritative ordered membership, not the filtered/paged rows.
                 // Older/projection-style responses without ids fall back to the unpaged member endpoint.
@@ -766,6 +781,13 @@ class ReadListDetailViewModel @Inject constructor(
             com.kmworks.kmreader.core.logging.AppLog.w("Lists", "reorder aborted: cannot manage members")
             return
         }
+        // The gesture's slots describe the membership only while the page shows the membership: a field
+        // sort or a reversed view would commit an order nobody arranged. The toolbar hides the handles in
+        // that case; this is the same rule where the write happens.
+        if (!showingListOrder()) {
+            com.kmworks.kmreader.core.logging.AppLog.w("Lists", "reorder aborted: page is not showing list order")
+            return
+        }
         val full = _uiState.value.bookDtoIds
         // Resolve slots against the untouched membership; see [projectMemberOrder] for why the
         // lookup must not run on the mutable result.
@@ -819,8 +841,22 @@ class ReadListDetailViewModel @Inject constructor(
     fun save(name: String, summary: String, ordered: Boolean, onDone: (Boolean) -> Unit) {
         val dtoId = currentDtoId ?: return onDone(false)
         viewModelScope.launch {
+            val wasOrdered = _uiState.value.ordered
             val ok = listRepository.updateReadList(dtoId, name, summary, ordered)
-            if (ok) _uiState.update { it.copy(name = name, summary = summary, ordered = ordered) }
+            if (ok) {
+                _uiState.update { it.copy(name = name, summary = summary, ordered = ordered) }
+                // `ordered` decides both the sort the page can offer and the order it shows, so a flip
+                // re-reads the books from the first page instead of keeping rows sorted by an order the
+                // page no longer has (the iOS app reloads on the same toggle).
+                if (wasOrdered != ordered) {
+                    _options.value = listOptionsAfterOrderedChange(
+                        BrowseContentType.Books,
+                        _options.value,
+                        ordered,
+                    )
+                    reloadBooks()
+                }
+            }
             onDone(ok)
         }
     }

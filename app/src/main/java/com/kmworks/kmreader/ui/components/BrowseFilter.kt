@@ -632,8 +632,12 @@ fun BrowseOptionsSheet(
     // Smart lists store conditions only, so the embedded panel hides the Sort card (mirrors showsSort: false)
     showsSort: Boolean = true,
     // Sort vocabulary of this panel: the search tab passes relevance in front of the catalogue's
-    // own fields, everything else keeps its type's list.
+    // own fields, everything else keeps its type's list. A collection/read list detail panel passes
+    // the list's own vocabulary, which carries its sequence only when the list declares one.
     sortFields: List<String> = sortFieldsFor(contentType),
+    // Sort Reset lands on: a list detail page resets to the sort it is defined by (title / release
+    // date when unordered, its sequence when ordered), not to the first entry of [sortFields].
+    defaultSortField: String? = null,
     // Scope of metadata suggestion values (mirrors the original MetadataFilterItemSource; fetched per scope when the sheet opens)
     suggestionLibraryIds: List<String>? = null,
     suggestionSeriesStableId: Int? = null,
@@ -763,7 +767,9 @@ fun BrowseOptionsSheet(
                 // the user had picked earlier.
                 AppTextAction(
                     text = stringResource(R.string.common_reset),
-                    onClick = { onOptionsChange(resetOptionsFor(contentType, sortFields)) },
+                    onClick = {
+                        onOptionsChange(resetOptionsFor(contentType, sortFields, defaultSortField))
+                    },
                     destructive = true,
                 )
                 IconButton(onClick = onDismiss) {
