@@ -3,6 +3,7 @@ package com.kmworks.kmreader.ui.settings
 import android.content.Context
 import android.content.Intent
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +60,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -898,18 +900,22 @@ fun AboutScreen(
     }
 }
 
-/** Open source licenses (mirrors OpenSourceLicensesView). */
+/** Open source licenses (mirrors OpenSourceLicensesView and OpenSourceLicenseDetailView). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OpenSourceLicensesScreen(onBack: () -> Unit) {
-    // Placeholder license list; real build generates this from dependencies
-    val licenses = listOf(
-        "Jetpack Compose" to "Apache-2.0",
-        "Material Icons Extended" to "Apache-2.0",
-        "Miuix" to "Apache-2.0",
-        "Kotlin Coroutines" to "Apache-2.0",
-        stringResource(R.string.settings_license_readium) to "BSD-3-Clause",
-    )
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selected = openSourceLicenses.firstOrNull { it.id == selectedId }
+
+    if (selected != null) {
+        BackHandler { selectedId = null }
+        // A detail opened from this page is never the split pane's root: its arrow returns to the list.
+        CompositionLocalProvider(LocalSettingsPane provides false) {
+            OpenSourceLicenseDetail(license = selected, onBack = { selectedId = null })
+        }
+        return
+    }
+
     SystemScaffold(title = stringResource(R.string.settings_licenses), onBack = onBack) { padding ->
         LazyColumn(
             modifier = Modifier
@@ -923,30 +929,68 @@ fun OpenSourceLicensesScreen(onBack: () -> Unit) {
                     title = stringResource(R.string.settings_licenses),
                     footer = stringResource(R.string.settings_licenses_subtitle),
                 ) {
-                    licenses.forEachIndexed { index, (name, license) ->
+                    openSourceLicenses.forEachIndexed { index, license ->
                         if (index > 0) SettingsRowDivider()
-                        Row(
+                        SettingsMenuRow(
+                            title = license.name,
+                            value = license.license,
+                            icon = Icons.Outlined.Description,
+                            onClick = { selectedId = license.id },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** License detail: the identifier and source link above the verbatim notice, as on iOS. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OpenSourceLicenseDetail(license: OpenSourceLicense, onBack: () -> Unit) {
+    SystemScaffold(title = license.name, onBack = onBack) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            item {
+                SettingsSection {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(stringResource(R.string.settings_license), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            license.license,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    SettingsRowDivider()
+                    AboutLinkRow(
+                        title = stringResource(R.string.settings_license_source),
+                        value = license.sourceUrl.removePrefix("https://"),
+                        url = license.sourceUrl,
+                        icon = Icons.Outlined.Code,
+                    )
+                }
+            }
+            item {
+                SettingsSection(title = stringResource(R.string.settings_license_notice)) {
+                    SelectionContainer {
+                        Text(
+                            text = license.notice,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(
-                                Icons.Outlined.Description,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(name, style = MaterialTheme.typography.bodyLarge)
-                                Text(
-                                    license,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
                     }
                 }
             }

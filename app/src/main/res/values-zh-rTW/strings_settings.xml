@@ -210,7 +210,9 @@
     <string name="settings_about_original">KMReader-iOS</string>
     <string name="settings_about_server">kmrs 伺服器</string>
     <string name="settings_about_feedback">問題反饋</string>
-    <string name="settings_license_readium">Readium（EPUB 引擎參考）</string>
+    <string name="settings_license">授權條款</string>
+    <string name="settings_license_source">原始碼</string>
+    <string name="settings_license_notice">授權宣告</string>
 
     <!-- Update check -->
     <string name="settings_updates_title">更新</string>

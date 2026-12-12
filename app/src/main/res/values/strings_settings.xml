@@ -210,7 +210,9 @@
     <string name="settings_about_original">KMReader-iOS</string>
     <string name="settings_about_server">kmrs Server</string>
     <string name="settings_about_feedback">Feedback</string>
-    <string name="settings_license_readium">Readium (EPUB engine reference)</string>
+    <string name="settings_license">License</string>
+    <string name="settings_license_source">Source Code</string>
+    <string name="settings_license_notice">Notice</string>
 
     <!-- Update check -->
     <string name="settings_updates_title">Updates</string>
