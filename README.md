@@ -27,9 +27,14 @@ navigation model, translated to Android containers only.
   wide-page splitting and solo cover pages; double-tap and pinch zoom with pan; configurable tap zones
   and long-press action; page transitions, page shadow, progress bar, and chrome gradient; border
   cropping; preload profiles; per-book preferences; keep-screen-awake.
+- **Waifu2x page upscaling** on Vulkan-capable devices: 2x page enhancement through ncnn, with an
+  automatic trigger based on how much the screen enlarges a page, denoise levels, FP16/FP32
+  precision, configurable preload-ahead, and an enhancement cache; available from reader defaults
+  and the reader settings sheet.
 - **EPUB reader** on the WebView + ReadiumCSS path: theme presets, typography (font size, weight,
   line height, margins, columns), publisher styles, flow style, page-turn animation, nested table of
-  contents, and importable custom fonts.
+  contents, importable custom fonts, and bookmarks that sync with kmrs v0.27.6+ while Komga and
+  Local Mode keep them on device.
 - **PDF reading** through the DIVINA reader: a PDF book is treated as one page per sheet, so
   paging, zoom, reading direction and the end-page flow all work exactly as they do for an archive,
   both online and from a downloaded `book.pdf` rasterized on demand.
@@ -76,10 +81,11 @@ an instance, not a second app.
   Create, rename, delete, add and remove members, and reorder by dragging in member-management mode
   (list layout, with the list's Ordered flag on). A rescan merges the file's declaration with your
   edits instead of reverting them, and library scope, pins and filter presets are remembered per
-  instance.
+  instance. Book, series and one-shot metadata can also be edited on device: the override lives in
+  the local catalog and outranks the file on rescan, while the original file is never modified.
 - **Not available locally**, because they need a server: downloads and share links, komf/tracker
-  integrations, smart lists, metadata editing and SSE-driven updates. Their entries are hidden rather
-  than shown as controls that can only fail.
+  integrations, smart lists and SSE-driven updates. Their entries are hidden rather than shown as
+  controls that can only fail.
 - **Storage**: durable rows live in `kmreader_local.db` (explicit migrations, never a destructive
   fallback), managed originals under `filesDir/local-library`, and everything derived — pages,
   covers, materialized copies — under `noBackupFilesDir` or the cache, so a cache wipe costs a
@@ -133,15 +139,14 @@ intentionally out of scope (see [Platform differences](#platform-differences)).
 Phones and tablets in one build: bottom navigation on phones, a floating capsule navigation bar on
 tablets (≥840dp), and the wide detail layout from the Apple app at ≥960dp with a golden-ratio info
 rail of `max(38.2%, 340dp)`. UI is monochrome Material 3 — no brand color, no gradients, no
-invented variants. List and collection covers are always the server-generated thumbnails.
+invented variants. On a Komga server, list and collection covers are the server-generated thumbnails.
 
-The UI ships in English and Simplified Chinese.
+The UI ships in English, Simplified Chinese, and Traditional Chinese.
 
-## Design reference
+## Screen map
 
-[`docs/preview.html`](docs/preview.html) is a self-contained static mock of the full design —
-every screen, phone and tablet, no build required. It documents the intended layout and states;
-the Compose implementation is the source of truth once a screen ships.
+The Compose sources under `app/src/main/java/com/kmworks/kmreader/ui/` are the source of truth for
+the shipped layout and states; the table maps each feature area to its screens.
 
 | Area | Screen |
 | --- | --- |
@@ -149,7 +154,7 @@ the Compose implementation is the source of truth once a screen ships.
 | `ui/library`, `ui/browse` | Library browse, filters, search |
 | `ui/lists` | Collections, read lists, smart lists, detail and edit sheets |
 | `ui/detail` | Series, book, one-shot detail; edit and komf sheets |
-| `ui/reader` | DIVINA and EPUB readers; settings; custom fonts |
+| `ui/reader` | DIVINA and EPUB readers, waifu2x upscaling, settings, custom fonts |
 | `ui/offline` | Download management |
 | `ui/tracker`, `ui/stats` | Tracker accounts and reading stats |
 | `ui/settings` | All settings sub-pages, servers, logs, about, licenses |
@@ -159,7 +164,8 @@ the Compose implementation is the source of truth once a screen ships.
 Deliberately not implemented, mirroring the scoping of the Apple app to Android:
 
 - Panel-split reading mode (CoreML shot detection) — not implemented.
-- AI upscaling and manga translation overlays — not implemented.
+- Manga translation overlays — not implemented; waifu2x page upscaling is implemented in the
+  DIVINA reader.
 - EPUB CoreText layout engine — EPUB always uses the WebView + ReadiumCSS path.
 - Page-curl transition — only slide/cover/scroll transitions are offered.
 - iOS accessory bar and iOS-only integrations (widgets, Live Activities, Spotlight, Live Text).
@@ -227,7 +233,7 @@ app/
               settings, SSE, stats, logging
   data/       UI navigation and page models
   ui/         Compose screens, per feature area; ui/components for shared UI
-docs/         Static design reference
+  cpp/        ncnn/waifu2x JNI bridge for page upscaling
 ```
 
 ## Compatibility
@@ -237,8 +243,9 @@ docs/         Static design reference
   snapshot declares required but the server does not send (for example
   `notableEntities`, added in Komga 1.29) reads as an empty value instead of
   failing the whole page, matching the optional properties of the Apple app.
-- Enhanced features (trackers, smart-list editing, reading stats, client settings sync) require a
-  [kmrs](https://github.com/kmworks/kmrs) server or a server with the corresponding integration.
+- Enhanced features (trackers, smart-list editing, reading stats, client settings sync, EPUB
+  bookmark sync) require a [kmrs](https://github.com/kmworks/kmrs) server or a server with the
+  corresponding integration; EPUB bookmark sync needs kmrs v0.27.6+.
 
 ## Community
 
@@ -247,9 +254,8 @@ docs/         Static design reference
 ## Acknowledgements
 
 KMReader for Android is built on Jetpack Compose and Material 3, Coil, OkHttp, Retrofit,
-kotlinx.serialization/coroutines, Room, DataStore, WorkManager, Hilt, and libarchive (RAR/CBR
-decoding). EPUB rendering follows
-the Readium CSS approach; PDFs use the AndroidX PDF viewer and its bundled PDFium by default and can
-instead be read through the DIVINA comic reader, whose downloaded PDFs are rasterized with the
-platform `PdfRenderer`.
+kotlinx.serialization/coroutines, Room, DataStore, WorkManager, Hilt, libarchive (RAR/CBR
+decoding) and ncnn (waifu2x page upscaling). EPUB rendering follows the Readium CSS approach;
+PDFs are read page-by-page through the DIVINA comic reader, with downloaded PDFs rasterized on
+demand using the platform `PdfRenderer`.
 The in-app licenses screen shows the license of each bundled component.

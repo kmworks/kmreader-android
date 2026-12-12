@@ -290,6 +290,7 @@ post-generation fixes in `core/api/build.gradle.kts`.
 ## Deliberately out of scope
 
 Do not "helpfully" add these; they mirror the Apple app's scoping decisions: panel-split reading,
-AI upscaling/translation overlays, a CoreText EPUB engine, page-curl transitions, offline
-*browsing* of the server library (downloads themselves are kept). Tracker/komf/stats features are
-capability-gated at runtime — absent, not broken, on plain Komga.
+manga translation overlays, a CoreText EPUB engine, page-curl transitions, offline *browsing* of the
+server library (downloads themselves are kept). Waifu2x page upscaling is implemented in the DIVINA
+reader, so it is not out of scope. Tracker/komf/stats features are capability-gated at runtime —
+absent, not broken, on plain Komga.
