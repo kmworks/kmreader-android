@@ -23,6 +23,9 @@ import androidx.room.RoomDatabase
  * version 4 makes those lists editable: a list row records whether the file or the user owns it
  * (`origin`, `deleted`) and a member row whether the user added or removed it. The defaults describe
  * v3 rows exactly — everything was derived from a file — so the migration only adds columns.
+ *
+ * version 6 persists a comic EPUB's page list (`local_books.comicPagesJson`). It is null for every
+ * pre-v6 row, which is exactly the "not analysed yet" state the one-time Divina backfill looks for.
  */
 @Database(
     entities = [
@@ -41,7 +44,7 @@ import androidx.room.RoomDatabase
         LocalReadListEntity::class,
         LocalReadListBookEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class LocalLibraryDatabase : RoomDatabase() {

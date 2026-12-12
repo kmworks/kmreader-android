@@ -93,6 +93,12 @@ data class LocalBookEntity(
     val mediaStatus: String = "UNKNOWN",
     /** null = not analysed yet; false must not be treated as "analysed and incompatible". */
     val epubDivinaCompatible: Boolean? = null,
+    /**
+     * A comic EPUB's page list (`[{"href":"OEBPS/images/1.jpg","mediaType":"image/jpeg"}]`).
+     * null = not analysed yet; `"[]"` = analysed and not a comic. Persisted so the reader and the
+     * routing flag come from one detection pass (iOS stores `book.pages`, Komga stores `media.pages`).
+     */
+    val comicPagesJson: String? = null,
     val createdAtMs: Long,
     val lastModifiedAtMs: Long,
     val metadataJson: String = "{}",

@@ -124,6 +124,19 @@ private val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+/**
+ * v5 -> v6: a comic EPUB keeps its detected page list.
+ *
+ * Every existing EPUB row gets `NULL`, the "not analysed" sentinel, so the one-time backfill
+ * re-reads exactly the files imported before this detection existed and writes `"[]"` for the ones
+ * that are not comics. Nothing else on the row changes.
+ */
+private val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_books ADD COLUMN comicPagesJson TEXT")
+    }
+}
+
 @Module
 @InstallIn(SingletonComponent::class)
 object LocalDatabaseModule {
@@ -134,7 +147,7 @@ object LocalDatabaseModule {
         Room.databaseBuilder(context, LocalLibraryDatabase::class.java, "kmreader_local.db")
             // Deliberately no destructive fallback: a missing migration must fail loudly instead of
             // erasing the user's books, progress and bookmarks.
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
             .build()
 
     @Provides

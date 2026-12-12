@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.local.catalog.LocalListMerge
 import com.kmworks.kmreader.core.local.catalog.LocalLists
+import com.kmworks.kmreader.core.local.content.LocalComicPages
+import com.kmworks.kmreader.core.local.content.LocalEpub
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
@@ -701,8 +703,16 @@ class LocalLibraryReconciler @Inject constructor(
     /**
      * Re-read a book's file and refresh its catalog metadata and page count. A user's edit still
      * wins: an edited row keeps its metadata, only the file-derived facts are refreshed.
+     *
+     * [comicPages] is the file's comic-EPUB page list, or null for a format the heuristic does not
+     * apply to; passing an empty list is the explicit "analysed, not a comic" answer.
      */
-    suspend fun refreshBookMetadata(bookId: String, metadata: LocalBookMetadata, pageCount: Int): Boolean = exclusive {
+    suspend fun refreshBookMetadata(
+        bookId: String,
+        metadata: LocalBookMetadata,
+        pageCount: Int,
+        comicPages: List<LocalEpub.ComicPage>? = null,
+    ): Boolean = exclusive {
         val book = catalog.book(bookId) ?: return@exclusive false
         val effective = if (book.metadataEdited) LocalMetadataCodec.decode(book.metadataJson) else metadata
         catalog.transaction {
@@ -711,12 +721,29 @@ class LocalLibraryReconciler @Inject constructor(
                     pageCount = if (pageCount > 0) pageCount else book.pageCount,
                     title = effective.title.ifBlank { effective.seriesTitle }.ifBlank { book.title },
                     metadataJson = LocalMetadataCodec.encode(effective),
+                    epubDivinaCompatible = comicPages?.isNotEmpty() ?: book.epubDivinaCompatible,
+                    comicPagesJson = comicPages?.let { LocalComicPages.encode(it) } ?: book.comicPagesJson,
                     lastModifiedAtMs = System.currentTimeMillis(),
                 ),
             )
             catalog.deleteBookMetadata(bookId)
             catalog.upsertMetadata(metadataIndexFor(bookId, effective))
         }
+        true
+    }
+
+    /**
+     * Persist one book's comic-EPUB page list for the one-time backfill. An empty list is the
+     * explicit "analysed and not a comic" answer, which also turns the routing flag off.
+     */
+    suspend fun updateComicAnalysis(bookId: String, pages: List<LocalEpub.ComicPage>): Boolean = exclusive {
+        val book = catalog.book(bookId) ?: return@exclusive false
+        catalog.upsertBook(
+            book.copy(
+                epubDivinaCompatible = pages.isNotEmpty(),
+                comicPagesJson = LocalComicPages.encode(pages),
+            ),
+        )
         true
     }
 

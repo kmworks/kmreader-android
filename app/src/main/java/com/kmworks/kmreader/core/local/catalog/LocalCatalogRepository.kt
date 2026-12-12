@@ -67,6 +67,7 @@ class LocalCatalogRepository @Inject constructor(
     private val pages: LocalPageProvider,
     private val reconciler: LocalLibraryReconciler,
     private val metadataCache: LocalMetadataCache,
+    private val comicBackfill: LocalComicBackfill,
     @ApplicationContext private val context: Context,
 ) {
 
@@ -86,6 +87,9 @@ class LocalCatalogRepository @Inject constructor(
      * of a hidden second shelf.
      */
     suspend fun libraries(): List<LibraryDto> = withContext(Dispatchers.IO) {
+        // A shelf load is the first place every session reaches: use it to drain the one-time EPUB
+        // comic re-analysis, so pre-existing books route correctly without a manual rescan.
+        comicBackfill.schedule()
         // The managed shelf is always listed, even before the first import writes its source row:
         // it is where 导入 puts books. Returning only the rows that exist made the shelf vanish the
         // moment a linked folder was added, and the imported books became unreachable — they live in
@@ -360,7 +364,10 @@ class LocalCatalogRepository @Inject constructor(
             epub?.toLocalMetadata() ?: ComicInfoParser.parse(file, mediaType) ?: LocalBookMetadata()
         }
         val pageCount = pageCountOf(file, mediaType).takeIf { it > 0 } ?: book.pageCount
-        val ok = reconciler.refreshBookMetadata(bookId, metadata, pageCount)
+        // A refresh is also the moment the file may have been replaced: re-run the comic heuristic
+        // so the routing flag and the persisted page list cannot lag behind the bytes.
+        val comicPages = if (LocalBookFormat.isEpub(mediaType)) LocalEpub.comicPages(file) else null
+        val ok = reconciler.refreshBookMetadata(bookId, metadata, pageCount, comicPages)
         if (ok) {
             // The cover is derived, so a metadata refresh is also a cover refresh: drop it and rebuild.
             pages.deleteDerived(bookId)

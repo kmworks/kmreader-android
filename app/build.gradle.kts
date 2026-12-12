@@ -209,6 +209,9 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    // A real XmlPullParser on the JVM: the platform one is an Android stub, and `LocalEpub` parses
+    // the OPF package document in its comic-detection tests.
+    testImplementation(libs.xpp3)
     // JVM org.json for unit tests that exercise org.json.JSONObject based models (EpubOverlayPreferences)
     testImplementation("org.json:json:20250517")
     androidTestImplementation(libs.androidx.test.ext.junit)

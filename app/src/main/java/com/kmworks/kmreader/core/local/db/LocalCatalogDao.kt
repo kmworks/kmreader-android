@@ -57,6 +57,13 @@ abstract class LocalCatalogDao {
     @Query("SELECT * FROM local_books ORDER BY numberSort, title")
     abstract suspend fun allBooks(): List<LocalBookEntity>
 
+    /**
+     * EPUB rows that have never had the comic heuristic run (`comicPagesJson IS NULL`). The one-time
+     * backfill drains this set and writes `"[]"` for non-comics, so it terminates.
+     */
+    @Query("SELECT * FROM local_books WHERE mediaType = :mediaType AND comicPagesJson IS NULL")
+    abstract suspend fun booksNeedingComicPages(mediaType: String): List<LocalBookEntity>
+
     @Query("SELECT COUNT(*) FROM local_books")
     abstract suspend fun bookCount(): Int
 

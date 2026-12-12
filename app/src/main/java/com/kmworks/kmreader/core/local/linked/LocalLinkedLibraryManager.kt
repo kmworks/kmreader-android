@@ -12,6 +12,7 @@ import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.ContentChangeKind
 import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
+import com.kmworks.kmreader.core.local.content.LocalComicPages
 import com.kmworks.kmreader.core.local.content.LocalEpub
 import com.kmworks.kmreader.core.local.content.LocalPageProvider
 import com.kmworks.kmreader.core.local.content.NaturalOrder
@@ -541,6 +542,7 @@ class LocalLinkedLibraryManager @Inject constructor(
             oneshot = resolvedSeries.isBlank(),
             mediaStatus = "READY",
             epubDivinaCompatible = analysis.epubDivinaCompatible,
+            comicPagesJson = analysis.comicPages?.let { LocalComicPages.encode(it) },
             createdAtMs = entry.lastModifiedMs.takeIf { it > 0 } ?: now,
             lastModifiedAtMs = entry.lastModifiedMs.takeIf { it > 0 } ?: now,
             // `copy`, not a fresh row: every field a file declared survives, the ComicInfo list
@@ -605,6 +607,8 @@ class LocalLinkedLibraryManager @Inject constructor(
         val seriesTitle: String,
         val number: String,
         val epubDivinaCompatible: Boolean?,
+        /** A comic EPUB's page list; null for every non-EPUB format. */
+        val comicPages: List<LocalEpub.ComicPage>? = null,
     )
 
     private suspend fun analyze(uri: Uri, mediaType: String, bookId: String): Analysis? {
@@ -642,7 +646,7 @@ class LocalLinkedLibraryManager @Inject constructor(
                 return null
             }
             if (pkg.pageCount <= 0) return null
-            val comic = LocalEpub.comicPageHrefs(staged)
+            val comic = LocalEpub.comicPages(staged)
             Analysis(
                 hash = hash,
                 pageCount = pkg.pageCount,
@@ -659,6 +663,7 @@ class LocalLinkedLibraryManager @Inject constructor(
                 seriesTitle = pkg.seriesTitle,
                 number = pkg.seriesNumber,
                 epubDivinaCompatible = comic.isNotEmpty(),
+                comicPages = comic,
             )
         } finally {
             stagingDirectory.deleteRecursively()
