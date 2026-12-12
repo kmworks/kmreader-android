@@ -213,7 +213,7 @@ dependencies {
     // the OPF package document in its comic-detection tests.
     testImplementation(libs.xpp3)
     // JVM org.json for unit tests that exercise org.json.JSONObject based models (EpubOverlayPreferences)
-    testImplementation("org.json:json:20250517")
+    testImplementation("org.json:json:20260814")
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }
