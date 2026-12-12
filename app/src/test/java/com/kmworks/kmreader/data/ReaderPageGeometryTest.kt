@@ -101,9 +101,9 @@ class ReaderPageGeometryTest {
             ReaderViewItem.End
         // The old cell 0 was Dual(1,2); after the measurement it becomes Single(1), still index 0.
         assertEquals(0, ReaderViewItemAnchor.indexOf(after, before[0]))
-        // The old cell 1 was Dual(3,4) and stops pairing: re-anchor on its last page (4), the page
-        // the capsule and the progress report call current, so the reader lands one cell later.
-        assertEquals(3, ReaderViewItemAnchor.indexOf(after, before[1]))
+        // The old cell 1 was Dual(3,4); the new cell 2 is the one holding page 3. (The reader passes
+        // the page it is showing first; this fallback starts from the old cell's first page.)
+        assertEquals(2, ReaderViewItemAnchor.indexOf(after, before[1]))
         assertEquals(after.lastIndex, ReaderViewItemAnchor.indexOf(after, ReaderViewItem.End))
     }
 
