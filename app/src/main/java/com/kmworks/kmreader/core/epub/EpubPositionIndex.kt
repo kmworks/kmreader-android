@@ -45,6 +45,40 @@ fun buildEpubPositionIndex(positions: EpubPositionsDto): EpubPositionIndex {
 }
 
 /**
+ * Snaps to the first position at or after [fraction], or the chapter's last position when the
+ * reader has moved past it. Forward snapping avoids moving a resumed read backwards; the final
+ * fallback is required because Komga rejects any fraction beyond the last published position.
+ */
+fun snapEpubChapterFraction(index: EpubPositionIndex?, href: String, fraction: Float): Float {
+    val clamped = fraction.coerceIn(0f, 1f)
+    val progressions = index?.progressionsByHref?.get(EpubHref.normalize(href)).orEmpty()
+    if (progressions.isEmpty()) return clamped
+    return progressions.firstOrNull { it >= clamped } ?: progressions.last()
+}
+
+/**
+ * Returns the upload copy of a progression without mutating the locally persisted locator. This
+ * function is deliberately usable during offline-queue replay: an index fetched after reconnecting
+ * can repair a raw locator queued before the reader had loaded its positions.
+ */
+fun snapEpubProgressionForUpload(
+    progression: EpubProgressionDto,
+    index: EpubPositionIndex?,
+): EpubProgressionDto {
+    val locations = progression.locator.locations ?: return progression
+    val snapped = locations.progression?.let {
+        snapEpubChapterFraction(index, progression.locator.href, it)
+    }
+    val total = locations.totalProgression?.coerceIn(0f, 1f)
+    if (snapped == locations.progression && total == locations.totalProgression) return progression
+    return progression.copy(
+        locator = progression.locator.copy(
+            locations = locations.copy(progression = snapped, totalProgression = total),
+        ),
+    )
+}
+
+/**
  * Cache identity of a positions list: the chapter hrefs the server paginated, plus the book's page
  * count. A re-imported book (different spine, different file) changes it, so a stale cache cannot
  * survive a layout change; anything that keeps the spine identical also keeps the positions valid.

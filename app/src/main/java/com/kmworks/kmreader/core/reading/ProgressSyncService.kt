@@ -144,7 +144,9 @@ class ProgressSyncService @Inject constructor(
                 if (progression == null) {
                     RemoteWriteResult.Rejected(400)
                 } else {
-                    epubRepository.reportProgressionResult(bookDtoId, progression)
+                    // Replay through the upload-only boundary: reportProgressionResult would replace
+                    // the pending value, making the acknowledgement/discard below miss its target.
+                    epubRepository.uploadProgression(bookDtoId, progression)
                 }
             }
             ProgressIntent.PAGE -> clients.books.markBookReadProgress(
