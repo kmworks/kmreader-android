@@ -177,6 +177,7 @@ class OfflineProgressResolverTest {
                     mirror = ProgressMirror(page = 8, lastModifiedIso = "2026-12-12T10:00:00Z"),
                     pending = PendingProgress(
                         intent = ProgressIntent.EPUB,
+                        completed = true,
                         createdAtMs = 42L,
                         progressionJson = """{"locator":{"href":"Text/ch1.xhtml"}}""",
                     ),
@@ -196,5 +197,6 @@ class OfflineProgressResolverTest {
             ProgressIntent.EPUB,
             decoded.books.getValue("server-book").pending?.intent,
         )
+        assertTrue(decoded.books.getValue("server-book").pending?.completed == true)
     }
 }

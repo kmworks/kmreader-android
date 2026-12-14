@@ -9,9 +9,12 @@ import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.core.reading.PendingProgress
 import com.kmworks.kmreader.core.reading.ProgressIntent
 import com.kmworks.kmreader.core.reading.ProgressMirror
+import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -183,6 +186,26 @@ interface EpubApi {
 }
 
 /**
+ * Komga requires a progression's modified value to be strictly newer than the stored one. The
+ * device clock can repeat within its precision (or move backwards), so monotonicity cannot be
+ * delegated to Instant.now(). A millisecond step also survives servers that persist millisecond
+ * timestamps rather than the full Instant precision.
+ */
+internal class EpubModifiedClock(private val now: () -> Instant = Instant::now) {
+    private var previous: Instant? = null
+
+    @Synchronized
+    fun next(): String {
+        val current = now()
+        val next = previous?.let { last ->
+            if (current.isAfter(last)) current else last.plusMillis(1)
+        } ?: current
+        previous = next
+        return next.toString()
+    }
+}
+
+/**
  * EPUB WebPub data channel (mirrors BookService WebPub endpoints + EpubResourceSchemeHandler resource streams).
  * Resource URL template: {baseUrl}/api/v1/books/{bookId}/resource?{href} (href joined verbatim; Komga parses the whole string).
  */
@@ -202,6 +225,9 @@ class EpubRepository @Inject constructor(
     private val api: EpubApi?
         get() = sessionManager.clients.value
             ?.let { LocalApiFactory.create(it, EpubApi::class.java) }
+
+    private val modifiedClock = EpubModifiedClock()
+    private val uploadMutex = Mutex()
 
     val baseUrl: String?
         get() = sessionManager.clients.value?.baseUrl
@@ -263,20 +289,21 @@ class EpubRepository @Inject constructor(
         deviceId: String,
         deviceName: String,
         completed: Boolean = false,
+        positionIndex: EpubPositionIndex? = null,
     ): Boolean {
         val progression = EpubProgressionDto(
-            modified = java.time.Instant.now().toString(),
+            modified = modifiedClock.next(),
             device = EpubDeviceDto(id = deviceId, name = deviceName),
             locator = EpubLocatorDto(
                 href = href,
                 type = "text/html",
                 locations = EpubLocatorLocationsDto(
-                    progression = chapterFraction,
-                    totalProgression = totalProgression,
+                    progression = chapterFraction.coerceIn(0f, 1f),
+                    totalProgression = if (completed) 1f else totalProgression.coerceIn(0f, 1f),
                 ),
             ),
         )
-        val result = reportProgressionResult(bookDtoId, progression)
+        val result = reportProgressionResult(bookDtoId, progression, completed, positionIndex)
         if (result is RemoteWriteResult.Accepted) return true
         // Offline (or retryable) writes are queued before the request. Telling the reader "failed"
         // for those would suppress its session gate and its final progress announcement, even
@@ -286,12 +313,14 @@ class EpubRepository @Inject constructor(
     }
 
     /**
-     * Optimistic progression write: the locator is durable before the request, so an offline report
-     * survives and the sync service can replay exactly what the reader showed.
+     * Optimistic progression write: the reader's locator is durable before the request, including
+     * its completed flag. Only the outgoing copy is snapped; local resume keeps what was displayed.
      */
     suspend fun reportProgressionResult(
         bookDtoId: String,
         progression: EpubProgressionDto,
+        completed: Boolean = false,
+        positionIndex: EpubPositionIndex? = null,
     ): RemoteWriteResult = withContext(Dispatchers.IO) {
         if (LocalIds.isBook(bookDtoId)) {
             val ok = localContent.saveProgression(
@@ -299,7 +328,8 @@ class EpubRepository @Inject constructor(
                 href = progression.locator.href,
                 chapterFraction = progression.locator.locations?.progression ?: 0f,
                 totalProgression = progression.locator.locations?.totalProgression ?: 0f,
-                completed = (progression.locator.locations?.totalProgression ?: 0f) >= 0.999f,
+                completed = completed ||
+                    (progression.locator.locations?.totalProgression ?: 0f) >= 0.999f,
             )
             return@withContext if (ok) RemoteWriteResult.Accepted else RemoteWriteResult.Unavailable
         }
@@ -307,16 +337,39 @@ class EpubRepository @Inject constructor(
             ?: return@withContext RemoteWriteResult.Unavailable
         val pending = PendingProgress(
             intent = ProgressIntent.EPUB,
+            completed = completed,
             createdAtMs = System.currentTimeMillis(),
             progressionJson = json.encodeToString(progression),
         )
         progressStore.queue(namespace, bookDtoId, pending)
-        val result = api?.updateProgression(bookDtoId, progression)?.awaitRemoteWrite()
-            ?: RemoteWriteResult.Unavailable
+        val result = uploadProgression(bookDtoId, progression, positionIndex)
         if (result is RemoteWriteResult.Accepted) {
             progressStore.acknowledge(namespace, bookDtoId, pending)
         }
         result
+    }
+
+    /**
+     * The single server-write boundary for live reports and durable-queue replay. In particular,
+     * replay must not call reportProgressionResult: replacing the queued value would prevent the
+     * sync service's acknowledgement or rejection from matching the pending intent it drained.
+     */
+    internal suspend fun uploadProgression(
+        bookDtoId: String,
+        progression: EpubProgressionDto,
+        positionIndex: EpubPositionIndex? = null,
+    ): RemoteWriteResult = withContext(Dispatchers.IO) {
+        uploadMutex.withLock {
+            // A reader normally supplies its compact index. A replay (or an early flush before the
+            // reader's async load finishes) fetches it now instead of sending a known-risky raw
+            // chapter fraction. Failure retains the clamped fallback, matching the iOS behavior.
+            val index = positionIndex ?: progression.locator.locations?.progression?.let {
+                positions(bookDtoId)?.let(::buildEpubPositionIndex)
+            }
+            val upload = snapEpubProgressionForUpload(progression, index)
+            api?.updateProgression(bookDtoId, upload)?.awaitRemoteWrite()
+                ?: RemoteWriteResult.Unavailable
+        }
     }
 
     /** Full server bookmark list; any failure leaves the caller's local cache untouched. */

@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.core.epub
 
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -98,4 +99,86 @@ class EpubPositionIndexTest {
         assertNotEquals(key, epubPositionIndexKey(chapters + chapter(2, "extra.xhtml"), 120))
         assertTrue(key.length == 24)
     }
+
+    @Test
+    fun `upload snapping accepts single-position chapters and chapter ends without changing local state`() {
+        val shortChapter = buildEpubPositionIndex(
+            positions("Text/short.xhtml" to 0.0f, total = 1),
+        )
+        val localShort = progression("Text/short.xhtml", 0.5f, 0.5f)
+        val uploadedShort = snapEpubProgressionForUpload(localShort, shortChapter)
+
+        assertEquals(0.0f, uploadedShort.locator.locations?.progression)
+        assertEquals(0.5f, localShort.locator.locations?.progression)
+
+        val multiPosition = buildEpubPositionIndex(
+            positions(
+                "Text/ch1.xhtml" to 0.0f,
+                "Text/ch1.xhtml" to 0.4f,
+                "Text/ch1.xhtml" to 0.9f,
+                total = 3,
+            ),
+        )
+        val uploadedEnd = snapEpubProgressionForUpload(
+            progression("Text/ch1.xhtml", 1.0f, 1.0f),
+            multiPosition,
+        )
+
+        assertEquals(0.9f, uploadedEnd.locator.locations?.progression)
+        assertEquals(uploadedEnd, snapEpubProgressionForUpload(uploadedEnd, multiPosition))
+    }
+
+    @Test
+    fun `upload snapping normalizes hrefs and clamps both fractions`() {
+        val index = buildEpubPositionIndex(
+            positions(
+                "https://example.test/api/v1/books/book/resource/OEBPS/Text/ch1.xhtml#p1" to 0.0f,
+                "https://example.test/api/v1/books/book/resource/OEBPS/Text/ch1.xhtml#p2" to 0.8f,
+                total = 2,
+            ),
+        )
+
+        val uploaded = snapEpubProgressionForUpload(
+            progression("./OEBPS/Text/ch1.xhtml", 1.2f, -0.2f),
+            index,
+        )
+
+        assertEquals(0.8f, uploaded.locator.locations?.progression)
+        assertEquals(0.0f, uploaded.locator.locations?.totalProgression)
+    }
+
+    @Test
+    fun `upload without positions retains a clamped fallback`() {
+        val uploaded = snapEpubProgressionForUpload(
+            progression("Text/ch1.xhtml", 1.4f, 1.8f),
+            index = null,
+        )
+
+        assertEquals(1.0f, uploaded.locator.locations?.progression)
+        assertEquals(1.0f, uploaded.locator.locations?.totalProgression)
+    }
+
+    @Test
+    fun `modified clock strictly increases for repeated and backwards device clock readings`() {
+        var now = Instant.parse("2026-12-14T12:00:00.123Z")
+        val clock = EpubModifiedClock { now }
+
+        val first = clock.next()
+        val second = clock.next()
+        now = Instant.parse("2026-12-14T11:59:59.100Z")
+        val afterRollback = clock.next()
+
+        assertEquals("2026-12-14T12:00:00.123Z", first)
+        assertEquals("2026-12-14T12:00:00.124Z", second)
+        assertEquals("2026-12-14T12:00:00.125Z", afterRollback)
+    }
+
+    private fun progression(href: String, chapter: Float, total: Float) = EpubProgressionDto(
+        modified = "2026-12-14T12:00:00.123Z",
+        locator = EpubLocatorDto(
+            href = href,
+            type = "application/xhtml+xml",
+            locations = EpubLocatorLocationsDto(progression = chapter, totalProgression = total),
+        ),
+    )
 }

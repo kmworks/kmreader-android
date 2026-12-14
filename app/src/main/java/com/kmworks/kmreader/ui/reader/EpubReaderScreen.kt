@@ -165,6 +165,7 @@ import com.kmworks.kmreader.core.epub.epubPageCountKey
 import com.kmworks.kmreader.core.epub.epubPositionIndexKey
 import com.kmworks.kmreader.core.epub.resolveEpubBookPages
 import com.kmworks.kmreader.core.epub.resolveEpubChapterTitles
+import com.kmworks.kmreader.core.epub.snapEpubChapterFraction
 import com.kmworks.kmreader.core.reader.EpubBookmark
 import com.kmworks.kmreader.core.reader.EpubBookmarkRepository
 import com.kmworks.kmreader.core.reader.EpubBookmarkSse
@@ -1213,9 +1214,9 @@ class EpubReaderViewModel @Inject constructor(
         val dtoId = bookDtoId ?: return
         val chapter = state.chapters.getOrNull(state.currentChapterIndex) ?: return
         val fraction = currentChapterFraction
-        // Report the snapped position and the percentage OF THAT position: the server stores both halves
-        // in one locator, so deriving the percentage from the unsnapped fraction left a locator whose
-        // progression and totalProgression disagreed with each other.
+        // Derive the percentage from the position that will be uploaded, but persist the raw
+        // fraction for local resume. The repository repeats this snap on the outgoing copy, including
+        // during replay, so the two locators stay consistent without moving the device position.
         val snapped = snapToPosition(chapter.href, fraction)
         val total = totalFor(state.chapters, state.currentChapterIndex, snapped)
         // Completed = last chapter scrolled to its end (approximates the original reachedLastPage:
@@ -1227,11 +1228,12 @@ class EpubReaderViewModel @Inject constructor(
             val ok = epubRepository.reportProgression(
                 bookDtoId = dtoId,
                 href = chapter.href,
-                chapterFraction = snapped,
+                chapterFraction = fraction,
                 totalProgression = total,
                 deviceId = deviceId,
                 deviceName = deviceName,
                 completed = completed,
+                positionIndex = positionIndex,
             )
             if (ok) {
                 hasRecorded = true
@@ -1261,23 +1263,9 @@ class EpubReaderViewModel @Inject constructor(
     private fun weightOf(chapter: EpubChapter): Float =
         positionIndex?.weightOf(chapter.href) ?: equalWeight
 
-    /**
-     * Snaps the in-chapter fraction to a Komga position of that chapter. The server (Komga/kmrs)
-     * requires the reported progression to exactly match a position or sit strictly between two
-     * positions of the same href — a raw fraction past the chapter's last position is rejected with
-     * 400 "Invalid progression". Sending back the exact f32 the server advertised round-trips to an
-     * exact match.
-     *
-     * The FIRST position at or after [fraction] wins: positions are spaced by the server's own
-     * pagination, so the nearest one can sit slightly before what the reader has read and makes a
-     * forward read walk its saved position backwards. Past the chapter's last position the last one
-     * is the only valid answer.
-     */
-    private fun snapToPosition(href: String, fraction: Float): Float {
-        val progressions = positionIndex?.progressionsByHref?.get(href).orEmpty()
-        if (progressions.isEmpty()) return fraction
-        return progressions.firstOrNull { it >= fraction } ?: progressions.last()
-    }
+    /** Uses the same forward-snapping rule as the repository's live/replay upload boundary. */
+    private fun snapToPosition(href: String, fraction: Float): Float =
+        snapEpubChapterFraction(positionIndex, href, fraction)
 
     private fun totalFor(chapters: List<EpubChapter>, index: Int, fraction: Float): Float {
         var acc = 0f

@@ -243,6 +243,14 @@ post-generation fixes in `core/api/build.gradle.kts`.
 - **Change propagation**: `ContentChangeBus` merges local writes and SSE events; an open reader
   holds list refreshes and replays them on close. New event kinds need the section-mapping
   treatment (see `SseChangeParser` / `SseContentSync`) rather than a blanket reload.
+- **EPUB progression uploads**: `EpubRepository.uploadProgression` is the single server-write boundary
+  for both live reports and `ProgressSyncService` replay. It clamps fractions and snaps the outgoing
+  chapter progression through `snapEpubProgressionForUpload`, fetching `/positions` when the reader
+  cannot supply an index; the durable pending locator stays unsnapped for local resume. Replay must
+  never call `reportProgressionResult`, because re-queueing changes the pending value and defeats the
+  outer acknowledgement/discard. New reports use `EpubModifiedClock` so equal or backwards device-clock
+  readings still produce strictly increasing `modified` values, and completion persists both
+  `totalProgression = 1` and `PendingProgress.completed`.
 - **EPUB bookmarks**: on servers advertising `epubBookmarks` (kmrs v0.27.6+) kmrs owns the list and
   the account-namespaced DataStore document is the reader's cache; Komga, older kmrs, Local Mode and
   incognito stay local-only. A write persists the row and its durable upsert/delete intent in one
