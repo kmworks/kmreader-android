@@ -209,6 +209,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.onnxruntime.android)
+    implementation(libs.litert)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     // A real XmlPullParser on the JVM: the platform one is an Android stub, and `LocalEpub` parses

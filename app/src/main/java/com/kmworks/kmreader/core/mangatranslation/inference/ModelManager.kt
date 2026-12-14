@@ -62,6 +62,16 @@ class ModelManager @Inject constructor(
 
     fun isReady(info: MangaModelInfo): Boolean = info.files.all { verifiedFile(info, it) != null }
 
+    /**
+     * Locate a verified file of [info] by name, keeping the declared size/sha256 from the catalog.
+     * Used by runtimes that need concrete file paths (LiteRT / ORT) without inventing placeholder
+     * [ModelFile] values.
+     */
+    fun verifiedFileNamed(info: MangaModelInfo, fileName: String): File? {
+        val declared = info.files.firstOrNull { it.fileName == fileName } ?: return null
+        return verifiedFile(info, declared)
+    }
+
     /** Refresh the Ready/NotDownloaded status of every built-in model (fast: hash check on disk). */
     fun refreshStatus() {
         _status.value = BuiltInModels.all.associate { info ->

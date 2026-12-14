@@ -1,7 +1,7 @@
 package com.kmworks.kmreader.core.mangatranslation
 
+import com.kmworks.kmreader.core.mangatranslation.inference.TfliteTextRecognizer
 import com.kmworks.kmreader.core.mangatranslation.inference.TextRecognizer
-import com.kmworks.kmreader.core.mangatranslation.inference.UnavailableTextRecognizer
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -11,13 +11,15 @@ import javax.inject.Singleton
 /**
  * DI bindings for the translation pipeline.
  *
- * [TextRecognizer] is bound to the unavailable placeholder until the TFLite manga-ocr decoder lands;
- * swapping in the real implementation is a one-line change here.
+ * [TextRecognizer] is the LiteRT manga-ocr recognizer (Apache-2.0, same upstream as the iOS CoreML
+ * models). Models are downloaded on demand through [com.kmworks.kmreader.core.mangatranslation.inference.ModelManager];
+ * before they are present, [TfliteTextRecognizer] surfaces a readable "model not downloaded" error
+ * instead of crashing. The detector binding lives in its own module.
  */
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class MangaTranslationModule {
     @Binds
     @Singleton
-    abstract fun bindTextRecognizer(impl: UnavailableTextRecognizer): TextRecognizer
+    abstract fun bindTextRecognizer(impl: TfliteTextRecognizer): TextRecognizer
 }

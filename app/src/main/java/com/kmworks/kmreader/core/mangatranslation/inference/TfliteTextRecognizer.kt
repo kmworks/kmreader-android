@@ -1,0 +1,158 @@
+package com.kmworks.kmreader.core.mangatranslation.inference
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.core.graphics.scale
+import com.google.ai.edge.litert.Accelerator
+import com.google.ai.edge.litert.CompiledModel
+import com.google.ai.edge.litert.Environment
+import com.google.ai.edge.litert.JniHandle
+import com.google.ai.edge.litert.TensorBuffer
+import com.kmworks.kmreader.core.mangatranslation.model.TextOrientation
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * On-device manga-ocr recognizer backed by the LiteRT conversion of kha-white/manga-ocr
+ * (`bluolightning/manga-ocr-tflite`, Apache-2.0 — the same upstream as the iOS CoreML models).
+ *
+ * Tensor contract (verified against the converted model and the published LiteRT reference impl):
+ *  - encoder: 1 input `[1,224,224,3]` NHWC float in [-1,1]; 1 output = encoder hidden states.
+ *  - decoder: 3 inputs by index: `[encoder_hidden_states, attention_mask, token_embeddings]`;
+ *             1 output = logits `[1,300,6144]`.
+ *    The decoder consumes precomputed token embeddings (`embeddings.bin`, [6144][768]) instead of
+ *    integer ids — this is why the model ships that extra file. Attention mask / embeddings buffers
+ *    are padded to MAX_SEQUENCE_LENGTH and rewritten each step.
+ *
+ * Decoding mirrors iOS `MangaGreedyDecoder`: BOS=2, EOS=3, PAD=0, greedy argmax on the last position,
+ * max 300 tokens, then token ids -> chars through `vocab.csv` (id,char).
+ *
+ * NOTE: manga-ocr was trained on both horizontal and vertical Japanese, so the crop is passed through
+ * unrotated (matching iOS, which only rotates for *page* rotation, not text direction). [orientation]
+ * is retained on the interface for the reading-order/typesetting layer, not for image rotation.
+ */
+@Singleton
+class TfliteTextRecognizer @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val modelManager: ModelManager,
+) : TextRecognizer {
+
+    private val mutex = Mutex()
+    private var session: Session? = null
+
+    /** Lazily builds the LiteRT session; throws a readable error if models are missing. */
+    private fun ensureSession(): Session {
+        session?.let { return it }
+        val info = BuiltInModels.recognizer
+        fun fileOf(name: String): File = modelManager.verifiedFileNamed(info, name)
+            ?: throw IllegalStateException("OCR 模型文件缺失或未下载: $name")
+
+        val encoderPath = fileOf("mocr_2025_encoder_float16.tflite").absolutePath
+        val decoderPath = fileOf("mocr_2025_decoder_float16.tflite").absolutePath
+        val embeddings = MangaOcrCodec.parseEmbeddings(fileOf("mocr_2025_embeddings_float32.bin").readBytes())
+        val vocab = MangaOcrCodec.parseVocab(fileOf("vocab.csv").readText(Charsets.UTF_8))
+        require(vocab.isNotEmpty()) { "vocab.csv 为空或格式错误" }
+
+        session = Session(encoderPath, decoderPath, embeddings, vocab)
+        return session!!
+    }
+
+    override fun recognize(crop: Bitmap, orientation: TextOrientation): String = runCatching {
+        // One session, one inference at a time — LiteRT buffers are mutable and not thread-safe.
+        runBlocking { mutex.withLock { ensureSession().recognize(crop) } }
+    }.getOrElse { e ->
+        throw IllegalStateException("本地 OCR 识别失败: ${e.message}", e)
+    }
+
+    override fun close() {
+        runBlocking { mutex.withLock { session?.close(); session = null } }
+    }
+
+    /** Owns all native handles. Not thread-safe; guarded by the outer [mutex]. */
+    private class Session(
+        encoderPath: String,
+        decoderPath: String,
+        private val embeddings: FloatArray,
+        private val vocab: Map<Int, String>,
+    ) : AutoCloseable {
+        private val handles = mutableListOf<JniHandle>()
+        private val environment: Environment = Environment.create().also { handles.add(it) }
+        // CPU keeps memory bounded and works on every device; GPU is an optional later optimization.
+        private val options = CompiledModel.Options(Accelerator.CPU)
+        private val encoder: CompiledModel = CompiledModel.create(encoderPath, options, environment).also { handles.add(it) }
+        private val decoder: CompiledModel = CompiledModel.create(decoderPath, options, environment).also { handles.add(it) }
+
+        private val encoderInput: TensorBuffer = encoder.createInputBuffers()[0].also { handles.add(it) }
+        private val encoderHidden: TensorBuffer = encoder.createOutputBuffers()[0].also { handles.add(it) }
+        private val decoderHiddenIn: TensorBuffer = decoder.createInputBuffers()[0].also { handles.add(it) }
+        private val decoderMaskIn: TensorBuffer = decoder.createInputBuffers()[1].also { handles.add(it) }
+        private val decoderEmbeddingsIn: TensorBuffer = decoder.createInputBuffers()[2].also { handles.add(it) }
+        private val decoderLogits: TensorBuffer = decoder.createOutputBuffers()[0].also { handles.add(it) }
+
+        private val pixels = IntArray(MangaOcrCodec.IMAGE_SIZE * MangaOcrCodec.IMAGE_SIZE)
+        private val normalized = FloatArray(pixels.size * 3)
+        private val embeddingsBuffer = FloatArray(MangaOcrCodec.MAX_SEQUENCE_LENGTH * MangaOcrCodec.HIDDEN_SIZE)
+        private val attentionMask = FloatArray(MangaOcrCodec.MAX_SEQUENCE_LENGTH)
+        private val tokenIds = IntArray(MangaOcrCodec.MAX_SEQUENCE_LENGTH)
+
+        fun recognize(image: Bitmap): String {
+            val scaled = image.scale(MangaOcrCodec.IMAGE_SIZE, MangaOcrCodec.IMAGE_SIZE, filter = true)
+            try {
+                scaled.getPixels(
+                    pixels, 0, MangaOcrCodec.IMAGE_SIZE,
+                    0, 0, MangaOcrCodec.IMAGE_SIZE, MangaOcrCodec.IMAGE_SIZE,
+                )
+            } finally {
+                if (scaled !== image) scaled.recycle()
+            }
+            MangaOcrCodec.normalizePixels(pixels, normalized)
+            encoderInput.writeFloat(normalized)
+            encoder.run(listOf(encoderInput), listOf(encoderHidden))
+            val hidden = encoderHidden.readFloat()
+
+            tokenIds[0] = MangaOcrCodec.START_TOKEN_ID
+            embeddingsBuffer.fill(0f)
+            attentionMask.fill(0f)
+            copyEmbedding(MangaOcrCodec.START_TOKEN_ID, 0)
+            attentionMask[0] = 1f
+            var count = 1
+
+            for (step in 0 until MangaOcrCodec.MAX_SEQUENCE_LENGTH - 1) {
+                decoderHiddenIn.writeFloat(hidden)
+                decoderEmbeddingsIn.writeFloat(embeddingsBuffer)
+                decoderMaskIn.writeFloat(attentionMask)
+                decoder.run(
+                    listOf(decoderHiddenIn, decoderMaskIn, decoderEmbeddingsIn),
+                    listOf(decoderLogits),
+                )
+                val next = MangaOcrCodec.nextToken(decoderLogits.readFloat(), count)
+                if (next == MangaOcrCodec.END_TOKEN_ID || next == MangaOcrCodec.PAD_TOKEN_ID) break
+                tokenIds[count] = next
+                copyEmbedding(next, count)
+                attentionMask[count] = 1f
+                count++
+            }
+            return MangaOcrCodec.decodeTokens(tokenIds, count, vocab)
+        }
+
+        private fun copyEmbedding(tokenId: Int, index: Int) {
+            if (tokenId !in 0 until MangaOcrCodec.VOCAB_SIZE) return
+            System.arraycopy(
+                embeddings, tokenId * MangaOcrCodec.HIDDEN_SIZE,
+                embeddingsBuffer, index * MangaOcrCodec.HIDDEN_SIZE,
+                MangaOcrCodec.HIDDEN_SIZE,
+            )
+        }
+
+        override fun close() = handles.forEach { runCatching { it.close() } }
+    }
+
+    companion object {
+        const val APP_TAG = "MTLiteRtOcr"
+    }
+}
