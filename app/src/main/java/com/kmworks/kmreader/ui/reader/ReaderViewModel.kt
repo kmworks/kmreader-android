@@ -484,10 +484,13 @@ class ReaderViewModel @Inject constructor(
         _uiState.update { current ->
             if (current.bookDtoId != dtoId || current.status != ReaderPagesStatus.Ready) return@update current
             val pages = PageDimensionFallback.merge(current.pages, number, accepted)
-            // Same object when the measurement no longer applies: no needless re-layout.
-            if (pages === current.pages) current else current.copy(
+            // Same object when the measurement no longer applies: no needless re-layout. A portrait
+            // ratio only refines painting; it must not re-anchor cells while the reader is turning.
+            if (pages === current.pages) return@update current
+            val cellLayoutChanged = PageDimensionFallback.changesCellLayout(current.pages, pages)
+            current.copy(
                 pages = pages,
-                dimensionsVersion = current.dimensionsVersion + 1,
+                dimensionsVersion = if (cellLayoutChanged) current.dimensionsVersion + 1 else current.dimensionsVersion,
             )
         }
     }

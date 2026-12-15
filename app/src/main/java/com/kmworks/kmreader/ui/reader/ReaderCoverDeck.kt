@@ -53,14 +53,20 @@ private const val TransitionDurationMs = 300 // gestureAnimationDuration (0.3s, 
  * surface for the cover transition.
  */
 internal interface ReaderTurnState {
-    /** The index on screen right now (what tap navigation, solo actions and menus see). */
+    /** The index on screen right now (what solo actions and menus see). */
     val currentIndex: Int
+
+    /** The index a new navigation command should start from (the destination of an active turn). */
+    val navigationIndex: Int
 
     /** The index that last finished a turn (what progress/preload/unread effects observe). */
     val settledIndex: Int
 
     /** True while a finger is turning the page or a programmed turn is still animating. */
     val isScrolling: Boolean
+
+    /** True only when the requested destination has become the confirmed settled page. */
+    val isNavigationComplete: Boolean get() = !isScrolling && settledIndex == navigationIndex
 
     /** Jump without animation (slider, page jump, layout re-anchor). */
     suspend fun scrollTo(index: Int)
@@ -74,6 +80,7 @@ internal class PagerTurnState(
     private val pagerState: androidx.compose.foundation.pager.PagerState,
 ) : ReaderTurnState {
     override val currentIndex: Int get() = pagerState.currentPage
+    override val navigationIndex: Int get() = pagerState.targetPage
     override val settledIndex: Int get() = pagerState.settledPage
     override val isScrolling: Boolean get() = pagerState.isScrollInProgress
     override suspend fun scrollTo(index: Int) = pagerState.scrollToPage(index)
@@ -142,8 +149,13 @@ internal class CoverDeckState(
     private var lastTranslation = 0f
     private var generation = 0
     private var transitionJob: Job? = null
+    // A commit and a snap-back both animate with a targetIndex, but a new gesture may only complete
+    // the former. Otherwise touching the screen during snap-back would commit a turn already cancelled.
+    private var transitionCommitsOnFinish = false
 
     override val currentIndex: Int get() = frontIndex
+    override val navigationIndex: Int get() =
+        if (transitionCommitsOnFinish) targetIndex ?: frontIndex else frontIndex
     override val settledIndex: Int get() = settledIndexState
     override val isScrolling: Boolean get() = dragging || animating
 
@@ -161,10 +173,13 @@ internal class CoverDeckState(
         }
     }
 
-    /** A finger came down. False when the deck must not take the gesture (zoomed or mid-animation,
-     * mirroring applyPanRecognizerState). */
+    /**
+     * A finger came down. False only when the deck cannot page at all (zoomed or empty). A transition
+     * already in flight is settled synchronously so this gesture is accepted instead of being dropped.
+     */
     fun beginDrag(): Boolean {
-        if (animating || zoomed || itemCount <= 0) return false
+        if (zoomed || itemCount <= 0) return false
+        if (animating) finishTransitionForInput()
         transitionJob?.cancel()
         generation++
         dragging = true
@@ -250,16 +265,29 @@ internal class CoverDeckState(
     }
 
     override suspend fun scrollTo(index: Int) {
-        // The original rebuilds the deck around the target for non-adjacent navigation
+        // The original rebuilds the deck around the target for non-adjacent navigation. A style
+        // switch can request this before CoverDeck's SideEffect publishes itemCount: with count zero,
+        // clamping against lastIndex would incorrectly force every valid resume target to page zero.
+        val nonNegative = index.coerceAtLeast(0)
+        frontIndex = if (itemCount > 0) nonNegative.coerceAtMost(lastIndex) else nonNegative
         transitionJob?.cancel()
         generation++
         dragging = false
-        frontIndex = index.coerceIn(0, lastIndex)
         resetTransition()
         settledIndexState = frontIndex
     }
 
     override suspend fun animateTo(index: Int) {
+        // `index` is based on navigationIndex, so a rapid second tap targets the page after the active
+        // transition. Settle that transition first; committing the same destination again would look
+        // like the new input had been ignored.
+        if (animating) finishTransitionForInput()
+        // Match scrollTo's unpublished-count path: a valid animated target must not collapse to zero
+        // merely because CoverDeck's SideEffect has not published itemCount yet.
+        if (itemCount <= 0) {
+            scrollTo(index)
+            return
+        }
         val target = index.coerceIn(0, lastIndex)
         if (target == frontIndex) return
         if (abs(target - frontIndex) == 1) {
@@ -292,6 +320,7 @@ internal class CoverDeckState(
         }
         val endOffset = if (forward) directionSign * extentPx else 0f
         targetIndex = target
+        transitionCommitsOnFinish = true
         if (!forward && abs(dragOffset) < CancelThreshold) {
             // A programmatic backward turn starts with the previous page fully off-screen
             dragOffset = -directionSign * extentPx
@@ -317,6 +346,7 @@ internal class CoverDeckState(
         transitionJob?.cancel()
         val token = ++generation
         val target = targetIndex
+        transitionCommitsOnFinish = false
         // The incoming previous page slides back off the edge it entered from
         val dest = if (target != null && target < frontIndex) {
             val sign = if (rtl) -1f else 1f
@@ -345,12 +375,25 @@ internal class CoverDeckState(
         settledIndexState = target
     }
 
+    /** Settle an animated transition at an input boundary without waiting for its remaining frames. */
+    private fun finishTransitionForInput() {
+        transitionJob?.cancel()
+        generation++
+        val target = targetIndex
+        if (transitionCommitsOnFinish && target != null) {
+            completeTransition(target)
+        } else {
+            resetTransition()
+        }
+    }
+
     private fun resetTransition() {
         targetIndex = null
         animating = false
         dragging = false
         dragOffset = 0f
         rubberOffset = 0f
+        transitionCommitsOnFinish = false
     }
 }
 

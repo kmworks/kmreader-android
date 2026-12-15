@@ -198,6 +198,43 @@ object ReaderViewItemGenerator {
     }
 }
 
+/** A logical reading position, independent of the Pager/Cover index used to display it. */
+data class ReaderPosition(val page: Int, val secondHalf: Boolean? = null)
+
+/** Identity used to distinguish a real cell-structure change from a ratio-only content update. */
+data class ReaderCellKey(val kind: String, val pages: List<Int>, val secondHalf: Boolean? = null)
+
+val ReaderViewItem.cellKey: ReaderCellKey
+    get() = ReaderCellKey(
+        kind = when (this) {
+            is ReaderViewItem.Single -> "single"
+            is ReaderViewItem.Dual -> "dual"
+            is ReaderViewItem.Half -> "half"
+            ReaderViewItem.End -> "end"
+            ReaderViewItem.PreviousEnd -> "previousEnd"
+        },
+        pages = pages,
+        secondHalf = (this as? ReaderViewItem.Half)?.secondHalf,
+    )
+
+fun List<ReaderViewItem>.cellKeys(): List<ReaderCellKey> = map { it.cellKey }
+
+/** Resolve a cell to a logical position without ever inventing a page from an unrelated cell. */
+fun ReaderViewItem.readerPosition(preferredPage: Int? = null): ReaderPosition? {
+    val selected = preferredPage?.takeIf { pages.contains(it) } ?: pages.lastOrNull() ?: return null
+    return ReaderPosition(selected, (this as? ReaderViewItem.Half)?.secondHalf)
+}
+
+/** Find the same logical page and, when it exists, the same half in a regenerated structure. */
+fun List<ReaderViewItem>.indexOfPosition(position: ReaderPosition): Int {
+    position.secondHalf?.let { secondHalf ->
+        indexOfFirst { item ->
+            item is ReaderViewItem.Half && item.page.number == position.page && item.secondHalf == secondHalf
+        }.takeIf { it >= 0 }?.let { return it }
+    }
+    return indexOfFirst { it.pages.contains(position.page) }
+}
+
 /**
  * Pure rules behind `ReaderViewModel.reportDims` (the webui's `recordMeasured`): a measurement
  * only ever fills a gap, never overrides server metadata or another measurement.
@@ -230,6 +267,16 @@ object PageDimensionFallback {
         }
         return if (changed) merged else pages
     }
+
+    /**
+     * A ratio refines the painted page on every answer, but only a portrait/landscape classification
+     * change can regenerate Single/Dual/Half cells. Keeping those signals separate prevents ordinary
+     * portrait measurements from re-anchoring the pager underneath an active gesture.
+     */
+    fun changesCellLayout(before: List<ReaderPage>, after: List<ReaderPage>): Boolean =
+        before.size != after.size || before.zip(after).any { (old, new) ->
+            old.number != new.number || old.isLandscape != new.isLandscape
+        }
 }
 
 /**

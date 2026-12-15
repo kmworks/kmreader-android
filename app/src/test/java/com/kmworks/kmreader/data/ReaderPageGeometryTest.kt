@@ -160,6 +160,22 @@ class ReaderPageGeometryTest {
     }
 
     @Test
+    fun `portrait measurement does not request cell regeneration`() {
+        val before = listOf(page(1), page(2))
+        val after = PageDimensionFallback.merge(before, 1, 2f / 3f)
+
+        assertFalse(PageDimensionFallback.changesCellLayout(before, after))
+    }
+
+    @Test
+    fun `wide measurement requests cell regeneration`() {
+        val before = listOf(page(1), page(2))
+        val after = PageDimensionFallback.merge(before, 1, 2f)
+
+        assertTrue(PageDimensionFallback.changesCellLayout(before, after))
+    }
+
+    @Test
     fun `anchor keeps the side of a split spread`() {
         val before = cells(
             listOf(page(1), page(2, measuredRatio = 2f), page(3)),
@@ -172,5 +188,62 @@ class ReaderPageGeometryTest {
         // A spread that is no longer split falls back to the first cell holding that page.
         val unsplit = cells(listOf(page(1), page(2, measuredRatio = 2f), page(3)))
         assertEquals(1, ReaderViewItemAnchor.indexOf(unsplit, before[2]))
+    }
+
+    @Test
+    fun `cell keys separate ratio-only updates from structure changes`() {
+        val original = listOf(ReaderViewItem.Single(page(1)))
+        val ratioOnly = listOf(ReaderViewItem.Single(page(1, measuredRatio = 2f / 3f)))
+        val wide = listOf(ReaderViewItem.Single(page(1, measuredRatio = 2f)))
+
+        assertEquals(original.cellKeys(), ratioOnly.cellKeys())
+        assertEquals(original.cellKeys(), wide.cellKeys())
+        val split = listOf(
+            ReaderViewItem.Half(page(1, measuredRatio = 2f), secondHalf = false),
+            ReaderViewItem.Half(page(1, measuredRatio = 2f), secondHalf = true),
+        )
+        assertFalse(original.cellKeys() == split.cellKeys())
+    }
+
+    @Test
+    fun `logical position keeps the current page and split half`() {
+        val pair = ReaderViewItem.Dual(page(10), page(11))
+        assertEquals(ReaderPosition(10), pair.readerPosition(preferredPage = 10))
+        assertEquals(ReaderPosition(11), pair.readerPosition(preferredPage = 9))
+
+        val secondHalf = ReaderViewItem.Half(page(12), secondHalf = true)
+        val position = secondHalf.readerPosition()
+        val regenerated = listOf(
+            ReaderViewItem.Single(page(11)),
+            ReaderViewItem.Half(page(12), secondHalf = false),
+            secondHalf,
+            ReaderViewItem.End,
+        )
+        assertEquals(ReaderPosition(12, secondHalf = true), position)
+        assertEquals(2, regenerated.indexOfPosition(position!!))
+        assertEquals(1, regenerated.indexOfPosition(ReaderPosition(12)))
+    }
+
+    @Test
+    fun `backward turn keeps the captured cell instead of reading the same index in the new list`() {
+        val before = listOf(
+            ReaderViewItem.Dual(page(38), page(39)),
+            ReaderViewItem.Single(page(40)),
+            ReaderViewItem.Single(page(41)),
+        )
+        val after = listOf(
+            ReaderViewItem.Single(page(38)),
+            ReaderViewItem.Single(page(39)),
+            ReaderViewItem.Single(page(40)),
+            ReaderViewItem.Single(page(41)),
+        )
+        val settledIndex = 1
+        val captured = before[settledIndex]
+
+        assertEquals(listOf(40), captured.pages)
+        assertEquals(listOf(39), after[settledIndex].pages)
+        val position = captured.readerPosition(preferredPage = 40)!!
+        assertEquals(ReaderPosition(40), position)
+        assertEquals(2, after.indexOfPosition(position))
     }
 }
