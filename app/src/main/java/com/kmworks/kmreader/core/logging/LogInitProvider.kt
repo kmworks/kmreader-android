@@ -68,8 +68,9 @@ class LogInitProvider : ContentProvider() {
                 LogInitEntryPoint::class.java,
             )
             val sse = entryPoint.sseService()
-            // Eagerly instantiate the auto-download-unread trigger (it subscribes to SSE events for good inside appScope)
-            entryPoint.autoDownloadUnreadTrigger()
+            // The auto-download-unread trigger is instantiated in KMReaderApp.onCreate instead of
+            // here: it depends on DownloadRepository, which touches WorkManager, and WorkManager is
+            // only initialized once the startup providers have run (after this ContentProvider).
             entryPoint.appScope().launch {
                 sse.connectionState.collect { state ->
                     AppLog.i("SSE", "connection -> $state")
