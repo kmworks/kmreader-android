@@ -18,12 +18,15 @@ data class EpubReaderPosition(
  * table of contents, a bookmark, an in-book link — every navigation where the reader asked to be
  * somewhere else. Ordinary page turns and chapter seams never enter it: a reader who paged forward
  * ten pages and then tapped a link wants to come back to the link's origin, not to walk their own
- * page turns backwards one at a time.
+ * page turns backwards one at a time. Three ordinary page turns expire the pending return instead.
  *
  * Kept as pure functions over an immutable list so the stack's rules are testable without a
  * ViewModel, and so the UI can read it as ordinary state.
  */
 object EpubPositionHistory {
+
+    /** Ordinary page turns after which the return affordance expires. */
+    const val AUTO_HIDE_PAGE_TURNS = 3
 
     /**
      * Depth cap. A reader can bounce around a book for a whole session; the stack is a convenience,
@@ -57,5 +60,23 @@ object EpubPositionHistory {
     fun pop(stack: List<EpubReaderPosition>): Pair<List<EpubReaderPosition>, EpubReaderPosition?> {
         val target = stack.lastOrNull() ?: return stack to null
         return stack.dropLast(1) to target
+    }
+
+    /**
+     * Counts an actual page turn after an explicit jump. The third turn expires the whole pending
+     * return stack: retaining hidden entries would let a later jump expose stale origins. The
+     * second value is the counter to carry into the next call, reset when the affordance expires.
+     */
+    fun afterPageTurn(
+        stack: List<EpubReaderPosition>,
+        pageTurns: Int,
+    ): Pair<List<EpubReaderPosition>, Int> {
+        if (stack.isEmpty()) return stack to 0
+        val nextPageTurns = pageTurns.coerceAtLeast(0) + 1
+        return if (nextPageTurns >= AUTO_HIDE_PAGE_TURNS) {
+            emptyList<EpubReaderPosition>() to 0
+        } else {
+            stack to nextPageTurns
+        }
     }
 }

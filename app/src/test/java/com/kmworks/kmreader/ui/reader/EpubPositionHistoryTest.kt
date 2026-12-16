@@ -63,4 +63,30 @@ class EpubPositionHistoryTest {
         assertTrue(stack.isEmpty())
         assertNull(target)
     }
+
+    @Test
+    fun `the third page turn expires the pending return`() {
+        val origin = position(2, 0.4f)
+        var stack = listOf(origin)
+        var pageTurns = 0
+
+        repeat(EpubPositionHistory.AUTO_HIDE_PAGE_TURNS - 1) { index ->
+            val update = EpubPositionHistory.afterPageTurn(stack, pageTurns)
+            stack = update.first
+            pageTurns = update.second
+            assertEquals(listOf(origin), stack)
+            assertEquals(index + 1, pageTurns)
+        }
+
+        val (expiredStack, resetPageTurns) = EpubPositionHistory.afterPageTurn(stack, pageTurns)
+        assertTrue(expiredStack.isEmpty())
+        assertEquals(0, resetPageTurns)
+    }
+
+    @Test
+    fun `page turns without a pending return keep the counter reset`() {
+        val (stack, pageTurns) = EpubPositionHistory.afterPageTurn(emptyList(), 2)
+        assertTrue(stack.isEmpty())
+        assertEquals(0, pageTurns)
+    }
 }
