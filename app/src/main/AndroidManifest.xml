@@ -135,21 +135,6 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- WorkManager is initialized on demand in KMReaderApp.attachBaseContext (before any
-             ContentProvider runs), so the default App Startup initializer must be removed or lint's
-             RemoveWorkManagerInitializer check fails. Only the WorkManager meta-data is removed:
-             the other initializers sharing InitializationProvider are kept. -->
-        <provider
-            android:name="androidx.startup.InitializationProvider"
-            android:authorities="${applicationId}.androidx-startup"
-            android:exported="false"
-            tools:node="merge">
-            <meta-data
-                android:name="androidx.work.WorkManagerInitializer"
-                android:value="androidx.startup"
-                tools:node="remove" />
-        </provider>
-
         <!-- Installs log file output at startup and hooks it into SSE logs -->
         <provider
             android:name=".core.logging.LogInitProvider"
