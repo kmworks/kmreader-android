@@ -206,6 +206,35 @@ class ReaderPageGeometryTest {
     }
 
     @Test
+    fun `orientation change resolves the captured landscape pair in the portrait list`() {
+        val pages = (1..8).map { page(it, measuredRatio = 2f / 3f) }
+        val landscape = ReaderViewItemGenerator.generate(
+            pages = pages,
+            noCover = true,
+            allowDualPairs = true,
+            forceDualPairs = true,
+            splitWidePages = false,
+        ) + ReaderViewItem.End
+        val portrait = ReaderViewItemGenerator.generate(
+            pages = pages,
+            noCover = true,
+            allowDualPairs = false,
+            forceDualPairs = false,
+            splitWidePages = false,
+        ) + ReaderViewItem.End
+        val oldIndex = 3
+        val captured = landscape[oldIndex]
+
+        // Before rotation the user is on page 8 in Dual(7,8). In the new portrait list the same
+        // numeric index already means page 4; treating that cell as the source would jump backwards.
+        assertEquals(listOf(7, 8), captured.pages)
+        assertEquals(listOf(4), portrait[oldIndex].pages)
+        val position = captured.readerPosition(preferredPage = 8)!!
+        assertEquals(ReaderPosition(8), position)
+        assertEquals(7, portrait.indexOfPosition(position))
+    }
+
+    @Test
     fun `logical position keeps the current page and split half`() {
         val pair = ReaderViewItem.Dual(page(10), page(11))
         assertEquals(ReaderPosition(10), pair.readerPosition(preferredPage = 10))

@@ -472,20 +472,11 @@ fun ReaderScreen(
             pageItems + ReaderViewItem.End
         }
     }
-    // Keep the cell structure stable for the whole gesture. Measurements and sibling lookups may keep
-    // producing new lists, but they become visible only after the active drag/animation has settled.
-    var renderedItems by remember(
-        ready,
-        presentedBook.id,
-        allowDualPairs,
-        forceDualPairs,
-        splitWideNow,
-        directionNow,
-        soloPages,
-        noCover,
-        isLandscapeScreen,
-        rotationDegrees,
-    ) { mutableStateOf(generatedItems) }
+    // Keep the cell structure stable for the whole gesture. Measurements, orientation/layout changes
+    // and sibling lookups all publish through the effect below, which captures the OLD cell before
+    // replacing the list. Keying this remember on layout would bypass that capture and expose the new
+    // list while Pager still holds the old numeric index.
+    var renderedItems by remember(ready, presentedBook.id) { mutableStateOf(generatedItems) }
     val items = renderedItems
     // The resume page has to be the pager's initial page, not a scroll applied after the first frame:
     // the pager state is created while the list is still loading, so opening a book mid-way would
@@ -580,8 +571,8 @@ fun ReaderScreen(
             renderedItems = generatedItems
             if (!needsGeometryAnchor) {
                 geometryAnchorPending = false
-                // A direct layout reset has no geometry publication capture. An old source cell must
-                // not leak into that new structure merely because its generation happens to match.
+                // A ratio-only update has no structural hand-off. Do not let an older source cell
+                // leak into a later structure merely because its generation happens to match.
                 geometryAnchorCell = null
             }
             return@LaunchedEffect
@@ -730,21 +721,14 @@ fun ReaderScreen(
     // settled-index observer above; treating every write as a navigation request forms a feedback
     // loop that cancels first gestures during initialization. Explicit jumps call jumpToPage().
 
-    // After switching layout/split-wide/direction/transition style, land on the cell holding the
-    // current page (mirrors regenerateViewStatePreservingCurrentPosition). The first pass for a book
-    // is not a layout change: the states were just constructed at the resume index, and scrolling
-    // again here cancels the reader's very first tap.
+    // Only a Scroll/Cover hand-off is aligned here. Geometry settings and orientation publish through
+    // generatedItems above; including them in this effect would create a second positioning authority
+    // that reads the NEW list at the old index and can overwrite `page` with an adjacent page.
+    // The first pass for a book is not a style change: the states were just constructed at the resume
+    // index, and scrolling again here cancels the reader's very first tap.
     var layoutAnchorInitialized by remember(presentedBook.id) { mutableStateOf(false) }
     LaunchedEffect(
         pageInitialized,
-        allowDualPairs,
-        forceDualPairs,
-        splitWideNow,
-        directionNow,
-        soloPages,
-        noCover,
-        isLandscapeScreen,
-        rotationDegrees,
         coverDeck,
         layoutAnchorGenerationKey,
     ) {
