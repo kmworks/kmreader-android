@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -349,9 +351,16 @@ class DownloadRepository @Inject constructor(
         retryBook(bookDtoId)
     }
 
-    /** Downloading queue (in progress + paused + failed). */
+    /**
+     * Downloading queue (in progress + paused + failed).
+     *
+     * The `workManager` call is wrapped in `flow { }` so it only runs when the flow is collected,
+     * never while the repository is being constructed. LogInitProvider instantiates this class in
+     * the ContentProvider phase (before WorkManager's initializer), and an eager getInstance here
+     * is what threw "WorkManager is not initialized properly".
+     */
     val downloads: Flow<List<DownloadTaskUi>> =
-        workManager.getWorkInfosByTagFlow(DownloadWorker.TAG)
+        flow { emitAll(workManager.getWorkInfosByTagFlow(DownloadWorker.TAG)) }
             .combine(tick) { infos, _ -> infos }
             .map { infos ->
                 val rows = infos.mapNotNull { info ->
