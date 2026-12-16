@@ -316,10 +316,11 @@ class EpubReaderViewModel @Inject constructor(
 
     /**
      * Return stack of explicit jumps (progress slider, table of contents, bookmark, in-book link);
-     * ordinary page turns never enter it. See [EpubPositionHistory].
+     * ordinary page turns never enter it and three of them expire it. See [EpubPositionHistory].
      */
     private val _positionStack = MutableStateFlow<List<EpubReaderPosition>>(emptyList())
     val positionStack: StateFlow<List<EpubReaderPosition>> = _positionStack.asStateFlow()
+    private var pageTurnsSinceJump = 0
 
     /** App-wide theme mode ("system"/"light"/"dark"): the reader theme follows the APP theme,
      *  not the raw system dark flag (mirrors MainActivity's theme resolution). */
@@ -616,6 +617,7 @@ class EpubReaderViewModel @Inject constructor(
             resolvedBookPages = null
             currentChapterPage = 0
             _positionStack.value = emptyList()
+            pageTurnsSinceJump = 0
             // Bookmarks follow the book DTO id and the server account: the same DTO id can exist on
             // two instances, and kmrs stores bookmarks per user. Local rows remain the immediate
             // source; the remote list replaces them only after queued writes have been replayed.
@@ -896,6 +898,20 @@ class EpubReaderViewModel @Inject constructor(
                 chapterTitle = chapter.title,
             ),
         )
+        pageTurnsSinceJump = 0
+    }
+
+    /**
+     * Counts an ordinary page step or chapter seam after a jump. Explicit-jump restoration and
+     * relayout callbacks never call this, so only the reader's own page turns expire the return.
+     */
+    fun onPageTurn() {
+        val (stack, pageTurns) = EpubPositionHistory.afterPageTurn(
+            _positionStack.value,
+            pageTurnsSinceJump,
+        )
+        _positionStack.value = stack
+        pageTurnsSinceJump = pageTurns
     }
 
     /**
@@ -907,6 +923,7 @@ class EpubReaderViewModel @Inject constructor(
     fun returnToPreviousPosition(): EpubReaderPosition? {
         val (stack, target) = EpubPositionHistory.pop(_positionStack.value)
         _positionStack.value = stack
+        pageTurnsSinceJump = 0
         if (target == null) return null
         val state = _uiState.value
         if (target.chapterIndex !in state.chapters.indices) return null
@@ -938,6 +955,7 @@ class EpubReaderViewModel @Inject constructor(
         if (state.currentChapterIndex >= state.chapters.lastIndex) return false
         flushReport()
         selectChapter(state.currentChapterIndex + 1, 0f)
+        onPageTurn()
         return true
     }
 
@@ -950,6 +968,7 @@ class EpubReaderViewModel @Inject constructor(
         if (state.currentChapterIndex <= 0) return false
         flushReport()
         selectChapter(state.currentChapterIndex - 1, 1f)
+        onPageTurn()
         return true
     }
 
@@ -1733,17 +1752,23 @@ private fun RealEpubReader(
             when {
                 target < 0 -> seamPrevious()
                 target >= pageCount -> seamNext()
-                else -> webView?.evaluateJavascript("window.__kmGoToPage($target, true)", null)
+                else -> webView?.let { view ->
+                    view.evaluateJavascript("window.__kmGoToPage($target, true)", null)
+                    viewModel.onPageTurn()
+                }
             }
         } else if (forward && lastFraction >= 0.999f) {
             seamNext()
         } else if (!forward && lastFraction <= 0.001f) {
             seamPrevious()
         } else {
-            webView?.evaluateJavascript(
-                "window.__kmScrollByViewport(${if (forward) 1 else -1}, true)",
-                null,
-            )
+            webView?.let { view ->
+                view.evaluateJavascript(
+                    "window.__kmScrollByViewport(${if (forward) 1 else -1}, true)",
+                    null,
+                )
+                viewModel.onPageTurn()
+            }
         }
     }
 
@@ -2508,7 +2533,8 @@ private fun RealEpubReader(
 
         // Return pill for explicit jumps (mirrors the iOS return button): after jumping through the
         // contents, a bookmark, the progress slider or an in-book link, a floating pill offers the
-        // trip back to where the jump started.
+        // trip back to where the jump started. Three ordinary page turns expire the pending stack,
+        // so the pill disappears once the reader has moved on.
         //
         // It is the only affordance on screen after a jump, so it takes the prominent surface (a
         // deeper fill and a heavier hairline on a dark page, the heavier hairline alone on a light
