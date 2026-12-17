@@ -232,13 +232,16 @@ class ReaderViewModel @Inject constructor(
         hasRecordedProgress = false
         lastReportedPage = 0
         lastSettledPage = 0
-        val dtoId = readerRepository.bookDtoId(book.id) ?: knownDtoId?.also { dto ->
-            // Restored reader route after process death: the in-memory stable-id registry is gone,
-            // so reserve the saved stable id against collision and register the DTO mapping again
-            // before any sibling/detail lookup needs it.
-            StableIds.reserveBook(book.id, dto)
-            DetailIdRegistry.registerBook(book.id, dto)
-        }
+        // Restored reader route after process death: the in-memory stable-id registry is gone, so
+        // claim the saved stable id (evicting any colliding DTO) and register the DTO mapping again
+        // before any sibling/detail lookup needs it. The saved id wins over a mapping the registry
+        // may already hold for a different DTO that took the same id while restoring.
+        val dtoId = knownDtoId?.also { dto ->
+            if (DetailIdRegistry.bookDtoId(book.id) != dto) {
+                StableIds.claimBook(book.id, dto)
+                DetailIdRegistry.registerBook(book.id, dto)
+            }
+        } ?: readerRepository.bookDtoId(book.id)
         if (dtoId == null) {
             _uiState.value = ReaderUiState(status = ReaderPagesStatus.Error, bookId = book.id)
             return
@@ -776,12 +779,20 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    /**
+     * The exit flush can arrive after the channel closed in [onCleared]; such writes are chained
+     * behind the writer and each other, so fallback submissions still persist in call order
+     * instead of racing each other once the drained signal fires.
+     */
+    private var fallbackTail: Job? = null
+
     private fun enqueueProgress(submission: ProgressSubmission) {
         progressWriter
-        if (progressSubmissions.trySend(submission).isFailure) {
-            // The channel was closed after onCleared; keep the final write ordered behind the
-            // already-queued writes instead of dropping it.
-            appScope.launch {
+        if (progressSubmissions.trySend(submission).isSuccess) return
+        synchronized(this) {
+            val previous = fallbackTail
+            fallbackTail = appScope.launch {
+                previous?.join()
                 progressDrained.await()
                 writeProgress(submission)
             }

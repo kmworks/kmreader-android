@@ -469,13 +469,15 @@ fun AppRoot(
                 // after process death, and a colliding sibling projected before this screen would
                 // otherwise acquire the same id and overwrite the mapping restored below.
                 restored.bookDtoId?.let { dtoId ->
-                    StableIds.reserveBook(route.book.id, dtoId)
+                    // Claim rather than reserve: the saved stable id cannot change, so a colliding
+                    // DTO allocated earlier in this process must give it up instead of sharing it.
+                    StableIds.claimBook(route.book.id, dtoId)
                     DetailIdRegistry.registerBook(route.book.id, dtoId)
                 }
                 val listStableId = restored.readListStableId
                 val listDtoId = restored.readListDtoId
                 if (listStableId != null && listDtoId != null) {
-                    StableIds.reserveReadList(listStableId, listDtoId)
+                    StableIds.claimReadList(listStableId, listDtoId)
                     DetailIdRegistry.registerReadList(listStableId, listDtoId)
                 }
                 add(PageEntry(id = restored.pageId, route = route))

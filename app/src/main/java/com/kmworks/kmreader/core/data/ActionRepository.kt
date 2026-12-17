@@ -121,8 +121,10 @@ class ActionRepository @Inject constructor(
      * Throwing counterpart used by batch actions: it still owns a durable pending intent (so a
      * reader PUT cannot land after it or leave an older queued intent behind) and uploads under
      * the shared delivery lock, while keeping the caller's remote-error contract by rethrowing
-     * the HTTP/network failure. A permanent rejection drops the intent; a transient failure keeps
-     * it queued for replay like the non-throwing path.
+     * the HTTP/network failure. Because the caller reports this item as failed, a failed upload
+     * drops the intent again: nothing may stay queued to apply later behind the batch result's
+     * back (offline single-book actions use the non-throwing path, which keeps its intent queued
+     * and announces the local change immediately).
      */
     suspend fun markBookReadOrThrow(bookDtoId: String) = markBookReadStateOrThrow(bookDtoId, read = true)
 
@@ -165,9 +167,10 @@ class ActionRepository @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if ((e as? HttpException)?.code()?.let(OfflineProgressResolver::isPermanentRejection) == true) {
-                    progressStore.discard(namespace, bookDtoId, pending)
-                }
+                // The batch controller reports this item as failed, so a transient failure must not
+                // leave its intent queued for ProgressSyncService to apply later without any local
+                // notification. discard() compares the pending value, so a newer intent is safe.
+                progressStore.discard(namespace, bookDtoId, pending)
                 throw e
             }
             val acknowledged = progressStore.acknowledge(namespace, bookDtoId, pending)

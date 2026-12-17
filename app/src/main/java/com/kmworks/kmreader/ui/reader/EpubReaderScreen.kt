@@ -599,11 +599,14 @@ class EpubReaderViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(loading = true, error = null)
         viewModelScope.launch {
             // Restored route after process death: the in-memory stable-id registry is gone, so
-            // reserve the saved stable id and register the DTO mapping the route carried along.
-            val dtoId = DetailIdRegistry.bookDtoId(book.id) ?: knownDtoId?.also { dto ->
-                StableIds.reserveBook(book.id, dto)
-                DetailIdRegistry.registerBook(book.id, dto)
-            }
+            // claim the saved stable id (evicting any colliding DTO) and register the mapping the
+            // route carried. The saved id wins over a mapping some other DTO may have taken.
+            val dtoId = knownDtoId?.also { dto ->
+                if (DetailIdRegistry.bookDtoId(book.id) != dto) {
+                    StableIds.claimBook(book.id, dto)
+                    DetailIdRegistry.registerBook(book.id, dto)
+                }
+            } ?: DetailIdRegistry.bookDtoId(book.id)
             if (dtoId == null) {
                 _uiState.value = _uiState.value.copy(
                     hasSession = true,

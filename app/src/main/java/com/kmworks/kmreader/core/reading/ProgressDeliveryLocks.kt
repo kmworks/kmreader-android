@@ -1,6 +1,6 @@
 package com.kmworks.kmreader.core.reading
 
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.sync.Mutex
@@ -18,20 +18,33 @@ import kotlinx.coroutines.sync.withLock
  * its generation, and a completed delivery announces only while that generation is still current.
  * A newer read/unread tap or progress report therefore cannot be overwritten by a late callback
  * for the intent it replaced, whether the newer upload is still in flight or waits offline.
+ *
+ * Both mutex tables are fixed-size stripes and the generation table is bounded, so a long session
+ * that touches thousands of books (a batch "mark read" over the whole library) does not keep one
+ * lock and one map entry per book forever. Books sharing a stripe serialize, which is harmless.
  */
 @Singleton
 class ProgressDeliveryLocks @Inject constructor() {
-    private val locks = ConcurrentHashMap<String, Mutex>()
-    private val intentLocks = ConcurrentHashMap<String, Mutex>()
-    private val intentGenerations = ConcurrentHashMap<String, Long>()
+    private val deliveryLocks = Array(STRIPES) { Mutex() }
+    private val intentLocks = Array(STRIPES) { Mutex() }
+
+    private val generationsGuard = Any()
+    /** Process-wide so a generation is never reused even after its map entry is evicted. */
+    private val generationCounter = AtomicLong(0L)
+    private val intentGenerations = object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+            size > MAX_TRACKED_BOOKS
+    }
 
     private fun key(cacheNamespace: String, bookDtoId: String): String = "$cacheNamespace\u0000$bookDtoId"
 
+    private fun stripe(bookKey: String): Int = (bookKey.hashCode() and Int.MAX_VALUE) % STRIPES
+
     fun forBook(cacheNamespace: String, bookDtoId: String): Mutex =
-        locks.computeIfAbsent(key(cacheNamespace, bookDtoId)) { Mutex() }
+        deliveryLocks[stripe(key(cacheNamespace, bookDtoId))]
 
     private fun intentLock(cacheNamespace: String, bookDtoId: String): Mutex =
-        intentLocks.computeIfAbsent(key(cacheNamespace, bookDtoId)) { Mutex() }
+        intentLocks[stripe(key(cacheNamespace, bookDtoId))]
 
     /** Stores a new durable intent, bumps its generation and publishes the local change atomically. */
     suspend fun recordIntent(
@@ -41,9 +54,11 @@ class ProgressDeliveryLocks @Inject constructor() {
         onQueued: (() -> Unit)? = null,
     ): Long = intentLock(cacheNamespace, bookDtoId).withLock {
         enqueue()
-        val bookKey = key(cacheNamespace, bookDtoId)
-        val generation = (intentGenerations[bookKey] ?: 0L) + 1L
-        intentGenerations[bookKey] = generation
+        val generation = synchronized(generationsGuard) {
+            val next = generationCounter.incrementAndGet()
+            intentGenerations[key(cacheNamespace, bookDtoId)] = next
+            next
+        }
         onQueued?.invoke()
         generation
     }
@@ -51,7 +66,7 @@ class ProgressDeliveryLocks @Inject constructor() {
     /** Current generation of the latest intent (0 when none was recorded in this process). */
     suspend fun currentGeneration(cacheNamespace: String, bookDtoId: String): Long =
         intentLock(cacheNamespace, bookDtoId).withLock {
-            intentGenerations[key(cacheNamespace, bookDtoId)] ?: 0L
+            synchronized(generationsGuard) { intentGenerations[key(cacheNamespace, bookDtoId)] ?: 0L }
         }
 
     /** Runs [announce] only if [generation] is still the latest intent, serialized with enqueues. */
@@ -62,7 +77,17 @@ class ProgressDeliveryLocks @Inject constructor() {
         announce: () -> Unit,
     ) {
         intentLock(cacheNamespace, bookDtoId).withLock {
-            if (intentGenerations[key(cacheNamespace, bookDtoId)] == generation) announce()
+            val current = synchronized(generationsGuard) {
+                intentGenerations[key(cacheNamespace, bookDtoId)] ?: 0L
+            }
+            if (current == generation) announce()
         }
+    }
+
+    private companion object {
+        const val STRIPES = 64
+
+        /** Enough to cover every concurrently uploading book; older generations only matter for late callbacks. */
+        const val MAX_TRACKED_BOOKS = 1024
     }
 }

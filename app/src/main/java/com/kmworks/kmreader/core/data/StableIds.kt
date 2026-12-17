@@ -65,6 +65,32 @@ object StableIds {
         return true
     }
 
+    /**
+     * Claims [stableId] for [dtoId] during route restoration. Unlike [reserve], the id baked into
+     * the restored Compose state cannot change, so a conflicting DTO that happened to allocate the
+     * same id earlier in this process loses it: its assignment is dropped and its next [of] lookup
+     * allocates a fresh id instead of two DTOs ever sharing one.
+     */
+    @Synchronized
+    fun claim(kind: String, stableId: Int, dtoId: String) {
+        val owner = owners[stableId]
+        if (owner != null && (owner.kind != kind || owner.dtoId != dtoId)) {
+            val ownerKey = "${owner.kind}:${owner.dtoId}"
+            if (assignments[ownerKey] == stableId) assignments.remove(ownerKey)
+            owners.remove(stableId)
+        }
+        val key = "$kind:$dtoId"
+        val previous = assignments[key]
+        if (previous != null && previous != stableId) {
+            val previousOwner = owners[previous]
+            if (previousOwner != null && previousOwner.kind == kind && previousOwner.dtoId == dtoId) {
+                owners.remove(previous)
+            }
+        }
+        owners[stableId] = Owner(kind, dtoId)
+        assignments[key] = stableId
+    }
+
     fun series(dtoId: String): Int = of(KIND_SERIES, dtoId)
     fun book(dtoId: String): Int = of(KIND_BOOK, dtoId)
     fun collection(dtoId: String): Int = of(KIND_COLLECTION, dtoId)
@@ -73,4 +99,7 @@ object StableIds {
 
     fun reserveBook(stableId: Int, dtoId: String): Boolean = reserve(KIND_BOOK, stableId, dtoId)
     fun reserveReadList(stableId: Int, dtoId: String): Boolean = reserve(KIND_READLIST, stableId, dtoId)
+
+    fun claimBook(stableId: Int, dtoId: String) = claim(KIND_BOOK, stableId, dtoId)
+    fun claimReadList(stableId: Int, dtoId: String) = claim(KIND_READLIST, stableId, dtoId)
 }

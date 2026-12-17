@@ -137,8 +137,10 @@ import coil3.request.ImageRequest
 import coil3.request.transformations
 import coil3.size.Size
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
+import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.image.BorderCropTransformation
 import com.kmworks.kmreader.core.image.upscale.EnhancementCache
 import com.kmworks.kmreader.core.image.upscale.EnhancementDecoder
@@ -279,6 +281,23 @@ fun ReaderScreen(
     // book id guards against using the old book's mapping while a switch is still loading.
     var presentedDtoBookId by rememberSaveable { mutableIntStateOf(0) }
     var presentedBookDtoId by rememberSaveable { mutableStateOf<String?>(null) }
+    val restoredDtoId = when {
+        presentedDtoBookId == presentedBook.id -> presentedBookDtoId
+        presentedBook.id == book.id -> entryBookDtoId
+        else -> null
+    }
+    // Restored pair after process death: claim the saved stable id during composition, before the
+    // page-stack lists underneath project colliding ids or the load asks the repository for a
+    // mapping. The host claims the entry book; a book the session continued into only lives in the
+    // saved `presentedBook` slot, so it is claimed here. A colliding mapping already registered
+    // for this id must lose to the saved one, not hide it.
+    remember(presentedBook.id, restoredDtoId) {
+        if (restoredDtoId != null && DetailIdRegistry.bookDtoId(presentedBook.id) != restoredDtoId) {
+            StableIds.claimBook(presentedBook.id, restoredDtoId)
+            DetailIdRegistry.registerBook(presentedBook.id, restoredDtoId)
+        }
+        restoredDtoId
+    }
 
     // Mirrors the original shouldShowControls (initially false): the chrome stays hidden while
     // loading and reading; only a tap reveals it
@@ -387,11 +406,6 @@ fun ReaderScreen(
         // context the view model already resolved (mirrors resolvedReadListContext living in the session)
         // startAtEnd only applies to the route's entry book: books opened inside this session carry their
         // own resume position (the backward seam passes startAtEnd to openBook instead)
-        val restoredDtoId = when {
-            presentedDtoBookId == presentedBook.id -> presentedBookDtoId
-            presentedBook.id == book.id -> entryBookDtoId
-            else -> null
-        }
         viewModel.load(
             presentedBook,
             readListStableId,
@@ -825,6 +839,20 @@ fun ReaderScreen(
             return@LaunchedEffect
         }
         if (isWebtoon) {
+            // Align the rebuilt list to the outgoing surface's visible cell instead of trusting
+            // the page counter: while a paged turn is settling `page` can lag behind its settled
+            // cell, and seeding webtoon from that stale page would land one cell earlier.
+            val sourceCell = turnStateAnchorCell
+            val position = sourceCell?.readerPosition(page) ?: turnStateAnchorPosition
+            val target = when (sourceCell) {
+                is ReaderViewItem.End, is ReaderViewItem.PreviousEnd ->
+                    ReaderViewItemAnchor.indexOf(items, sourceCell)
+                else -> items.indexOfPosition(position)
+            }
+            if (target >= 0 && target != webtoonState.firstVisibleItemIndex) {
+                webtoonState.scrollToItem(target)
+            }
+            if (target >= 0) page = position.page
             turnStateAnchorReady = true
             positionedGeneration = navigationGeneration
             return@LaunchedEffect
