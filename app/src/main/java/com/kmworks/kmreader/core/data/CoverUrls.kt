@@ -15,6 +15,14 @@ import kotlinx.coroutines.flow.update
  * from the current [ApiClients]. Every DTO -> UI mapper registers here, so screens never need to
  * assemble their own `stableId -> url` maps and a base-url/login change can never leave a stale
  * absolute URL behind.
+ *
+ * Change notification is **per id** ([versionFor]), not one global counter. A card composes before
+ * its row is registered sometimes (the Home tab paints a cached first page, the live projection
+ * registers covers one load later, On My Device settles its cover files asynchronously), so a card
+ * needs to be woken when *its own* id finally resolves. With a single global version, registering
+ * any one row invalidated every visible card's URL lookup and re-issued every cover request — a
+ * recomposition/request storm that shows up as scroll jank whenever a page load overlaps scrolling.
+ * A per-id counter keeps that wake-up scoped to the one card that actually changed.
  */
 object CoverUrlRegistry {
 
@@ -24,23 +32,26 @@ object CoverUrlRegistry {
 
     private val refs = ConcurrentHashMap<Int, CoverRef>()
 
-    private val _version = MutableStateFlow(0)
+    /**
+     * One counter per stable id. Only cards observing [stableId] are invalidated when that id's
+     * ref changes. Entries live as long as the process (like [refs]) so a card that re-enters
+     * composition keeps its counter; new ids get a fresh zero counter.
+     */
+    private val versions = ConcurrentHashMap<Int, MutableStateFlow<Int>>()
+
+    /** Cards rendered from a plain `imageUrl` (no stable id) never consult the registry. */
+    private val noVersion = MutableStateFlow(0)
 
     /**
-     * Bumped whenever an id that could not be resolved before becomes resolvable: a mapper
-     * registered a new ref, a local cover file appeared, or the table was cleared.
-     *
-     * The registry is a plain map, so a card composed while its row was not registered yet kept the
-     * placeholder for as long as it stayed composed — the URL was resolved inside a `remember` that
-     * nothing invalidated. Re-entering the tab recreated the composable and "fixed" it. `CoverArt`
-     * keys its URL lookup on this version instead, so the cover lands as soon as the row it belongs
-     * to is projected, whatever order the list, the projection and the composition happened in.
+     * Version of one id's ref; bumps only when THIS id is (re)registered or the registry is
+     * cleared. Null [stableId] yields a counter that never changes, so callers can subscribe
+     * unconditionally without special-casing id-less covers.
      */
-    val version: StateFlow<Int> = _version.asStateFlow()
+    fun versionFor(stableId: Int?): StateFlow<Int> =
+        if (stableId == null) noVersion else versions.getOrPut(stableId) { MutableStateFlow(0) }
 
-    /** See [version]; called by the mappers and by [LocalCoverRegistry]. */
-    fun bumpVersion() {
-        _version.update { it + 1 }
+    private fun bump(stableId: Int) {
+        versions.getOrPut(stableId) { MutableStateFlow(0) }.update { it + 1 }
     }
 
     fun registerSeries(stableId: Int, dtoId: String) = put(stableId, CoverRef(Kind.Series, dtoId))
@@ -82,12 +93,24 @@ object CoverUrlRegistry {
     fun clear() {
         if (refs.isEmpty()) return
         refs.clear()
-        bumpVersion()
+        // Every id now resolves to null; wake every card that had a version subscription.
+        versions.values.forEach { it.update { version -> version + 1 } }
+    }
+
+    /**
+     * A local cover file for [dtoId] appeared or was evicted. Wake only the cards whose ref points
+     * at this dto id (a single series/book plus any list deriving its cover from it), instead of
+     * every card on screen as the old global bump did.
+     */
+    fun bumpVersionForDto(dtoId: String) {
+        refs.forEach { (stableId, ref) ->
+            if (ref.dtoId == dtoId) bump(stableId)
+        }
     }
 
     private fun put(stableId: Int, ref: CoverRef) {
         val previous = refs.put(stableId, ref)
-        if (previous != ref) bumpVersion()
+        if (previous != ref) bump(stableId)
         if (previous != null && previous != ref) {
             // The UI uses Int stableIds; if one id maps to another DTO covers get mixed up, so this must be traceable in the logs.
             AppLog.w(

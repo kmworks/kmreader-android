@@ -25,8 +25,9 @@ object LocalCoverRegistry {
             paths.put(dtoId, file.path) != file.path
         }
         // A cover that was not resolvable at composition time must wake the cards that gave up on it
-        // (see [CoverUrlRegistry.version]); re-registering the same path is not a change.
-        if (changed) CoverUrlRegistry.bumpVersion()
+        // (see [CoverUrlRegistry.versionFor]); re-registering the same path is not a change. Only the
+        // cards whose ref points at this dto id are woken, not every cover on screen.
+        if (changed) CoverUrlRegistry.bumpVersionForDto(dtoId)
     }
 
     /** `file://` URI of the cover, or null when unknown or already evicted from the cache. */
@@ -41,12 +42,16 @@ object LocalCoverRegistry {
     }
 
     fun remove(dtoId: String) {
-        if (paths.remove(dtoId) != null) CoverUrlRegistry.bumpVersion()
+        if (paths.remove(dtoId) != null) CoverUrlRegistry.bumpVersionForDto(dtoId)
     }
 
     fun clear() {
         if (paths.isEmpty()) return
+        // Wake the cards for every dto id that had a local cover. Clearing a whole local library can
+        // drop many covers at once, so this still touches many cards — but only the ones that were
+        // actually backed by a local file, never the whole server shelf.
+        val affected = paths.keys.toList()
         paths.clear()
-        CoverUrlRegistry.bumpVersion()
+        affected.forEach(CoverUrlRegistry::bumpVersionForDto)
     }
 }
