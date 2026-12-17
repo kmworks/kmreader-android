@@ -304,3 +304,27 @@ object ReaderViewItemAnchor {
         } ?: -1
     }
 }
+
+/**
+ * Resolve one logical page turn without interpreting an outgoing cell's index in a regenerated list.
+ * Ordinary turns keep using the navigation index so quick repeated taps retain their existing behavior.
+ * While an anchor overlay owns the screen, its logical position is the only safe turn origin.
+ */
+fun resolveReaderPageTurnTarget(
+    items: List<ReaderViewItem>,
+    navigationIndex: Int,
+    direction: Int,
+    anchorPending: Boolean,
+    visibleItem: ReaderViewItem? = null,
+    preferredPage: Int? = null,
+): Int? {
+    if (!anchorPending) return navigationIndex + direction
+    val visible = visibleItem ?: return null
+    val origin = when (visible) {
+        is ReaderViewItem.End, is ReaderViewItem.PreviousEnd ->
+            ReaderViewItemAnchor.indexOf(items, visible)
+        else -> visible.readerPosition(preferredPage)?.let(items::indexOfPosition) ?: -1
+    }
+    if (origin < 0) return null
+    return origin + direction
+}

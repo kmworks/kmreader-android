@@ -160,24 +160,25 @@ class OfflineProgressStore @Inject constructor(
     /**
      * Drops a pending write the server permanently rejected or that the server has already moved
      * past. [mirror] is optional: a stale write is discarded in favour of the authoritative server
-     * state when the caller has it.
+     * state when the caller has it. Returns true only when [sent] was still the pending intent.
      */
     suspend fun discard(
         cacheNamespace: String,
         bookDtoId: String,
         sent: PendingProgress,
         mirror: ProgressMirror? = null,
-    ) {
-        updateBook(cacheNamespace, bookDtoId) { state ->
+    ): Boolean {
+        val result = updateBookResult(cacheNamespace, bookDtoId) { state ->
             if (state.pending == sent) {
                 state.copy(
                     pending = null,
                     mirror = mirror ?: state.mirror,
-                )
+                ) to true
             } else {
-                state
-            } to Unit
+                state to false
+            }
         }
+        return result as Boolean
     }
 
     suspend fun clear(cacheNamespace: String, bookDtoId: String) {

@@ -42,6 +42,7 @@ class ProgressSyncService @Inject constructor(
     private val detailRepository: DetailRepository,
     private val epubRepository: EpubRepository,
     private val store: OfflineProgressStore,
+    private val deliveryLocks: ProgressDeliveryLocks,
     private val contentChangeBus: ContentChangeBus,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -112,6 +113,27 @@ class ProgressSyncService @Inject constructor(
         cacheNamespace: String,
         bookDtoId: String,
         pending: PendingProgress,
+    ): ReplayOutcome = deliveryLocks.forBook(cacheNamespace, bookDtoId).withLock {
+        // Capture the intent generation before rechecking the pending intent. recordIntent enqueues
+        // under the intent lock before bumping the generation, so reading generation first can only
+        // pair an old generation with an old pending value; the reverse order (pending then
+        // generation) could pair a newer generation with the old pending and let this replay claim
+        // ownership of an intent it no longer represents.
+        val generation = deliveryLocks.currentGeneration(cacheNamespace, bookDtoId)
+        // Recheck the durable intent under the shared delivery lock: a live upload may have
+        // acknowledged or superseded the captured intent since syncPending read it, and uploading
+        // it now would regress the server with nothing queued to repair it.
+        if (store.state(cacheNamespace, bookDtoId).pending != pending) {
+            return@withLock ReplayOutcome.Keep
+        }
+        replayLocked(cacheNamespace, bookDtoId, pending, generation)
+    }
+
+    private suspend fun replayLocked(
+        cacheNamespace: String,
+        bookDtoId: String,
+        pending: PendingProgress,
+        generation: Long,
     ): ReplayOutcome {
         val clients = currentClients(cacheNamespace) ?: return ReplayOutcome.Keep
         val fetched = fetchBook(clients, bookDtoId)
@@ -131,8 +153,11 @@ class ProgressSyncService @Inject constructor(
         if (OfflineProgressResolver.isStale(serverProgress?.lastModified, pending.createdAtMs)) {
             AppLog.i(TAG, "dropping stale progress for $bookDtoId queued at ${pending.createdAtMs}")
             val mirror = serverProgress?.let { OfflineProgressResolver.mirrorFromServer(it) }
-            store.discard(cacheNamespace, bookDtoId, pending, mirror)
-            announce(bookDtoId, pending)
+            if (store.discard(cacheNamespace, bookDtoId, pending, mirror)) {
+                deliveryLocks.announceIfCurrent(cacheNamespace, bookDtoId, generation) {
+                    announce(bookDtoId, pending)
+                }
+            }
             return ReplayOutcome.Dropped
         }
 
@@ -146,7 +171,9 @@ class ProgressSyncService @Inject constructor(
                 } else {
                     // Replay through the upload-only boundary: reportProgressionResult would replace
                     // the pending value, making the acknowledgement/discard below miss its target.
-                    epubRepository.uploadProgression(bookDtoId, progression)
+                    // Pass the captured session's clients so a server switch mid-replay cannot send
+                    // this namespace's locator to a different instance.
+                    epubRepository.uploadProgression(clients, bookDtoId, progression)
                 }
             }
             ProgressIntent.PAGE -> clients.books.markBookReadProgress(
@@ -162,8 +189,13 @@ class ProgressSyncService @Inject constructor(
 
         when (result) {
             is RemoteWriteResult.Accepted -> {
-                store.acknowledge(cacheNamespace, bookDtoId, pending)
-                announce(bookDtoId, pending)
+                // Only announce when this exact intent was still the pending one and no newer
+                // local write replaced it since the lock was taken; that write owns the UI state.
+                if (store.acknowledge(cacheNamespace, bookDtoId, pending)) {
+                    deliveryLocks.announceIfCurrent(cacheNamespace, bookDtoId, generation) {
+                        announce(bookDtoId, pending)
+                    }
+                }
                 refreshMirror(clients, cacheNamespace, bookDtoId)
                 return ReplayOutcome.Replayed
             }
@@ -171,8 +203,11 @@ class ProgressSyncService @Inject constructor(
                 if (OfflineProgressResolver.isPermanentRejection(result.code)) {
                     AppLog.w(TAG, "dropping rejected progress for $bookDtoId: HTTP ${result.code}")
                     val mirror = serverProgress?.let { OfflineProgressResolver.mirrorFromServer(it) }
-                    store.discard(cacheNamespace, bookDtoId, pending, mirror)
-                    announce(bookDtoId, pending)
+                    if (store.discard(cacheNamespace, bookDtoId, pending, mirror)) {
+                        deliveryLocks.announceIfCurrent(cacheNamespace, bookDtoId, generation) {
+                            announce(bookDtoId, pending)
+                        }
+                    }
                     return ReplayOutcome.Dropped
                 }
             }

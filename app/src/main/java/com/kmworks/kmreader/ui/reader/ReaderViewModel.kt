@@ -6,10 +6,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.AdjacentBooksResolver
+import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ReaderReadListContext
 import com.kmworks.kmreader.core.data.ReaderRepository
+import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.download.DownloadKind
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.download.OfflineLibrary
@@ -32,9 +34,11 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.min
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -120,6 +124,9 @@ class ReaderViewModel @Inject constructor(
 
     private var loadedBookId: Int? = null
 
+    /** Bumped on every load; async work from an older load checks it before touching shared state. */
+    private var loadGeneration: Int = 0
+
     /** Downloaded page images ([DownloadKind.Pages]), keyed by page number. */
     private val localPageFiles = ConcurrentHashMap<Int, File>()
 
@@ -142,7 +149,10 @@ class ReaderViewModel @Inject constructor(
     /** Image entry names of the downloaded archive, keyed by one-based page number. */
     private var localArchiveEntries: Map<Int, String> = emptyMap()
 
-    private val extractingPages = ConcurrentHashMap.newKeySet<Int>()
+    /** Keyed by book identity + page, so an old book's in-flight extraction cannot mask a new book's same page. */
+    private data class PageExtractionKey(val dtoId: String, val pageNumber: Int)
+
+    private val extractingPages = ConcurrentHashMap.newKeySet<PageExtractionKey>()
 
     /**
      * Ratios measured on this book (server page number → width/height), the counterpart of the
@@ -196,9 +206,15 @@ class ReaderViewModel @Inject constructor(
      * seam any more (that one resumes the previous book's own progress, so walking back does not record the
      * book as finished); it is kept for entries that really mean "the end of this book".
      */
-    fun load(book: Book, readListStableId: Int? = null, startAtEnd: Boolean = false) {
+    fun load(
+        book: Book,
+        readListStableId: Int? = null,
+        startAtEnd: Boolean = false,
+        knownDtoId: String? = null,
+    ) {
         if (loadedBookId == book.id) return
         loadedBookId = book.id
+        val generation = ++loadGeneration
         // Local page indexes are per book; a sibling opened through the reader must not reuse them.
         localPageFiles.clear()
         archivePages.clear()
@@ -206,15 +222,26 @@ class ReaderViewModel @Inject constructor(
         localPages.clear()
         localArchiveEntries = emptyMap()
         localKind = null
-        extractingPages.clear()
         measuredDims.clear()
         localBookIsPdf = false
+        // Solo pages belong to the previous book; keeping them until the new read resolves shows
+        // (and lets actions apply) the old book's solo set, and a failed read would leave it forever.
+        _soloPages.value = emptySet()
         // Reset progress-gate state on book change (mirrors the original rebuilding the gate on every loadBook)
         sessionStartPage = null
         hasRecordedProgress = false
         lastReportedPage = 0
         lastSettledPage = 0
-        val dtoId = readerRepository.bookDtoId(book.id)
+        // Restored reader route after process death: the in-memory stable-id registry is gone, so
+        // claim the saved stable id (evicting any colliding DTO) and register the DTO mapping again
+        // before any sibling/detail lookup needs it. The saved id wins over a mapping the registry
+        // may already hold for a different DTO that took the same id while restoring.
+        val dtoId = knownDtoId?.also { dto ->
+            if (DetailIdRegistry.bookDtoId(book.id) != dto) {
+                StableIds.claimBook(book.id, dto)
+                DetailIdRegistry.registerBook(book.id, dto)
+            }
+        } ?: readerRepository.bookDtoId(book.id)
         if (dtoId == null) {
             _uiState.value = ReaderUiState(status = ReaderPagesStatus.Error, bookId = book.id)
             return
@@ -224,18 +251,38 @@ class ReaderViewModel @Inject constructor(
             bookId = book.id,
             bookDtoId = dtoId,
         )
+        // A newer load (or a return to a book with the same dto id after another book) makes this
+        // coroutine's remaining work stale even when the dto id matches again.
+        fun isCurrent(): Boolean = generation == loadGeneration && _uiState.value.bookDtoId == dtoId
         viewModelScope.launch {
+            // A cold restore can compose the reader before SessionManager has finished building its
+            // client: every repository answers empty while that client is missing, which used to
+            // commit Error for a server book with no retry. contentSession publishes a server only
+            // once its client exists (and Local at once), so wait for a signed-in session first.
+            // A persisted SignedOut or the other instance kind is a terminal mismatch: fail to the
+            // retryable error state instead of waiting forever on a session that will never match.
+            val localBook = com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)
+            if (!sessionManager.awaitContentSession(forLocalBook = localBook)) {
+                if (isCurrent()) {
+                    _uiState.update { current ->
+                        if (generation != loadGeneration || current.bookDtoId != dtoId) current
+                        else current.copy(status = ReaderPagesStatus.Error)
+                    }
+                }
+                return@launch
+            }
+            if (!isCurrent()) return@launch
             // One catalog read per book decides how many look-ahead derivations may run at once.
             // Done before Ready so the first probe window already uses the right budget.
             if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
                 val isPdf = runCatching { localPageProvider.book(dtoId)?.mediaType }
                     .getOrNull()
                     ?.let(LocalBookFormat::isPdf) == true
-                if (_uiState.value.bookDtoId == dtoId) localBookIsPdf = isPdf
+                if (isCurrent()) localBookIsPdf = isPdf
             }
             // Solo-page set (persisted locally; failures do not block)
             runCatching { settingsStore.soloPages(dtoId).first() }
-                .onSuccess { _soloPages.value = it }
+                .onSuccess { if (isCurrent()) _soloPages.value = it }
 
             val detail = runCatching { detailRepository.bookDetail(dtoId) }.getOrNull()
             // A downloaded book still has a server DTO id. The server may be unreachable, so the
@@ -261,7 +308,9 @@ class ReaderViewModel @Inject constructor(
             // Only a live answer may be mirrored: the download's cached sample is the older one this
             // mirror is supposed to beat, so writing it back would move the resume point backwards.
             val liveProgress = detail?.readProgress
-            if (namespace != null && liveProgress != null && localProgress?.pending == null) {
+            if (!localBook && namespace != null && liveProgress != null &&
+                localProgress?.pending == null && isCurrent()
+            ) {
                 runCatching {
                     progressStore.updateMirror(
                         namespace,
@@ -279,21 +328,30 @@ class ReaderViewModel @Inject constructor(
             }.getOrNull()
             val seriesDirection = series?.metadata?.readingDirection
             val unreadCount = series?.booksUnreadCount
+            // A newer book may have been opened while metadata was loading: never write its shared
+            // page/download fields from this stale coroutine.
+            if (!isCurrent()) return@launch
 
             // Downloaded content first: the page list may be unreachable offline, in which case the
             // local files (downloaded pages, archive entries, or rasterized PDF pages) stand in for it.
             val downloadKind = runCatching { offlineLibrary.kind(dtoId) }.getOrNull()
-            localKind = downloadKind
-            runCatching { offlineLibrary.pageFiles(dtoId) }.getOrDefault(emptyMap())
-                .let(localPageFiles::putAll)
-            localArchiveEntries = if (downloadKind == DownloadKind.Archive) {
+            if (!isCurrent()) return@launch
+            // Read every download-backed input before touching shared fields, then check freshness
+            // again: any of these calls may suspend long enough for another book to be opened.
+            val pageFiles = runCatching { offlineLibrary.pageFiles(dtoId) }.getOrDefault(emptyMap())
+            val archiveEntries = if (downloadKind == DownloadKind.Archive) {
                 runCatching { offlineLibrary.archiveEntries(dtoId) }.getOrDefault(emptyList())
                     .mapIndexed { index, entry -> (index + 1) to entry }
                     .toMap()
             } else {
                 emptyMap()
             }
+            if (!isCurrent()) return@launch
+            localKind = downloadKind
+            localPageFiles.putAll(pageFiles)
+            localArchiveEntries = archiveEntries
             val dtos = runCatching { readerRepository.pages(dtoId) }.getOrDefault(emptyList())
+            if (!isCurrent()) return@launch
             val pages = when {
                 dtos.isNotEmpty() -> dtos.map { dto ->
                     ReaderPage(
@@ -323,7 +381,7 @@ class ReaderViewModel @Inject constructor(
             // update{}, not value = copy(): a measurement can land between the read and the write,
             // and a stale whole-state assignment used to erase it (and the resulting re-layout).
             _uiState.update { current ->
-                if (current.bookDtoId != dtoId) return@update current
+                if (generation != loadGeneration || current.bookDtoId != dtoId) return@update current
                 when {
                     pages.isEmpty() -> ReaderUiState(
                         status = ReaderPagesStatus.Error,
@@ -345,19 +403,23 @@ class ReaderViewModel @Inject constructor(
             }
             // Deferred, like the original: neither the read list context nor the sibling lookup delays the
             // first render, and both are consumed only by the end page and the continuation.
-            if (_uiState.value.status == ReaderPagesStatus.Ready) {
+            if (generation == loadGeneration && _uiState.value.status == ReaderPagesStatus.Ready) {
                 val context = resolveReadListContext(dtoId, readListStableId)
-                if (_uiState.value.bookDtoId != dtoId) return@launch
+                if (!isCurrent()) return@launch
                 if (context != null) {
                     _uiState.update { state ->
-                        if (state.bookDtoId != dtoId) state else state.copy(
-                            readListId = context.readListId,
-                            readListName = context.name,
-                        )
+                        if (generation != loadGeneration || state.bookDtoId != dtoId) {
+                            state
+                        } else {
+                            state.copy(
+                                readListId = context.readListId,
+                                readListName = context.name,
+                            )
+                        }
                     }
                     readListReadingService.record(context.readListId, dtoId)
                 }
-                resolveAdjacent(dtoId, context?.readListId)
+                resolveAdjacent(dtoId, context?.readListId, generation)
             }
         }
     }
@@ -368,11 +430,9 @@ class ReaderViewModel @Inject constructor(
         // A downloaded PDF is one file: the comic reader rasterizes its pages on demand, so the
         // page list comes from the page count recorded in meta.txt.
         DownloadKind.Pdf -> (1..offlineLibrary.pageCount(dtoId)).toList()
-        else -> {
-            runCatching { offlineLibrary.pageFiles(dtoId) }.getOrDefault(emptyMap())
-                .let(localPageFiles::putAll)
-            localPageFiles.keys.sorted()
-        }
+        // [load] already published this book's page files into `localPageFiles`; reuse them rather
+        // than re-reading (and mutating the shared map after another load may have cleared it).
+        else -> localPageFiles.keys.sorted()
     }
 
     /**
@@ -394,12 +454,13 @@ class ReaderViewModel @Inject constructor(
      * Resolves the previous/next sibling books (mirrors the original resolveAdjacentBooks). Only the end
      * page consumes the result, so a failure is recorded on the state instead of failing the load.
      */
-    private suspend fun resolveAdjacent(dtoId: String, readListId: String?) {
+    private suspend fun resolveAdjacent(dtoId: String, readListId: String?, generation: Int) {
         val adjacent = adjacentBooksResolver.resolve(dtoId, readListId)
         // A different book was opened while the lookup was in flight
-        if (_uiState.value.bookDtoId != dtoId) return
+        if (generation != loadGeneration || _uiState.value.bookDtoId != dtoId) return
         _uiState.update { state ->
-            if (state.bookDtoId != dtoId) state else state.copy(adjacent = adjacent)
+            if (generation != loadGeneration || state.bookDtoId != dtoId) state
+            else state.copy(adjacent = adjacent)
         }
     }
 
@@ -407,10 +468,12 @@ class ReaderViewModel @Inject constructor(
     fun retryAdjacent() {
         val state = _uiState.value
         val dtoId = state.bookDtoId ?: return
+        val generation = loadGeneration
         _uiState.update { current ->
-            if (current.bookDtoId != dtoId) current else current.copy(adjacent = ReaderAdjacentBooks())
+            if (generation != loadGeneration || current.bookDtoId != dtoId) current
+            else current.copy(adjacent = ReaderAdjacentBooks())
         }
-        viewModelScope.launch { resolveAdjacent(dtoId, state.readListId) }
+        viewModelScope.launch { resolveAdjacent(dtoId, state.readListId, generation) }
     }
 
     /**
@@ -421,14 +484,16 @@ class ReaderViewModel @Inject constructor(
      */
     fun refreshUnreadCount() {
         val dtoId = _uiState.value.bookDtoId ?: return
+        val generation = loadGeneration
         viewModelScope.launch {
             val detail = runCatching { detailRepository.bookDetail(dtoId) }.getOrNull()
             val series = runCatching {
                 detail?.seriesId?.let { detailRepository.seriesDetail(it) }
             }.getOrNull() ?: return@launch
-            if (_uiState.value.bookDtoId != dtoId) return@launch
+            if (generation != loadGeneration || _uiState.value.bookDtoId != dtoId) return@launch
             _uiState.update { state ->
-                if (state.bookDtoId != dtoId) state else state.copy(unreadCount = series.booksUnreadCount)
+                if (generation != loadGeneration || state.bookDtoId != dtoId) state
+                else state.copy(unreadCount = series.booksUnreadCount)
             }
         }
     }
@@ -568,10 +633,11 @@ class ReaderViewModel @Inject constructor(
 
     /** Extracts one archive entry in the background; page URIs resolve to the file on the next read. */
     private fun requestArchivePage(dtoId: String, pageNumber: Int) {
-        if (!extractingPages.add(pageNumber)) return
+        val key = PageExtractionKey(dtoId, pageNumber)
+        if (!extractingPages.add(key)) return
         viewModelScope.launch(Dispatchers.IO) {
             val file = runCatching { offlineLibrary.extractArchivePage(dtoId, pageNumber) }.getOrNull()
-            extractingPages.remove(pageNumber)
+            extractingPages.remove(key)
             if (file != null && _uiState.value.bookDtoId == dtoId) {
                 archivePages[pageNumber] = file
                 localPageProvider.aspectRatio(file)?.let { recordRatio(dtoId, pageNumber, it) }
@@ -582,10 +648,11 @@ class ReaderViewModel @Inject constructor(
 
     /** Rasterizes one PDF page in the background; page URIs resolve to the file on the next read. */
     private fun requestPdfPage(dtoId: String, pageNumber: Int) {
-        if (!extractingPages.add(pageNumber)) return
+        val key = PageExtractionKey(dtoId, pageNumber)
+        if (!extractingPages.add(key)) return
         viewModelScope.launch(Dispatchers.IO) {
             val file = runCatching { offlineLibrary.pdfPage(dtoId, pageNumber) }.getOrNull()
-            extractingPages.remove(pageNumber)
+            extractingPages.remove(key)
             if (file != null && _uiState.value.bookDtoId == dtoId) {
                 pdfPages[pageNumber] = file
                 localPageProvider.aspectRatio(file)?.let { recordRatio(dtoId, pageNumber, it) }
@@ -596,11 +663,12 @@ class ReaderViewModel @Inject constructor(
 
     /**
      * Extracts one page of an On My Device book in the background (archive entry or rasterized PDF
-     * page). Extraction is keyed by page so a fast flip never starts the same page twice, and a page
-     * that finishes after another book was opened is dropped instead of landing in the new session.
+     * page). Extraction is keyed by book + page so a fast flip never starts the same page twice,
+     * and a task finishing after another book was opened cannot remove that other book's in-flight
+     * marker for the same page number.
      */
     private fun requestLocalPage(dtoId: String, pageNumber: Int) {
-        if (!extractingPages.add(pageNumber)) return
+        if (!extractingPages.add(PageExtractionKey(dtoId, pageNumber))) return
         viewModelScope.launch(Dispatchers.IO) { extractLocalPage(dtoId, pageNumber) }
     }
 
@@ -626,7 +694,7 @@ class ReaderViewModel @Inject constructor(
             return
         }
         if (!com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) return
-        if (!extractingPages.add(pageNumber)) return
+        if (!extractingPages.add(PageExtractionKey(dtoId, pageNumber))) return
         val semaphore = if (localBookIsPdf) pdfProbeSemaphore else archiveProbeSemaphore
         viewModelScope.launch(Dispatchers.IO) {
             semaphore.withPermit { extractLocalPage(dtoId, pageNumber) }
@@ -634,8 +702,9 @@ class ReaderViewModel @Inject constructor(
     }
 
     private suspend fun extractLocalPage(dtoId: String, pageNumber: Int) {
+        val key = PageExtractionKey(dtoId, pageNumber)
         val file = runCatching { localPageProvider.pageFile(dtoId, pageNumber) }.getOrNull()
-        extractingPages.remove(pageNumber)
+        extractingPages.remove(key)
         if (file != null && _uiState.value.bookDtoId == dtoId) {
             localPages[pageNumber] = file
             localPageProvider.aspectRatio(file)?.let { recordRatio(dtoId, pageNumber, it) }
@@ -644,6 +713,8 @@ class ReaderViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        // Let the writer drain queued page/flush writes on the application scope, then exit.
+        progressSubmissions.close()
         _uiState.value.bookDtoId?.let { dtoId ->
             runCatching { offlineLibrary.closePdf(dtoId) }
         }
@@ -656,6 +727,88 @@ class ReaderViewModel @Inject constructor(
     private var lastReportedPage: Int = 0
     /** Last page of the most recently settled display cell (a dual pair reports its second page). */
     private var lastSettledPage: Int = 0
+
+    private data class ProgressSubmission(
+        val dtoId: String,
+        val namespace: String?,
+        val page: Int,
+        val completed: Boolean,
+        val announce: Boolean,
+        val progress: Float,
+    )
+
+    /** The instance that owns this session's books; captured per report so a later session switch cannot re-target a queued write. */
+    private fun activeProgressNamespace(): String? =
+        (sessionManager.activeSession.value as? ActiveSession.Komga)?.config?.cacheNamespace
+
+    /**
+     * One ordered writer for every progress write of this session. Independent coroutines racing to
+     * the server could deliver page 6 before page 5 (stored progress regresses) and then let the
+     * newer acknowledgement clear the pending queue. Submissions are queued synchronously in call
+     * order, drained on the application scope so writes survive the view model being cleared, and
+     * only the exit flush announces to the local shelves: once as soon as its intent is durable
+     * (so offline shelves update) and again after the server accepted it (so aggregates re-read
+     * the updated state). Per-page reports stay silent.
+     */
+    private val progressSubmissions = Channel<ProgressSubmission>(Channel.UNLIMITED)
+    private val progressDrained = CompletableDeferred<Unit>()
+    private val progressWriter: Job by lazy {
+        appScope.launch {
+            try {
+                for (submission in progressSubmissions) writeProgress(submission)
+            } finally {
+                progressDrained.complete(Unit)
+            }
+        }
+    }
+
+    private suspend fun writeProgress(submission: ProgressSubmission) {
+        val announce: (() -> Unit)? = if (submission.announce) {
+            {
+                actionRepository.announceBookProgress(
+                    submission.dtoId,
+                    submission.completed,
+                    submission.progress,
+                )
+            }
+        } else {
+            null
+        }
+        runCatching {
+            actionRepository.updateBookReadProgress(
+                bookDtoId = submission.dtoId,
+                page = submission.page,
+                completed = submission.completed,
+                namespace = submission.namespace,
+                // Announce as soon as the exit flush is durable (so offline shelves update), then
+                // again once the server accepted it so aggregates refresh with the new values.
+                onQueued = announce,
+                onDelivered = announce,
+            )
+        }.onFailure {
+            AppLog.w("ReaderVM", "progress PUT failed page=${submission.page}: ${it.message}")
+        }
+    }
+
+    /**
+     * The exit flush can arrive after the channel closed in [onCleared]; such writes are chained
+     * behind the writer and each other, so fallback submissions still persist in call order
+     * instead of racing each other once the drained signal fires.
+     */
+    private var fallbackTail: Job? = null
+
+    private fun enqueueProgress(submission: ProgressSubmission) {
+        progressWriter
+        if (progressSubmissions.trySend(submission).isSuccess) return
+        synchronized(this) {
+            val previous = fallbackTail
+            fallbackTail = appScope.launch {
+                previous?.join()
+                progressDrained.await()
+                writeProgress(submission)
+            }
+        }
+    }
 
     /** Reports reading progress (last page of the settled unit). Skipped when incognito; de-duplicated reporting only after passing the gate. */
     fun reportProgress(page: Int) {
@@ -674,15 +827,16 @@ class ReaderViewModel @Inject constructor(
         hasRecordedProgress = true
         if (page == lastReportedPage) return
         lastReportedPage = page
-        viewModelScope.launch {
-            runCatching {
-                actionRepository.updateBookReadProgress(
-                    bookDtoId = dtoId,
-                    page = page,
-                    completed = completed,
-                )
-            }.onFailure { AppLog.w("ReaderVM", "progress PUT failed page=$page: ${it.message}") }
-        }
+        enqueueProgress(
+            ProgressSubmission(
+                dtoId = dtoId,
+                namespace = activeProgressNamespace(),
+                page = page,
+                completed = completed,
+                announce = false,
+                progress = (page.toFloat() / pageCount).coerceIn(0f, 1f),
+            ),
+        )
     }
 
     /**
@@ -719,13 +873,16 @@ class ReaderViewModel @Inject constructor(
         if (!admitsRecording(target.page, target.completed, pageCount)) return
         hasRecordedProgress = true
         lastReportedPage = target.page
-        appScope.launch {
-            runCatching { actionRepository.updateBookReadProgress(dtoId, target.page, target.completed) }
-                .onSuccess { ok ->
-                    if (ok) actionRepository.announceBookProgress(dtoId, target.completed, target.progress)
-                }
-                .onFailure { AppLog.w("ReaderVM", "final progress PUT failed page=${target.page}: ${it.message}") }
-        }
+        enqueueProgress(
+            ProgressSubmission(
+                dtoId = dtoId,
+                namespace = activeProgressNamespace(),
+                page = target.page,
+                completed = target.completed,
+                announce = true,
+                progress = target.progress,
+            ),
+        )
     }
 
     /**
