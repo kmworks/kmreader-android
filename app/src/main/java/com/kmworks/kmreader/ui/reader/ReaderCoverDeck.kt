@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.kmworks.kmreader.data.ReaderViewItem
+import com.kmworks.kmreader.data.cellKey
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -160,6 +161,34 @@ internal class CoverDeckState(
     override val isScrolling: Boolean get() = dragging || animating
 
     private val lastIndex: Int get() = (itemCount - 1).coerceAtLeast(0)
+
+    /**
+     * Publishes the current cell list length. The list can shrink under the deck (rotation or a
+     * layout change regroups single pages into dual spreads), so indices captured against the old
+     * list must be clamped instead of indexing past the new end. A transition whose destination no
+     * longer exists is cancelled rather than left to commit against an unrelated cell.
+     */
+    fun updateItemCount(count: Int) {
+        itemCount = count
+        if (count <= 0) {
+            transitionJob?.cancel()
+            generation++
+            resetTransition()
+            frontIndex = 0
+            settledIndexState = 0
+            return
+        }
+        val last = count - 1
+        val previousFront = frontIndex
+        if (frontIndex > last) frontIndex = last
+        if (settledIndexState > last) settledIndexState = last
+        val target = targetIndex
+        if ((target != null && target !in 0..last) || frontIndex != previousFront) {
+            transitionJob?.cancel()
+            generation++
+            resetTransition()
+        }
+    }
 
     fun setExtent(px: Float) {
         if (px <= 0f || extentPx == px) return
@@ -444,10 +473,12 @@ internal fun CoverDeck(
     pageContent: @Composable (ReaderViewItem, Boolean) -> Unit,
 ) {
     SideEffect {
-        state.itemCount = items.size
+        state.updateItemCount(items.size)
         state.rtl = rtl
         state.zoomed = zoomed
     }
+    if (items.isEmpty()) return
+    val lastIndex = items.lastIndex
     val viewConfiguration = LocalViewConfiguration.current
     Box(
         modifier = modifier
@@ -497,8 +528,10 @@ internal fun CoverDeck(
                 }
             },
     ) {
-        val front = state.frontIndex
-        val target = state.targetIndex
+        // Clamp against the published list for this composition too: the SideEffect above updates
+        // the state one pass after a shrink, and composition must never index a stale slot.
+        val front = state.frontIndex.coerceIn(0, lastIndex)
+        val target = state.targetIndex?.takeIf { it in 0..lastIndex }
         val forward = target != null && target > front
         val backward = target != null && target < front
         // Role mapping mirrors the original slotRenderState:
@@ -540,7 +573,10 @@ internal fun CoverDeck(
         for (spec in slots) {
             val item = items[spec.index]
             val isFront = spec.index == front
-            key(item) {
+            // Key by the cell identity rather than the whole ReaderPage: a measured ratio changes
+            // the page value for the same cell, and keying on it rebuilt every slot (resetting the
+            // decoded painter state and flashing the placeholder on first load of each page).
+            key(item.cellKey) {
                 // A slot the user can see but must not touch (the page revealed under a forward
                 // turn, or the page sliding in over the front page): swallow its touches so an
                 // end-page button cannot fire mid-transition. The front slot stays interactive at

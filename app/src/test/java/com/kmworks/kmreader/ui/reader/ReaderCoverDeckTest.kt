@@ -3,6 +3,7 @@ package com.kmworks.kmreader.ui.reader
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -105,5 +106,53 @@ class ReaderCoverDeckTest {
 
         assertFalse(state.beginDrag())
         assertFalse(state.dragging)
+    }
+
+    @Test
+    fun `shrinking item count clamps the front slot instead of indexing out of range`() = runTest {
+        val state = CoverDeckState(initialIndex = 4, scope = this)
+        state.itemCount = 5
+        state.setExtent(1000f)
+
+        state.updateItemCount(3)
+
+        assertEquals(2, state.frontIndex)
+        assertEquals(2, state.settledIndex)
+        assertEquals(2, state.navigationIndex)
+        assertTrue(state.beginDrag())
+    }
+
+    @Test
+    fun `shrinking item count cancels a transition whose target no longer exists`() = runTest {
+        val state = CoverDeckState(initialIndex = 1, scope = this)
+        state.itemCount = 5
+        state.setExtent(1000f)
+        state.animateTo(2)
+        assertTrue(state.animating)
+
+        state.updateItemCount(2)
+
+        assertFalse(state.animating)
+        assertFalse(state.dragging)
+        assertNull(state.targetIndex)
+        assertEquals(1, state.frontIndex)
+        assertEquals(1, state.settledIndex)
+    }
+
+    @Test
+    fun `empty item count resets the deck to a safe state`() = runTest {
+        val state = CoverDeckState(initialIndex = 3, scope = this)
+        state.itemCount = 5
+        state.setExtent(1000f)
+        state.animateTo(4)
+        assertTrue(state.animating)
+
+        state.updateItemCount(0)
+
+        assertFalse(state.animating)
+        assertNull(state.targetIndex)
+        assertEquals(0, state.frontIndex)
+        assertEquals(0, state.settledIndex)
+        assertFalse(state.beginDrag())
     }
 }

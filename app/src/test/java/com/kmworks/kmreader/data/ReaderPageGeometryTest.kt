@@ -275,4 +275,173 @@ class ReaderPageGeometryTest {
         assertEquals(ReaderPosition(40), position)
         assertEquals(2, after.indexOfPosition(position))
     }
+
+    @Test
+    fun `ordinary turns keep using the active navigation index`() {
+        val items = listOf(
+            ReaderViewItem.Single(page(1)),
+            ReaderViewItem.Single(page(2)),
+            ReaderViewItem.Single(page(3)),
+        )
+        val unrelatedOverlay = ReaderViewItem.Single(page(99))
+
+        assertEquals(
+            2,
+            resolveReaderPageTurnTarget(
+                items = items,
+                navigationIndex = 1,
+                direction = 1,
+                anchorPending = false,
+                visibleItem = unrelatedOverlay,
+            ),
+        )
+        assertEquals(
+            0,
+            resolveReaderPageTurnTarget(
+                items = items,
+                navigationIndex = 1,
+                direction = -1,
+                anchorPending = false,
+                visibleItem = unrelatedOverlay,
+            ),
+        )
+    }
+
+    @Test
+    fun `pending forward turn starts from the visible cell after a seam disappears`() {
+        val items = listOf(
+            ReaderViewItem.Single(page(1)),
+            ReaderViewItem.Single(page(2)),
+            ReaderViewItem.Single(page(3)),
+            ReaderViewItem.End,
+        )
+        val visible = ReaderViewItem.Single(page(2))
+
+        // The outgoing list had PreviousEnd before these cells, so its raw index 2 would target End
+        // after +1. The visible page 2 maps to index 1 and must instead turn exactly to page 3.
+        val target = resolveReaderPageTurnTarget(
+            items = items,
+            navigationIndex = 2,
+            direction = 1,
+            anchorPending = true,
+            visibleItem = visible,
+            preferredPage = 2,
+        )
+
+        assertEquals(2, target)
+        assertEquals(listOf(3), items[target!!].pages)
+    }
+
+    @Test
+    fun `pending backward turn does not skip a page when a pair splits`() {
+        val before = listOf(
+            ReaderViewItem.Dual(page(38), page(39)),
+            ReaderViewItem.Single(page(40)),
+            ReaderViewItem.Single(page(41)),
+        )
+        val after = listOf(
+            ReaderViewItem.Single(page(38)),
+            ReaderViewItem.Single(page(39)),
+            ReaderViewItem.Single(page(40)),
+            ReaderViewItem.Single(page(41)),
+        )
+
+        val target = resolveReaderPageTurnTarget(
+            items = after,
+            navigationIndex = 1,
+            direction = -1,
+            anchorPending = true,
+            visibleItem = before[1],
+            preferredPage = 40,
+        )
+
+        // Raw index 1 - 1 would land on page 38, skipping the immediately preceding page 39.
+        assertEquals(1, target)
+        assertEquals(listOf(39), after[target!!].pages)
+    }
+
+    @Test
+    fun `pending turn respects the current dual page and split half`() {
+        val pair = ReaderViewItem.Dual(page(10), page(11))
+        val singles = listOf(
+            ReaderViewItem.Single(page(10)),
+            ReaderViewItem.Single(page(11)),
+            ReaderViewItem.Single(page(12)),
+        )
+        assertEquals(
+            1,
+            resolveReaderPageTurnTarget(
+                items = singles,
+                navigationIndex = 0,
+                direction = 1,
+                anchorPending = true,
+                visibleItem = pair,
+                preferredPage = 10,
+            ),
+        )
+        assertEquals(
+            2,
+            resolveReaderPageTurnTarget(
+                items = singles,
+                navigationIndex = 0,
+                direction = 1,
+                anchorPending = true,
+                visibleItem = pair,
+                preferredPage = 11,
+            ),
+        )
+
+        val secondHalf = ReaderViewItem.Half(page(12), secondHalf = true)
+        val halves = listOf(
+            ReaderViewItem.Single(page(11)),
+            ReaderViewItem.Half(page(12), secondHalf = false),
+            secondHalf,
+            ReaderViewItem.Single(page(13)),
+        )
+        assertEquals(
+            1,
+            resolveReaderPageTurnTarget(
+                items = halves,
+                navigationIndex = 0,
+                direction = -1,
+                anchorPending = true,
+                visibleItem = secondHalf,
+                preferredPage = 12,
+            ),
+        )
+        assertEquals(
+            3,
+            resolveReaderPageTurnTarget(
+                items = halves,
+                navigationIndex = 0,
+                direction = 1,
+                anchorPending = true,
+                visibleItem = secondHalf,
+                preferredPage = 12,
+            ),
+        )
+    }
+
+    @Test
+    fun `pending turn without a resolvable visible cell is ignored`() {
+        val items = listOf(ReaderViewItem.Single(page(1)), ReaderViewItem.End)
+        assertNull(
+            resolveReaderPageTurnTarget(
+                items = items,
+                navigationIndex = 1,
+                direction = 1,
+                anchorPending = true,
+                visibleItem = null,
+            ),
+        )
+        assertNull(
+            resolveReaderPageTurnTarget(
+                items = items,
+                navigationIndex = 1,
+                direction = 1,
+                anchorPending = true,
+                visibleItem = ReaderViewItem.Single(page(99)),
+            ),
+        )
+    }
 }

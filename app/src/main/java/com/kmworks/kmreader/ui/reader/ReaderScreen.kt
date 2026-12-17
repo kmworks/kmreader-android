@@ -2,6 +2,7 @@ package com.kmworks.kmreader.ui.reader
 
 import android.app.Activity
 import android.content.Context
+import android.os.Bundle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -81,6 +82,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -103,6 +106,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -112,6 +116,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -141,6 +146,7 @@ import com.kmworks.kmreader.core.image.upscale.EnhancementDecoder
 import com.kmworks.kmreader.core.image.upscale.ImageEnhancer
 import com.kmworks.kmreader.core.image.upscale.UpscaleConfig
 import com.kmworks.kmreader.data.Book
+import com.kmworks.kmreader.data.NotableEntity
 import com.kmworks.kmreader.data.ReaderPage
 import com.kmworks.kmreader.data.ReaderPosition
 import com.kmworks.kmreader.data.ReaderViewItem
@@ -149,6 +155,7 @@ import com.kmworks.kmreader.data.ReaderViewItemGenerator
 import com.kmworks.kmreader.data.cellKeys
 import com.kmworks.kmreader.data.indexOfPosition
 import com.kmworks.kmreader.data.readerPosition
+import com.kmworks.kmreader.data.resolveReaderPageTurnTarget
 import dagger.hilt.android.EntryPointAccessors
 import kotlin.math.abs
 import kotlin.math.max
@@ -164,6 +171,75 @@ import kotlinx.coroutines.launch
 
 private val PageFill = Color(0xFF1C1C1F)
 private val PageLine = Color.White.copy(alpha = 0.12f)
+
+/**
+ * Keeps the open book across process death: the reader session continues in the adjacent book it
+ * had opened, rather than falling back to the route's entry book. All fields are plain primitives.
+ */
+private val BookSaver: Saver<Book, Bundle> = Saver(
+    save = { book ->
+        Bundle().apply {
+            putInt("id", book.id)
+            putString("number", book.number)
+            putString("title", book.title)
+            putString("seriesTitle", book.seriesTitle)
+            putString("seriesDtoId", book.seriesDtoId)
+            putFloat("hue", book.hue)
+            putInt("pageCount", book.pageCount)
+            if (book.progress != null) putFloat("progress", book.progress)
+            putBoolean("oneshot", book.oneshot)
+            putString("author", book.author)
+            putString("mediaStatus", book.mediaStatus)
+            putString("mediaType", book.mediaType)
+            putBoolean("epubDivinaCompatible", book.epubDivinaCompatible)
+            putBoolean("deleted", book.deleted)
+            putStringArray(
+                "links",
+                book.links.flatMap { listOf(it.first, it.second) }.toTypedArray(),
+            )
+            putStringArray("entityNames", book.notableEntities.map { it.name }.toTypedArray())
+            putStringArray("entityKinds", book.notableEntities.map { it.kind }.toTypedArray())
+            if (book.lastReadAtMs != null) putLong("lastReadAtMs", book.lastReadAtMs)
+        }
+    },
+    restore = { bundle ->
+        val links = bundle.getStringArray("links").orEmpty()
+        val entityNames = bundle.getStringArray("entityNames").orEmpty()
+        val entityKinds = bundle.getStringArray("entityKinds").orEmpty()
+        Book(
+            id = bundle.getInt("id"),
+            number = bundle.getString("number").orEmpty(),
+            title = bundle.getString("title").orEmpty(),
+            seriesTitle = bundle.getString("seriesTitle").orEmpty(),
+            seriesDtoId = bundle.getString("seriesDtoId"),
+            hue = bundle.getFloat("hue"),
+            pageCount = bundle.getInt("pageCount"),
+            progress = if (bundle.containsKey("progress")) bundle.getFloat("progress") else null,
+            oneshot = bundle.getBoolean("oneshot"),
+            author = bundle.getString("author"),
+            mediaStatus = bundle.getString("mediaStatus") ?: "READY",
+            mediaType = bundle.getString("mediaType").orEmpty(),
+            epubDivinaCompatible = bundle.getBoolean("epubDivinaCompatible"),
+            deleted = bundle.getBoolean("deleted"),
+            links = links.toList().chunked(2).mapNotNull { pair ->
+                if (pair.size == 2) pair[0] to pair[1] else null
+            },
+            notableEntities = entityNames.indices.mapNotNull { index ->
+                entityKinds.getOrNull(index)?.let { kind -> NotableEntity(entityNames[index], kind) }
+            },
+            lastReadAtMs = if (bundle.containsKey("lastReadAtMs")) bundle.getLong("lastReadAtMs") else null,
+        )
+    },
+)
+
+/** Keeps a zoomed page panned within the scaled content bounds (no blank area revealed). */
+internal fun clampReaderPan(pan: Offset, scale: Float, size: IntSize): Offset {
+    if (scale <= 1.01f) return Offset.Zero
+    if (size.width <= 0 || size.height <= 0) return pan
+    val maxX = (size.width * (scale - 1f)) / 2f
+    val maxY = (size.height * (scale - 1f)) / 2f
+    return Offset(pan.x.coerceIn(-maxX, maxX), pan.y.coerceIn(-maxY, maxY))
+}
 
 /** Look-ahead geometry probe window, in reader cells (ahead of the preload Wi-Fi gate). */
 private const val ProbeWindowBefore = 2
@@ -246,8 +322,9 @@ fun ReaderScreen(
     val chromeTrack = lerp(readerBackground, pageContentColor, 0.35f)
 
     // The book on screen: the route's book, replaced when the end page opens the next one (mirrors the
-    // original currentBook, which the session keeps while the reader stays open)
-    var presentedBook by remember(book.id) { mutableStateOf(book) }
+    // original currentBook, which the session keeps while the reader stays open). Saved across process
+    // death so a restored reader continues in the book the session had opened, not the route's entry.
+    var presentedBook by rememberSaveable(book.id, stateSaver = BookSaver) { mutableStateOf(book) }
 
     // Mirrors the original shouldShowControls (initially false): the chrome stays hidden while
     // loading and reading; only a tap reveals it
@@ -299,9 +376,16 @@ fun ReaderScreen(
     val chromeShown = chromeVisible && !sheetOpen
 
     // Zoom: double tap toggles between 1x and the configured scale, pinch zooms continuously
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var pan by remember { mutableStateOf(Offset.Zero) }
-    var zoomed = zoom > 1.01f
+    // Session state per book: a neighbouring book opens at its own fit-to-page size, and every
+    // explicit navigation (below) also resets it, so a zoomed page never leaks onto another page.
+    var zoom by remember(presentedBook.id) { mutableFloatStateOf(1f) }
+    var pan by remember(presentedBook.id) { mutableStateOf(Offset.Zero) }
+    val zoomed = zoom > 1.01f
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    fun resetZoom() {
+        zoom = 1f
+        pan = Offset.Zero
+    }
 
     val view = LocalView.current
     // Content band: with "draw under cutout" off the pages are letterboxed out of the notch /
@@ -420,6 +504,12 @@ fun ReaderScreen(
     val isWebtoon = directionNow == ReadingDirection.Webtoon
     val isVertical = directionNow == ReadingDirection.Vertical
     val isPaged = !isWebtoon && !isVertical
+    // A direction change switches to another display surface fitted to the page; never carry a
+    // zoom/pan from the previous surface into it.
+    LaunchedEffect(presentedBook.id, directionNow) {
+        zoom = 1f
+        pan = Offset.Zero
+    }
 
     // Dual-page gating (mirrors the original shouldUseDualPage: landscape only; no dual pages for webtoon/vertical)
     val configuration = LocalConfiguration.current
@@ -488,7 +578,11 @@ fun ReaderScreen(
     // seam arriving later is an item insertion, not a new reading session: its dedicated anchor below
     // adjusts the index without destroying an active gesture or animation.
     val scope = rememberCoroutineScope()
-    val pagerState = key(ready, presentedBook.id) {
+    // `isWebtoon` is a key too: switching between webtoon and paged/vertical rebuilds the active
+    // scroll state at the current logical page (below), instead of keeping the inactive state at the
+    // page the book was opened on. Rebuilding against the published list keeps the visible cell
+    // stable for the frame before the new cell structure is published and anchored.
+    val pagerState = key(ready, presentedBook.id, isWebtoon) {
         val anchor = if (pageInitialized) page else (uiState.initialPage ?: 1)
         val start = if (ready) {
             items.indexOfFirst { it.pages.contains(anchor) }.coerceAtLeast(0)
@@ -497,7 +591,7 @@ fun ReaderScreen(
         }
         rememberPagerState(initialPage = start) { items.size.coerceAtLeast(1) }
     }
-    val webtoonState = key(ready, presentedBook.id) {
+    val webtoonState = key(ready, presentedBook.id, isWebtoon) {
         val anchor = if (pageInitialized) page else (uiState.initialPage ?: 1)
         val start = if (ready) {
             items.indexOfFirst { it.pages.contains(anchor) }.coerceAtLeast(0)
@@ -510,7 +604,7 @@ fun ReaderScreen(
     // It follows the same book/ready rules as the scroll states above, and every effect below talks to
     // the shared ReaderTurnState surface so the style can change without touching them.
     val coverDeck = isPaged && settings.pageTransition == PageTransitionStyle.Cover
-    val deckState = key(ready, presentedBook.id) {
+    val deckState = key(ready, presentedBook.id, isWebtoon) {
         val anchor = if (pageInitialized) page else (uiState.initialPage ?: 1)
         val start = if (ready) {
             items.indexOfFirst { it.pages.contains(anchor) }.coerceAtLeast(0)
@@ -546,7 +640,10 @@ fun ReaderScreen(
     var positionedGeneration by remember(presentedBook.id) { mutableLongStateOf(0L) }
     var geometryAnchorCell by remember(presentedBook.id) { mutableStateOf<ReaderViewItem?>(null) }
     var geometrySourceGeneration by remember(presentedBook.id) { mutableLongStateOf(0L) }
-    var anchorCells by remember(uiState.bookDtoId) { mutableStateOf(items) }
+    // Match renderedItems' lifecycle exactly. Loading's placeholder is just [End] while bookDtoId is
+    // already set; retaining it into Ready makes geometry treat that fake cell as the old position and
+    // deliberately scroll a previously unread book to its real End cell.
+    var anchorCells by remember(ready, presentedBook.id) { mutableStateOf(items) }
     SideEffect { outgoingTurnState.value = turnState to items }
 
     LaunchedEffect(generatedItems, isWebtoon) {
@@ -563,9 +660,15 @@ fun ReaderScreen(
 
             val needsGeometryAnchor = generatedItems.cellKeys() != items.cellKeys()
             if (needsGeometryAnchor) {
-                val current = if (isWebtoon) webtoonState.firstVisibleItemIndex else turnState.settledIndex
-                geometryAnchorCell = items.getOrNull(current)
-                geometrySourceGeneration = navigationGeneration
+                // An earlier structure publication may still be waiting for its destination to
+                // settle. Its Pager index still belongs to the pre-anchor list, while `items` is
+                // already the earlier new list: recapturing from it would overwrite the real old
+                // cell with an unrelated one. Keep the already-captured cell until it is consumed.
+                if (!geometryAnchorPending) {
+                    val current = if (isWebtoon) webtoonState.firstVisibleItemIndex else turnState.settledIndex
+                    geometryAnchorCell = items.getOrNull(current)
+                    geometrySourceGeneration = navigationGeneration
+                }
                 geometryAnchorPending = true
             }
             renderedItems = generatedItems
@@ -606,9 +709,12 @@ fun ReaderScreen(
     // Turn state → page number (paged/vertical modes). Observe only actual settled-index changes:
     // restarting this collector for every cell-list update creates a synthetic page event that can
     // feed back into navigation during initialization. The latest list is read without being a key.
+    // Webtoon has its own collector below: the pager state is frozen while webtoon is active, so
+    // letting this one run would publish its stale index as the current page.
     val observerItems = rememberUpdatedState(items)
     val observerGeneratedItems = rememberUpdatedState(generatedItems)
-    LaunchedEffect(turnState) {
+    LaunchedEffect(turnState, isWebtoon) {
+        if (isWebtoon) return@LaunchedEffect
         var firstCommittedEvent = true
         snapshotFlow {
             Triple(
@@ -730,6 +836,7 @@ fun ReaderScreen(
     LaunchedEffect(
         pageInitialized,
         coverDeck,
+        isWebtoon,
         layoutAnchorGenerationKey,
     ) {
         if (!pageInitialized) return@LaunchedEffect
@@ -767,7 +874,8 @@ fun ReaderScreen(
     // otherwise it warms the disk cache only: a prefetched
     // full-size decode would be rejected by the sized display request (Precision.EXACT), so decoding
     // here just burns heap on bitmaps that can never be shown.
-    LaunchedEffect(turnState, items, uiState.bookDtoId, imageLoader, settings.preloadProfile, wifiOnlyPreload, settings.upscale) {
+    LaunchedEffect(turnState, isWebtoon, items, uiState.bookDtoId, imageLoader, settings.preloadProfile, wifiOnlyPreload, settings.upscale) {
+        if (isWebtoon) return@LaunchedEffect
         snapshotFlow {
             Triple(
                 turnState.settledIndex,
@@ -840,8 +948,9 @@ fun ReaderScreen(
     }
     // Progress reporting (paged/vertical). Cell-list changes are not page turns: keep one collector
     // per turn state and read the latest list only after the rendered/generated structures agree.
-    LaunchedEffect(turnState, uiState.bookDtoId, progressArmed, turnStateAnchorReady) {
-        if (!progressArmed || !turnStateAnchorReady) return@LaunchedEffect
+    // Webtoon reports from its own active scroll state (below), never from the frozen pager index.
+    LaunchedEffect(turnState, uiState.bookDtoId, progressArmed, turnStateAnchorReady, isWebtoon) {
+        if (isWebtoon || !progressArmed || !turnStateAnchorReady) return@LaunchedEffect
         var firstCommittedEvent = true
         snapshotFlow {
             Triple(
@@ -925,7 +1034,10 @@ fun ReaderScreen(
             }
     }
 
-    val contentHidden = !turnStateAnchorReady || geometryAnchorPending
+    // The first Ready frame already has a Pager/Cover constructed at the restored page. There is no
+    // outgoing content to preserve, so an anchor overlay would only paint Loading's placeholder End.
+    // Hide content only for a real style hand-off after initialization, or for an actual geometry commit.
+    val contentHidden = geometryAnchorPending || (layoutAnchorInitialized && !turnStateAnchorReady)
     val anchorOverlayItem = if (contentHidden) {
         (if (geometryAnchorPending) geometryAnchorCell else turnStateOverlayCell)
             ?: items.firstOrNull { it.pages.contains(page) }
@@ -942,6 +1054,7 @@ fun ReaderScreen(
     val latestReaderPages = rememberUpdatedState(readerPages)
     val latestPreviousBook = rememberUpdatedState(previousBook)
     val latestAnchorOverlayItem = rememberUpdatedState(anchorOverlayItem)
+    val latestContentHidden = rememberUpdatedState(contentHidden)
     val latestIsWebtoon = rememberUpdatedState(isWebtoon)
 
     // Every action must inspect the same cell the user can actually see. During an anchor the raw
@@ -963,6 +1076,7 @@ fun ReaderScreen(
     // handed back to the route so that reader takes over.
     fun openNext(next: Book) {
         viewModel.flushProgress(page)
+        resetZoom()
         if (next.readerFormat == "EPUB") {
             onOpenBook(next, false)
             return
@@ -975,6 +1089,7 @@ fun ReaderScreen(
     // record the book as finished, and the seam card is a way back, not a way to finish it twice.
     fun openPrevious(previous: Book) {
         viewModel.flushProgress(page)
+        resetZoom()
         if (previous.readerFormat == "EPUB") {
             // Another reader takes over and resumes its own progress (startAtEnd stays false)
             onOpenBook(previous, false)
@@ -988,6 +1103,7 @@ fun ReaderScreen(
     fun jumpToPage(number: Int) {
         if (pageCount <= 0) return
         navigationGeneration++
+        resetZoom()
         val targetPage = number.coerceIn(1, pageCount)
         val currentItems = latestItems.value
         val target = currentItems.indexOfFirst { it.pages.contains(targetPage) }
@@ -1012,6 +1128,7 @@ fun ReaderScreen(
         val target = currentItems.indexOfFirst { it.pages.isNotEmpty() }
             .coerceIn(0, max(0, currentItems.lastIndex))
         navigationGeneration++
+        resetZoom()
         if (geometryAnchorPending) {
             geometryAnchorCell = currentItems.getOrNull(target)
             geometrySourceGeneration = navigationGeneration
@@ -1021,10 +1138,29 @@ fun ReaderScreen(
             else latestTurnState.value.animateTo(target)
         }
     }
+    // A hidden destination may still expose its pre-anchor navigation index. During either a geometry
+    // or style hand-off, resolve from the outgoing cell the user can actually see instead. If that
+    // cell has no logical destination in the current list, ignore this input rather than guessing.
+    fun pageTurnTarget(direction: Int): Int? {
+        val navigationIndex = if (latestIsWebtoon.value) {
+            webtoonState.firstVisibleItemIndex
+        } else {
+            latestTurnState.value.navigationIndex
+        }
+        return resolveReaderPageTurnTarget(
+            items = latestItems.value,
+            navigationIndex = navigationIndex,
+            direction = direction,
+            anchorPending = latestContentHidden.value,
+            visibleItem = latestAnchorOverlayItem.value,
+            preferredPage = page,
+        )
+    }
     // Single-tap/double-tap/long-press/pinch gestures (run in parallel inside one pointerInput so
     // they do not fight the Pager drag)
     fun stepPage(target: Int) {
         navigationGeneration++
+        resetZoom()
         val currentItems = latestItems.value
         val currentTurnState = latestTurnState.value
         val clamped = target.coerceIn(0, max(0, currentItems.lastIndex))
@@ -1041,6 +1177,20 @@ fun ReaderScreen(
             else currentTurnState.scrollTo(clamped)
         }
     }
+    // Webtoon's volume-key step: its active state is the LazyColumn, not the frozen pager.
+    fun stepWebtoon(target: Int) {
+        navigationGeneration++
+        resetZoom()
+        val currentItems = latestItems.value
+        val clamped = target.coerceIn(0, max(0, currentItems.lastIndex))
+        if (geometryAnchorPending) {
+            geometryAnchorCell = currentItems.getOrNull(clamped)
+            geometrySourceGeneration = navigationGeneration
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            webtoonState.animateScrollToItem(clamped)
+        }
+    }
     // True while the end-of-book cell owns the screen (the last cell of either pager)
     fun atEndPage(): Boolean = visibleItem() is ReaderViewItem.End
     // The end page has no page after it: turning past it opens the next book (the original pages
@@ -1055,7 +1205,8 @@ fun ReaderScreen(
     // Tap-zone navigation: one page per tap
     fun tapNext() {
         if (openNextIfAtEndPage()) return
-        stepPage(latestTurnState.value.navigationIndex + 1)
+        val target = pageTurnTarget(direction = 1) ?: return
+        if (isWebtoon) stepWebtoon(target) else stepPage(target)
     }
     // True while the previous book's end page owns the screen (the first cell of either pager)
     fun atPreviousEndPage(): Boolean = visibleItem() is ReaderViewItem.PreviousEnd
@@ -1069,7 +1220,8 @@ fun ReaderScreen(
     }
     fun tapPrevious() {
         if (openPreviousIfAtPreviousEndPage()) return
-        stepPage(latestTurnState.value.navigationIndex - 1)
+        val target = pageTurnTarget(direction = -1) ?: return
+        if (isWebtoon) stepWebtoon(target) else stepPage(target)
     }
     // Continuation gesture: the pager only holds this book's cells, so at the seam a drag has nowhere to
     // go — it turns into overscroll, and the part the pager could not consume reaches this connection as
@@ -1188,6 +1340,7 @@ fun ReaderScreen(
                                 // At the top of the scroll the previous book's end page opens that book
                                 if (!openPreviousIfAtPreviousEndPage()) {
                                     navigationGeneration++
+                                    resetZoom()
                                     webtoonState.animateScrollBy(-viewSize.height * settings.webtoonTapScrollPercentage / 100f)
                                 }
                             } else {
@@ -1198,6 +1351,7 @@ fun ReaderScreen(
                             if (isWebtoon) {
                                 if (!openNextIfAtEndPage()) {
                                     navigationGeneration++
+                                    resetZoom()
                                     webtoonState.animateScrollBy(viewSize.height * settings.webtoonTapScrollPercentage / 100f)
                                 }
                             } else {
@@ -1212,12 +1366,12 @@ fun ReaderScreen(
                 onDoubleTap = if (settings.doubleTapZoomMode == DoubleTapZoomMode.Enabled) {
                     {
                         if (zoom > 1.01f) {
-                            zoom = 1f
-                            pan = Offset.Zero
+                            resetZoom()
                         } else {
-                            zoom = settings.doubleTapZoomScale.coerceIn(1f, 8f)
+                            val next = settings.doubleTapZoomScale.coerceIn(1f, 8f)
+                            zoom = next
+                            pan = clampReaderPan(pan, next, viewportSize)
                         }
-                        zoomed = zoom > 1.01f
                     }
                 } else {
                     null
@@ -1242,9 +1396,10 @@ fun ReaderScreen(
                         val zoomChange = event.calculateZoom()
                         val panChange = event.calculatePan()
                         if (zoomChange != 1f || panChange != Offset.Zero) {
-                            zoom = (zoom * zoomChange).coerceIn(1f, 4f)
-                            zoomed = zoom > 1.01f
-                            if (zoom > 1.01f) pan += panChange
+                            val nextZoom = (zoom * zoomChange).coerceIn(1f, 4f)
+                            val nextPan = if (nextZoom > 1.01f) pan + panChange else Offset.Zero
+                            zoom = nextZoom
+                            pan = clampReaderPan(nextPan, nextZoom, viewportSize)
                             event.changes.forEach { if (it.pressed) it.consume() }
                         }
                     }
@@ -1259,12 +1414,19 @@ fun ReaderScreen(
     }
 
     val animatedZoom by animateFloatAsState(if (zoomed) zoom else 1f, label = "readerZoom")
-    val zoomModifier = Modifier.graphicsLayer {
-        scaleX = animatedZoom
-        scaleY = animatedZoom
-        translationX = pan.x
-        translationY = pan.y
-    }
+    val zoomModifier = Modifier
+        .onSizeChanged { size ->
+            viewportSize = size
+            pan = clampReaderPan(pan, zoom, size)
+        }
+        .graphicsLayer {
+            scaleX = animatedZoom
+            scaleY = animatedZoom
+            val maxX = (size.width * (animatedZoom - 1f)).coerceAtLeast(0f) / 2f
+            val maxY = (size.height * (animatedZoom - 1f)).coerceAtLeast(0f) / 2f
+            translationX = pan.x.coerceIn(-maxX, maxX)
+            translationY = pan.y.coerceIn(-maxY, maxY)
+        }
     val contentVisibilityModifier = Modifier.alpha(if (contentHidden) 0f else 1f)
 
     // Solo action for the current page (mirrors the original ReaderPageSoloActions: a portrait page
@@ -1315,7 +1477,17 @@ fun ReaderScreen(
             ReaderEndPage(
                 book = previous,
                 adjacent = ReaderAdjacentBooks(next = presentedBook, loaded = true),
-                unreadCount = if (uiState.readListId == null) uiState.unreadCount else null,
+                // The current series' unread count is only meaningful for this card when the
+                // finished book belongs to the same series (a read list can cross series).
+                unreadCount = if (
+                    uiState.readListId == null &&
+                    previous.seriesDtoId != null &&
+                    previous.seriesDtoId == presentedBook.seriesDtoId
+                ) {
+                    uiState.unreadCount
+                } else {
+                    null
+                },
                 relationTitle = uiState.readListName ?: previous.seriesTitle,
                 isRtl = directionNow == ReadingDirection.Rtl,
                 contentColor = pageContentColor,
@@ -1459,7 +1631,7 @@ fun ReaderScreen(
                         // native pager): no loading placeholder flash while turning pages
                         beyondViewportPageCount = 1,
                     ) { index ->
-                        val item = items[index]
+                        val item = items.getOrNull(index) ?: return@VerticalPager
                         when {
                             item is ReaderViewItem.End -> endPage(Modifier.fillMaxSize())
                             item is ReaderViewItem.PreviousEnd -> previousEndPage(Modifier.fillMaxSize())
@@ -1549,7 +1721,7 @@ fun ReaderScreen(
                         // Scroll mode keeps the plain pager slide; the Cover transition lives in the
                         // deck branch above (a per-page translationX inside the pager used to pin
                         // every composed page at the same spot, so dragging moved nothing).
-                        val item = items[index]
+                        val item = items.getOrNull(index) ?: return@HorizontalPager
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2109,7 +2281,7 @@ private fun WebtoonReader(
             contentPadding = PaddingValues(0.dp),
         ) {
             items(items.size) { index ->
-                val item = items[index]
+                val item = items.getOrNull(index) ?: return@items
                 Box(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.TopCenter,

@@ -13,9 +13,12 @@ import com.kmworks.kmreader.core.reading.OfflineProgressResolver
 import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.core.reading.PendingProgress
 import com.kmworks.kmreader.core.reading.ProgressIntent
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -41,6 +44,18 @@ class ActionRepository @Inject constructor(
     private companion object {
         const val TAG = "Actions"
     }
+
+    /**
+     * Serializes durable writes for one book: two in-flight read-progress PUTs could otherwise
+     * reach the server out of order (the older page landing last) and leave the stored progress
+     * behind the reader, while the newer acknowledgement had already cleared the pending queue.
+     * The lock is per namespace + book and is acquired before the store write so call order is
+     * preserved through queue + request + acknowledgement.
+     */
+    private val progressLocks = ConcurrentHashMap<String, Mutex>()
+
+    private fun progressLock(scope: String, bookDtoId: String): Mutex =
+        progressLocks.computeIfAbsent("$scope\u0000$bookDtoId") { Mutex() }
 
 
     suspend fun markSeriesRead(seriesDtoId: String): Boolean = actionOrFalse {
@@ -169,7 +184,9 @@ class ActionRepository @Inject constructor(
      */
     suspend fun updateBookReadProgress(bookDtoId: String, page: Int, completed: Boolean = false): Boolean {
         if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
-            return localCatalog.updateProgress(bookDtoId, page, completed)
+            return progressLock("local", bookDtoId).withLock {
+                localCatalog.updateProgress(bookDtoId, page, completed)
+            }
         }
         return queueAndPush(
             bookDtoId,
@@ -199,20 +216,22 @@ class ActionRepository @Inject constructor(
     ): Boolean {
         val namespace = (sessionManager.activeSession.value as? ActiveSession.Komga)
             ?.config?.cacheNamespace ?: return false
-        progressStore.queue(namespace, bookDtoId, pending)
-        val clients = sessionManager.clients.value
-        if (clients != null && clients.cacheNamespace == namespace) {
-            when (val result = request(clients)) {
-                is RemoteWriteResult.Accepted -> progressStore.acknowledge(namespace, bookDtoId, pending)
-                is RemoteWriteResult.Rejected -> {
-                    if (OfflineProgressResolver.isPermanentRejection(result.code)) {
-                        progressStore.discard(namespace, bookDtoId, pending)
+        return progressLock(namespace, bookDtoId).withLock {
+            progressStore.queue(namespace, bookDtoId, pending)
+            val clients = sessionManager.clients.value
+            if (clients != null && clients.cacheNamespace == namespace) {
+                when (val result = request(clients)) {
+                    is RemoteWriteResult.Accepted -> progressStore.acknowledge(namespace, bookDtoId, pending)
+                    is RemoteWriteResult.Rejected -> {
+                        if (OfflineProgressResolver.isPermanentRejection(result.code)) {
+                            progressStore.discard(namespace, bookDtoId, pending)
+                        }
                     }
+                    RemoteWriteResult.Unavailable -> Unit
                 }
-                RemoteWriteResult.Unavailable -> Unit
             }
+            true
         }
-        return true
     }
 
     /**
