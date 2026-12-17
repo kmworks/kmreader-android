@@ -17,6 +17,8 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
@@ -40,22 +42,32 @@ class ActionRepository @Inject constructor(
     private val contentChangeBus: ContentChangeBus,
     private val localCatalog: com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository,
     private val progressStore: OfflineProgressStore,
+    private val appScope: CoroutineScope,
 ) {
     private companion object {
         const val TAG = "Actions"
     }
 
     /**
-     * Serializes durable writes for one book: two in-flight read-progress PUTs could otherwise
+     * Serializes remote delivery for one book: two in-flight read-progress PUTs could otherwise
      * reach the server out of order (the older page landing last) and leave the stored progress
      * behind the reader, while the newer acknowledgement had already cleared the pending queue.
-     * The lock is per namespace + book and is acquired before the store write so call order is
-     * preserved through queue + request + acknowledgement.
+     * The lock is per namespace + book and covers only upload + acknowledgement; durable writes
+     * use [progressQueueLocks] so they never wait behind a slow network round trip.
      */
     private val progressLocks = ConcurrentHashMap<String, Mutex>()
 
     private fun progressLock(scope: String, bookDtoId: String): Mutex =
         progressLocks.computeIfAbsent("$scope\u0000$bookDtoId") { Mutex() }
+
+    /**
+     * Serializes the durable store update only. Kept apart from [progressLock], which covers the
+     * HTTP round trip: persisting the next intent must never wait behind a slow upload.
+     */
+    private val progressQueueLocks = ConcurrentHashMap<String, Mutex>()
+
+    private fun progressQueueLock(scope: String, bookDtoId: String): Mutex =
+        progressQueueLocks.computeIfAbsent("$scope\u0000$bookDtoId") { Mutex() }
 
 
     suspend fun markSeriesRead(seriesDtoId: String): Boolean = actionOrFalse {
@@ -182,25 +194,78 @@ class ActionRepository @Inject constructor(
      * an offline PUT used to vanish without a trace. Returning true after a queued write lets the
      * reader announce the session's final progress even though no HTTP request succeeded.
      */
-    suspend fun updateBookReadProgress(bookDtoId: String, page: Int, completed: Boolean = false): Boolean {
+    suspend fun updateBookReadProgress(
+        bookDtoId: String,
+        page: Int,
+        completed: Boolean = false,
+        namespace: String? = null,
+    ): Boolean {
         if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
             return progressLock("local", bookDtoId).withLock {
                 localCatalog.updateProgress(bookDtoId, page, completed)
             }
         }
-        return queueAndPush(
-            bookDtoId,
-            PendingProgress(
-                intent = ProgressIntent.PAGE,
-                page = page,
-                completed = completed,
-                createdAtMs = System.currentTimeMillis(),
-            ),
-        ) { clients ->
-            clients.books.markBookReadProgress(
-                bookDtoId,
-                ReadProgressUpdateDto(completed = if (completed) true else null, page = page),
-            ).awaitRemoteWrite()
+        val ownerNamespace = namespace ?: currentProgressNamespace() ?: return false
+        val pending = PendingProgress(
+            intent = ProgressIntent.PAGE,
+            page = page,
+            completed = completed,
+            createdAtMs = System.currentTimeMillis(),
+        )
+        // Persist before any upload serializer: a slow PUT for an earlier page must not keep the
+        // latest resume point only in memory (process death would lose it), and the read/unread
+        // path waiting on the same book must not delay its durable queue either.
+        enqueueProgress(ownerNamespace, bookDtoId, pending)
+        // Deliver asynchronously, serialized per book; superseded intents are skipped inside.
+        appScope.launch {
+            deliverIfCurrent(ownerNamespace, bookDtoId, pending) { clients ->
+                clients.books.markBookReadProgress(
+                    bookDtoId,
+                    ReadProgressUpdateDto(completed = if (pending.completed) true else null, page = pending.page),
+                ).awaitRemoteWrite()
+            }
+        }
+        return true
+    }
+
+    private fun currentProgressNamespace(): String? =
+        (sessionManager.activeSession.value as? ActiveSession.Komga)?.config?.cacheNamespace
+
+    private suspend fun enqueueProgress(
+        namespace: String,
+        bookDtoId: String,
+        pending: PendingProgress,
+    ) {
+        progressQueueLock(namespace, bookDtoId).withLock {
+            progressStore.queue(namespace, bookDtoId, pending)
+        }
+    }
+
+    /**
+     * Serializes remote delivery per book and drops an intent that a newer local write already
+     * superseded, so uploads follow durable intent order and a stale request cannot overwrite the
+     * server or clear a newer pending value. The acknowledgement itself still compares the exact
+     * pending value (compare-on-acknowledgement) for requests that were superseded mid-flight.
+     */
+    private suspend fun deliverIfCurrent(
+        namespace: String,
+        bookDtoId: String,
+        pending: PendingProgress,
+        request: suspend (ApiClients) -> RemoteWriteResult,
+    ) {
+        progressLock(namespace, bookDtoId).withLock {
+            if (progressStore.state(namespace, bookDtoId).pending != pending) return@withLock
+            val clients = sessionManager.clients.value
+            if (clients == null || clients.cacheNamespace != namespace) return@withLock
+            when (val result = request(clients)) {
+                is RemoteWriteResult.Accepted -> progressStore.acknowledge(namespace, bookDtoId, pending)
+                is RemoteWriteResult.Rejected -> {
+                    if (OfflineProgressResolver.isPermanentRejection(result.code)) {
+                        progressStore.discard(namespace, bookDtoId, pending)
+                    }
+                }
+                RemoteWriteResult.Unavailable -> Unit
+            }
         }
     }
 
@@ -214,24 +279,14 @@ class ActionRepository @Inject constructor(
         pending: PendingProgress,
         request: suspend (ApiClients) -> RemoteWriteResult,
     ): Boolean {
-        val namespace = (sessionManager.activeSession.value as? ActiveSession.Komga)
-            ?.config?.cacheNamespace ?: return false
-        return progressLock(namespace, bookDtoId).withLock {
-            progressStore.queue(namespace, bookDtoId, pending)
-            val clients = sessionManager.clients.value
-            if (clients != null && clients.cacheNamespace == namespace) {
-                when (val result = request(clients)) {
-                    is RemoteWriteResult.Accepted -> progressStore.acknowledge(namespace, bookDtoId, pending)
-                    is RemoteWriteResult.Rejected -> {
-                        if (OfflineProgressResolver.isPermanentRejection(result.code)) {
-                            progressStore.discard(namespace, bookDtoId, pending)
-                        }
-                    }
-                    RemoteWriteResult.Unavailable -> Unit
-                }
-            }
-            true
+        val namespace = currentProgressNamespace() ?: return false
+        // The durable intent is stored first and independently of the upload lock: a read/unread
+        // tap following a slow reader PUT still writes its pending row immediately.
+        enqueueProgress(namespace, bookDtoId, pending)
+        appScope.launch {
+            deliverIfCurrent(namespace, bookDtoId, pending, request)
         }
+        return true
     }
 
     /**

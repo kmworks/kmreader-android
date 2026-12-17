@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.AdjacentBooksResolver
+import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ReaderReadListContext
@@ -204,7 +205,12 @@ class ReaderViewModel @Inject constructor(
      * seam any more (that one resumes the previous book's own progress, so walking back does not record the
      * book as finished); it is kept for entries that really mean "the end of this book".
      */
-    fun load(book: Book, readListStableId: Int? = null, startAtEnd: Boolean = false) {
+    fun load(
+        book: Book,
+        readListStableId: Int? = null,
+        startAtEnd: Boolean = false,
+        knownDtoId: String? = null,
+    ) {
         if (loadedBookId == book.id) return
         loadedBookId = book.id
         val generation = ++loadGeneration
@@ -225,7 +231,11 @@ class ReaderViewModel @Inject constructor(
         hasRecordedProgress = false
         lastReportedPage = 0
         lastSettledPage = 0
-        val dtoId = readerRepository.bookDtoId(book.id)
+        val dtoId = readerRepository.bookDtoId(book.id) ?: knownDtoId?.also { dto ->
+            // Restored reader route after process death: the in-memory stable-id registry is gone,
+            // so register the saved DTO mapping again before any sibling/detail lookup needs it.
+            DetailIdRegistry.registerBook(book.id, dto)
+        }
         if (dtoId == null) {
             _uiState.value = ReaderUiState(status = ReaderPagesStatus.Error, bookId = book.id)
             return
@@ -695,11 +705,16 @@ class ReaderViewModel @Inject constructor(
 
     private data class ProgressSubmission(
         val dtoId: String,
+        val namespace: String?,
         val page: Int,
         val completed: Boolean,
         val announce: Boolean,
         val progress: Float,
     )
+
+    /** The instance that owns this session's books; captured per report so a later session switch cannot re-target a queued write. */
+    private fun activeProgressNamespace(): String? =
+        (sessionManager.activeSession.value as? ActiveSession.Komga)?.config?.cacheNamespace
 
     /**
      * One ordered writer for every progress write of this session. Independent coroutines racing to
@@ -726,6 +741,7 @@ class ReaderViewModel @Inject constructor(
                 bookDtoId = submission.dtoId,
                 page = submission.page,
                 completed = submission.completed,
+                namespace = submission.namespace,
             )
         }.onSuccess { ok ->
             if (submission.announce && ok) {
@@ -772,6 +788,7 @@ class ReaderViewModel @Inject constructor(
         enqueueProgress(
             ProgressSubmission(
                 dtoId = dtoId,
+                namespace = activeProgressNamespace(),
                 page = page,
                 completed = completed,
                 announce = false,
@@ -817,6 +834,7 @@ class ReaderViewModel @Inject constructor(
         enqueueProgress(
             ProgressSubmission(
                 dtoId = dtoId,
+                namespace = activeProgressNamespace(),
                 page = target.page,
                 completed = target.completed,
                 announce = true,

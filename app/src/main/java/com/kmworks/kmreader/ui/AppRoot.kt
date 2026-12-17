@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.ui
 
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.PredictiveBackHandler
@@ -49,6 +50,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,6 +82,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.CollectionDetail
@@ -87,6 +91,8 @@ import com.kmworks.kmreader.data.ReadListDetail
 import com.kmworks.kmreader.data.SmartListDetail
 import com.kmworks.kmreader.data.SmartListTarget
 import com.kmworks.kmreader.data.Series
+import com.kmworks.kmreader.data.toSavedBook
+import com.kmworks.kmreader.data.toSavedBundle
 import com.kmworks.kmreader.ui.browse.BrowseScreen
 import com.kmworks.kmreader.ui.components.AppTab
 import com.kmworks.kmreader.ui.components.LocalDownloadedIndex
@@ -213,9 +219,61 @@ private data class ReaderRoute(
     val incognito: Boolean,
     val readListStableId: Int? = null,
     val startAtEnd: Boolean = false,
+    /** Komga DTO id (or local id) registered when the route was pushed, saved so process restoration can reload it. */
+    val bookDtoId: String? = null,
 ) : Route {
     override val key: String get() = "reader:${book.id}:$incognito:$startAtEnd"
 }
+
+/**
+ * The reader route saved across process death. The in-memory navigation stack is rebuilt around
+ * it on restoration, so the reader screen is composed again and can reload the book from its DTO
+ * identity instead of dropping back to the tab skeleton.
+ */
+private data class SavedReaderRoute(
+    val book: Book,
+    val format: String,
+    val incognito: Boolean,
+    val readListStableId: Int?,
+    val startAtEnd: Boolean,
+    val bookDtoId: String?,
+) {
+    fun toRoute(): ReaderRoute = ReaderRoute(
+        book = book,
+        format = format,
+        incognito = incognito,
+        readListStableId = readListStableId,
+        startAtEnd = startAtEnd,
+        bookDtoId = bookDtoId,
+    )
+}
+
+private val SavedReaderRouteSaver: Saver<SavedReaderRoute?, Bundle> = Saver(
+    save = { saved ->
+        saved?.let { route ->
+            Bundle().apply {
+                putBundle("book", route.book.toSavedBundle())
+                putString("format", route.format)
+                putBoolean("incognito", route.incognito)
+                if (route.readListStableId != null) putInt("readListStableId", route.readListStableId)
+                putBoolean("startAtEnd", route.startAtEnd)
+                if (route.bookDtoId != null) putString("bookDtoId", route.bookDtoId)
+            }
+        }
+    },
+    restore = { bundle ->
+        bundle.getBundle("book")?.toSavedBook()?.let { book ->
+            SavedReaderRoute(
+                book = book,
+                format = bundle.getString("format") ?: book.readerFormat,
+                incognito = bundle.getBoolean("incognito"),
+                readListStableId = if (bundle.containsKey("readListStableId")) bundle.getInt("readListStableId") else null,
+                startAtEnd = bundle.getBoolean("startAtEnd"),
+                bookDtoId = bundle.getString("bookDtoId"),
+            )
+        }
+    },
+)
 
 /**
  * A library list restricted to one metadata route, pushed above the page the chip was tapped on.
@@ -378,10 +436,35 @@ fun AppRoot(
     val sharedDashboardViewModel: @Composable () -> DashboardViewModel = {
         tabViewModelStoreOwner?.let { hiltViewModel<DashboardViewModel>(viewModelStoreOwner = it) } ?: hiltViewModel()
     }
+    // The open reader route is saved across process death; on restoration it seeds the stack so the
+    // reader screen is composed again and reloads the same book from its DTO identity. Every other
+    // pushed page stays session-only (the tab skeleton is the root below them).
+    var savedReaderRoute by rememberSaveable(stateSaver = SavedReaderRouteSaver) {
+        mutableStateOf<SavedReaderRoute?>(null)
+    }
     // The real page stack: index 0 is the first page above the tabs. Pages are appended when something is
     // opened and removed from the end by back, so back always returns to the page the current one was opened
     // from (a detail page, a filtered list, a list detail) instead of leaving the app.
-    val pages = remember { mutableStateListOf<PageEntry>() }
+    val pages = remember {
+        mutableStateListOf<PageEntry>().apply {
+            savedReaderRoute?.toRoute()?.let { route -> add(PageEntry(id = 0L, route = route)) }
+        }
+    }
+    // Reflect the stack's top route into the saved-state slot. Structural equality keeps an unchanged
+    // route from recomposing, and popping the reader clears the slot so it is not reopened next launch.
+    val topRoute = pages.lastOrNull()?.route
+    SideEffect {
+        savedReaderRoute = (topRoute as? ReaderRoute)?.let { route ->
+            SavedReaderRoute(
+                book = route.book,
+                format = route.format,
+                incognito = route.incognito,
+                readListStableId = route.readListStableId,
+                startAtEnd = route.startAtEnd,
+                bookDtoId = route.bookDtoId,
+            )
+        }
+    }
     // Pages that were just popped and are still travelling out. They hold their own motion until they are
     // gone, and the page they uncover reads it, so a page is never left standing at a half-covered position.
     val leaving = remember { mutableStateListOf<PageEntry>() }
@@ -396,7 +479,7 @@ fun AppRoot(
     )
     // Identifies this appearance of a page rather than the page itself: the same route can be opened again
     // after it was closed, and the motion that slides a page in has to belong to the appearance.
-    var pageSequence by remember { mutableLongStateOf(0L) }
+    var pageSequence by remember { mutableLongStateOf(if (pages.isEmpty()) 0L else 1L) }
     // Keeps every metadata-chip jump a distinct request (so a second jump re-applies the filter instead of
     // being treated as unchanged)
     var filterSequence by remember { mutableLongStateOf(0L) }
@@ -475,7 +558,14 @@ fun AppRoot(
     // (Book.readerFormat, from the server mediaType): the page slides in immediately, over the page it
     // leaves, instead of holding a cover screen while the format is looked up.
     val openReader: (Book, Boolean) -> Unit = { book, incognito ->
-        push(ReaderRoute(book = book, format = book.readerFormat, incognito = incognito))
+        push(
+            ReaderRoute(
+                book = book,
+                format = book.readerFormat,
+                incognito = incognito,
+                bookDtoId = DetailIdRegistry.bookDtoId(book.id),
+            ),
+        )
     }
     // Opening from a read list carries the list so the session continues in list order (mirrors the
     // original ReaderReadListContext passed from the read list page)
@@ -486,6 +576,7 @@ fun AppRoot(
                 format = book.readerFormat,
                 incognito = incognito,
                 readListStableId = readListId,
+                bookDtoId = DetailIdRegistry.bookDtoId(book.id),
             ),
         )
     }
@@ -865,6 +956,7 @@ fun AppRoot(
                                 incognito = route.incognito,
                                 readListStableId = route.readListStableId,
                                 startAtEnd = atEnd,
+                                bookDtoId = DetailIdRegistry.bookDtoId(next.id),
                             ),
                         )
                     }
@@ -897,6 +989,7 @@ fun AppRoot(
                             incognito = route.incognito,
                             readListStableId = route.readListStableId,
                             startAtEnd = route.startAtEnd,
+                            entryBookDtoId = route.bookDtoId,
                             onVisitSeries = {
                                 pop()
                                 visitSeriesOfBook(it)

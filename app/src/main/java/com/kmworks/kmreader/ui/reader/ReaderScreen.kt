@@ -2,7 +2,6 @@ package com.kmworks.kmreader.ui.reader
 
 import android.app.Activity
 import android.content.Context
-import android.os.Bundle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -47,6 +46,7 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
@@ -82,7 +82,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -146,6 +145,7 @@ import com.kmworks.kmreader.core.image.upscale.EnhancementDecoder
 import com.kmworks.kmreader.core.image.upscale.ImageEnhancer
 import com.kmworks.kmreader.core.image.upscale.UpscaleConfig
 import com.kmworks.kmreader.data.Book
+import com.kmworks.kmreader.data.BookSaver
 import com.kmworks.kmreader.data.NotableEntity
 import com.kmworks.kmreader.data.ReaderPage
 import com.kmworks.kmreader.data.ReaderPosition
@@ -172,64 +172,11 @@ import kotlinx.coroutines.launch
 private val PageFill = Color(0xFF1C1C1F)
 private val PageLine = Color.White.copy(alpha = 0.12f)
 
-/**
- * Keeps the open book across process death: the reader session continues in the adjacent book it
- * had opened, rather than falling back to the route's entry book. All fields are plain primitives.
- */
-private val BookSaver: Saver<Book, Bundle> = Saver(
-    save = { book ->
-        Bundle().apply {
-            putInt("id", book.id)
-            putString("number", book.number)
-            putString("title", book.title)
-            putString("seriesTitle", book.seriesTitle)
-            putString("seriesDtoId", book.seriesDtoId)
-            putFloat("hue", book.hue)
-            putInt("pageCount", book.pageCount)
-            if (book.progress != null) putFloat("progress", book.progress)
-            putBoolean("oneshot", book.oneshot)
-            putString("author", book.author)
-            putString("mediaStatus", book.mediaStatus)
-            putString("mediaType", book.mediaType)
-            putBoolean("epubDivinaCompatible", book.epubDivinaCompatible)
-            putBoolean("deleted", book.deleted)
-            putStringArray(
-                "links",
-                book.links.flatMap { listOf(it.first, it.second) }.toTypedArray(),
-            )
-            putStringArray("entityNames", book.notableEntities.map { it.name }.toTypedArray())
-            putStringArray("entityKinds", book.notableEntities.map { it.kind }.toTypedArray())
-            if (book.lastReadAtMs != null) putLong("lastReadAtMs", book.lastReadAtMs)
-        }
-    },
-    restore = { bundle ->
-        val links = bundle.getStringArray("links").orEmpty()
-        val entityNames = bundle.getStringArray("entityNames").orEmpty()
-        val entityKinds = bundle.getStringArray("entityKinds").orEmpty()
-        Book(
-            id = bundle.getInt("id"),
-            number = bundle.getString("number").orEmpty(),
-            title = bundle.getString("title").orEmpty(),
-            seriesTitle = bundle.getString("seriesTitle").orEmpty(),
-            seriesDtoId = bundle.getString("seriesDtoId"),
-            hue = bundle.getFloat("hue"),
-            pageCount = bundle.getInt("pageCount"),
-            progress = if (bundle.containsKey("progress")) bundle.getFloat("progress") else null,
-            oneshot = bundle.getBoolean("oneshot"),
-            author = bundle.getString("author"),
-            mediaStatus = bundle.getString("mediaStatus") ?: "READY",
-            mediaType = bundle.getString("mediaType").orEmpty(),
-            epubDivinaCompatible = bundle.getBoolean("epubDivinaCompatible"),
-            deleted = bundle.getBoolean("deleted"),
-            links = links.toList().chunked(2).mapNotNull { pair ->
-                if (pair.size == 2) pair[0] to pair[1] else null
-            },
-            notableEntities = entityNames.indices.mapNotNull { index ->
-                entityKinds.getOrNull(index)?.let { kind -> NotableEntity(entityNames[index], kind) }
-            },
-            lastReadAtMs = if (bundle.containsKey("lastReadAtMs")) bundle.getLong("lastReadAtMs") else null,
-        )
-    },
+/** The active reading surface captured before a style or direction switch. */
+private class OutgoingReaderState(
+    val items: List<ReaderViewItem>,
+    val webtoon: LazyListState?,
+    val turn: ReaderTurnState?,
 )
 
 /** Keeps a zoomed page panned within the scaled content bounds (no blank area revealed). */
@@ -296,6 +243,8 @@ fun ReaderScreen(
     readListStableId: Int? = null,
     /** Open the entry book on its last page (explicit end-of-book entry); the seam cards resume progress. */
     startAtEnd: Boolean = false,
+    /** DTO id saved with the restored route: resolves the book after process death, before the stable-id registry rebuilds. */
+    entryBookDtoId: String? = null,
 ) {
     val settings by settingsViewModel.settings.collectAsStateWithLifecycle()
     val defaultDirection by settingsViewModel.defaultDirection.collectAsStateWithLifecycle()
@@ -325,6 +274,11 @@ fun ReaderScreen(
     // original currentBook, which the session keeps while the reader stays open). Saved across process
     // death so a restored reader continues in the book the session had opened, not the route's entry.
     var presentedBook by rememberSaveable(book.id, stateSaver = BookSaver) { mutableStateOf(book) }
+    // DTO id paired with the book on screen. Saved alongside presentedBook so a reader continued
+    // into a neighbouring book before process death can reload that exact server book; the pair's
+    // book id guards against using the old book's mapping while a switch is still loading.
+    var presentedDtoBookId by rememberSaveable { mutableIntStateOf(0) }
+    var presentedBookDtoId by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Mirrors the original shouldShowControls (initially false): the chrome stays hidden while
     // loading and reading; only a tap reveals it
@@ -433,11 +387,22 @@ fun ReaderScreen(
         // context the view model already resolved (mirrors resolvedReadListContext living in the session)
         // startAtEnd only applies to the route's entry book: books opened inside this session carry their
         // own resume position (the backward seam passes startAtEnd to openBook instead)
+        val restoredDtoId = when {
+            presentedDtoBookId == presentedBook.id -> presentedBookDtoId
+            presentedBook.id == book.id -> entryBookDtoId
+            else -> null
+        }
         viewModel.load(
             presentedBook,
             readListStableId,
             startAtEnd = startAtEnd && presentedBook.id == book.id,
+            knownDtoId = restoredDtoId,
         )
+        val loaded = viewModel.uiState.value
+        if (loaded.bookId == presentedBook.id && loaded.bookDtoId != null) {
+            presentedDtoBookId = presentedBook.id
+            presentedBookDtoId = loaded.bookDtoId
+        }
     }
     // Flush unreported progress when leaving the reader (mirrors the original flushProgress)
     DisposableEffect(Unit) {
@@ -616,12 +581,19 @@ fun ReaderScreen(
     DisposableEffect(deckState) { onDispose { deckState.release() } }
     val pagerTurnState = remember(pagerState) { PagerTurnState(pagerState) }
     val turnState: ReaderTurnState = if (coverDeck) deckState else pagerTurnState
-    // Switching Scroll/Cover activates a state that still holds its own old index. Resolve the source
-    // page from the outgoing state's actual settled cell: the mutable UI page may be one event behind.
-    val outgoingTurnState = remember(presentedBook.id) { mutableStateOf(turnState to items) }
-    val turnStateAnchorCell = remember(turnState) {
-        val (source, sourceItems) = outgoingTurnState.value
-        sourceItems.getOrNull(source.settledIndex)
+    // Switching Scroll/Cover or Webtoon/paged activates a state that still holds its own old index.
+    // Resolve the source page from the outgoing active surface's actual visible cell: Webtoon's
+    // position lives in webtoonState, not in the inactive pager whose settled index stays frozen.
+    val outgoingTurnState = remember(presentedBook.id) { mutableStateOf<OutgoingReaderState?>(null) }
+    val turnStateAnchorCell = remember(turnState, isWebtoon) {
+        outgoingTurnState.value?.let { outgoing ->
+            val index = if (outgoing.webtoon != null) {
+                outgoing.webtoon.firstVisibleItemIndex
+            } else {
+                outgoing.turn?.settledIndex ?: -1
+            }
+            outgoing.items.getOrNull(index)
+        }
     }
     val turnStateAnchorPosition = remember(turnState) {
         turnStateAnchorCell?.readerPosition(page) ?: ReaderPosition(page)
@@ -644,7 +616,13 @@ fun ReaderScreen(
     // already set; retaining it into Ready makes geometry treat that fake cell as the old position and
     // deliberately scroll a previously unread book to its real End cell.
     var anchorCells by remember(ready, presentedBook.id) { mutableStateOf(items) }
-    SideEffect { outgoingTurnState.value = turnState to items }
+    SideEffect {
+        outgoingTurnState.value = OutgoingReaderState(
+            items = items,
+            webtoon = if (isWebtoon) webtoonState else null,
+            turn = if (isWebtoon) null else turnState,
+        )
+    }
 
     LaunchedEffect(generatedItems, isWebtoon) {
         while (true) {
@@ -1312,6 +1290,7 @@ fun ReaderScreen(
         settings.animateTapTurns,
         isWebtoon,
         directionNow,
+        presentedBook.id,
     ) {
         coroutineScope {
         // Start both detectors inside the current dispatch. A normally scheduled child reaches
