@@ -64,9 +64,9 @@ class EnhancementDecoder private constructor(
 
         val cacheKey = EnhancementCache.cacheKey(pageUrl, config.denoise, config.precision)
 
-        if (priority == ImageEnhancer.PRIORITY_PRELOAD && enhancer.isSlow) {
-            // Background precompute cannot keep up on this device. Do not even decode the full
-            // source, or every settle would still allocate a multi-megapixel bitmap for nothing.
+        if (priority == ImageEnhancer.PRIORITY_PRELOAD && enhancer.isBackgroundPaused) {
+            // A turn/menu/panel owns the GPU interaction. Do not allocate a full source bitmap for
+            // work that cannot start; the settled-page collector reissues the window on resume.
             return decodeSampled(srcWidth, srcHeight, PRELOAD_DECODE_TARGET, PRELOAD_DECODE_TARGET)
         }
 
@@ -114,15 +114,21 @@ class EnhancementDecoder private constructor(
                 "cache hit, stale denoise=${stale.denoise} for ${config.denoise} " +
                     "(${stale.bitmap.width}x${stale.bitmap.height}): $pageUrl",
             )
-            if (!enhancer.isDisabled) {
+            val canRegenerate = !enhancer.isDisabled &&
+                (priority != ImageEnhancer.PRIORITY_PRELOAD || enhancer.canPreload(cacheKey))
+            if (canRegenerate) {
                 // The native input is the full-resolution source; decoding it here costs a few tens of
                 // milliseconds against a ~10 s re-run, and it cannot be deferred past this frame anyway
-                // because ImageSource is single-shot.
+                // because ImageSource is single-shot. Skip it when the queue cannot accept the work.
                 decodeSample(1)?.let { sourceBitmap ->
                     requestEnhancement(cacheKey, sourceBitmap, config, priority, keepAlso = stale.denoise)
                 }
             }
             return DecodeResult(stale.bitmap.asImage(), false)
+        }
+
+        if (priority == ImageEnhancer.PRIORITY_PRELOAD && !enhancer.canPreload(cacheKey)) {
+            return decodeSampled(srcWidth, srcHeight, PRELOAD_DECODE_TARGET, PRELOAD_DECODE_TARGET)
         }
 
         // Enhancement input is the full-resolution source (plan §5.2): the 2x output IS the detail.

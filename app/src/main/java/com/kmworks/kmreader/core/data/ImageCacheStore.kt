@@ -9,6 +9,7 @@ import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.image.upscale.EnhancementCache
 import com.kmworks.kmreader.core.image.upscale.EnhancementDecoder
 import com.kmworks.kmreader.core.image.upscale.ImageEnhancer
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -57,6 +58,9 @@ class ImageCacheStore @Inject constructor(
     private val pageLoaderState = MutableStateFlow<ImageLoader?>(null)
     private val coverLoaderState = MutableStateFlow<ImageLoader?>(null)
 
+    /** Local files never use the network; this client carries no preserved Komga credentials. */
+    private val localOkHttpClient = okhttp3.OkHttpClient()
+
     /** Days after which a cached cover is refreshed (mirrors iOS coverCacheExpirationDays). */
     val coverExpirationDays: StateFlow<Int> = appSettings.coverCacheExpirationDays
         .stateIn(scope, SharingStarted.Eagerly, AppSettingsStore.DEFAULT_COVER_CACHE_EXPIRATION_DAYS)
@@ -90,17 +94,29 @@ class ImageCacheStore @Inject constructor(
         kind: String,
     ) {
         scope.launch {
-            combine(sessionManager.clients, limits) { clients, limitMb -> clients to limitMb }
+            // Keep Komga's client-identity trigger (network timeout changes rebuild it), while
+            // contentSession lets Local participate without manufacturing a server client.
+            combine(sessionManager.contentSession, sessionManager.clients, limits) { session, clients, limitMb ->
+                Triple(session, clients, limitMb)
+            }
                 .distinctUntilChanged { old, new ->
-                    old.first === new.first && old.second == new.second
+                    old.first == new.first && old.second === new.second && old.third == new.third
                 }
-                .collect { (clients, limitMb) ->
+                .collect { (session, clients, limitMb) ->
                     val previous = state.value
                     state.value = null
                     // Shut down before opening the replacement: the directory (and its journal) may be shared.
                     runCatching { previous?.shutdown() }
-                    if (clients == null) return@collect
-                    state.value = buildLoader(ImageCachePaths.instanceKey(clients.cacheNamespace), kind, clients.okHttpClient, limitMb)
+                    val namespace = session.cacheNamespace
+                    val okHttpClient = when (session) {
+                        // contentSession publishes Komga only with a matching client. Never fall back
+                        // to an unauthenticated client here if the session changes again mid-collect.
+                        is ActiveSession.Komga -> clients?.takeIf { it.config == session.config }?.okHttpClient
+                        is ActiveSession.Local -> localOkHttpClient
+                        ActiveSession.SignedOut -> null
+                    }
+                    if (namespace == null || okHttpClient == null) return@collect
+                    state.value = buildLoader(ImageCachePaths.instanceKey(namespace), kind, okHttpClient, limitMb)
                 }
         }
     }
@@ -130,7 +146,7 @@ class ImageCacheStore @Inject constructor(
 
     /** Namespace of the active instance, or null when no session is configured. */
     fun currentInstanceKey(): String? =
-        sessionManager.clients.value?.cacheNamespace?.let(ImageCachePaths::sanitize)
+        sessionManager.activeSession.value.cacheNamespace?.let(ImageCachePaths::sanitize)
 
     private fun loaderFor(kind: String): ImageLoader? =
         if (kind == ImageCachePaths.KIND_PAGES) pageLoaderState.value else coverLoaderState.value
