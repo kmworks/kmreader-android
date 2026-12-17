@@ -168,7 +168,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
 
 private val PageFill = Color(0xFF1C1C1F)
@@ -1025,13 +1027,20 @@ fun ReaderScreen(
                 observerItems.value === observerGeneratedItems.value,
             )
         }
-            .debounce(300)
-            .collect { (index, anchored, stable) ->
-                if (uiState.bookDtoId == null || !anchored || !stable) return@collect
+            // Consume the first stable value before the debounce: the restored position must not be
+            // reported, but a fast user scroll inside the debounce window is a real turn and must
+            // not be delayed into being dropped as that initial value.
+            .filter { (_, anchored, stable) -> anchored && stable }
+            .transform { value ->
                 if (firstCommittedEvent) {
                     firstCommittedEvent = false
-                    return@collect
+                    return@transform
                 }
+                emit(value)
+            }
+            .debounce(300)
+            .collect { (index, _, _) ->
+                if (uiState.bookDtoId == null) return@collect
                 val item = observerItems.value.getOrNull(index)
                 // A final spread cut in half must not be marked read on its first half (webui #307):
                 // the second half is the one that finishes the book.
