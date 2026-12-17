@@ -746,7 +746,7 @@ class ReaderViewModel @Inject constructor(
     }
 
     private suspend fun writeProgress(submission: ProgressSubmission) {
-        val onDelivered: (() -> Unit)? = if (submission.announce) {
+        val announce: (() -> Unit)? = if (submission.announce) {
             {
                 actionRepository.announceBookProgress(
                     submission.dtoId,
@@ -763,7 +763,10 @@ class ReaderViewModel @Inject constructor(
                 page = submission.page,
                 completed = submission.completed,
                 namespace = submission.namespace,
-                onDelivered = onDelivered,
+                // Announce as soon as the exit flush is durable (so offline shelves update), then
+                // again once the server accepted it so aggregates refresh with the new values.
+                onQueued = announce,
+                onDelivered = announce,
             )
         }.onFailure {
             AppLog.w("ReaderVM", "progress PUT failed page=${submission.page}: ${it.message}")

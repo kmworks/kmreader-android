@@ -7,6 +7,7 @@ import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.core.reading.PendingProgress
+import com.kmworks.kmreader.core.reading.ProgressDeliveryLocks
 import com.kmworks.kmreader.core.reading.ProgressIntent
 import com.kmworks.kmreader.core.reading.ProgressMirror
 import java.time.Instant
@@ -214,6 +215,7 @@ class EpubRepository @Inject constructor(
     private val sessionManager: SessionManager,
     private val localContent: LocalEpubContent,
     private val progressStore: OfflineProgressStore,
+    private val deliveryLocks: ProgressDeliveryLocks,
 ) {
 
     private val json = Json {
@@ -342,11 +344,19 @@ class EpubRepository @Inject constructor(
             progressionJson = json.encodeToString(progression),
         )
         progressStore.queue(namespace, bookDtoId, pending)
-        val result = uploadProgression(bookDtoId, progression, positionIndex)
-        if (result is RemoteWriteResult.Accepted) {
-            progressStore.acknowledge(namespace, bookDtoId, pending)
+        // Share the delivery lock with queue replay: an older replay must not upload after this
+        // newer report and regress the server progression. Recheck under the lock because a newer
+        // local report may have replaced [pending] while this call waited.
+        deliveryLocks.forBook(namespace, bookDtoId).withLock {
+            if (progressStore.state(namespace, bookDtoId).pending != pending) {
+                return@withLock RemoteWriteResult.Unavailable
+            }
+            val uploaded = uploadProgression(bookDtoId, progression, positionIndex)
+            if (uploaded is RemoteWriteResult.Accepted) {
+                progressStore.acknowledge(namespace, bookDtoId, pending)
+            }
+            uploaded
         }
-        result
     }
 
     /**

@@ -12,6 +12,7 @@ import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.OfflineProgressResolver
 import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.core.reading.PendingProgress
+import com.kmworks.kmreader.core.reading.ProgressDeliveryLocks
 import com.kmworks.kmreader.core.reading.ProgressIntent
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -42,6 +43,7 @@ class ActionRepository @Inject constructor(
     private val contentChangeBus: ContentChangeBus,
     private val localCatalog: com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository,
     private val progressStore: OfflineProgressStore,
+    private val deliveryLocks: ProgressDeliveryLocks,
     private val appScope: CoroutineScope,
 ) {
     private companion object {
@@ -49,20 +51,8 @@ class ActionRepository @Inject constructor(
     }
 
     /**
-     * Serializes remote delivery for one book: two in-flight read-progress PUTs could otherwise
-     * reach the server out of order (the older page landing last) and leave the stored progress
-     * behind the reader, while the newer acknowledgement had already cleared the pending queue.
-     * The lock is per namespace + book and covers only upload + acknowledgement; durable writes
-     * use [progressQueueLocks] so they never wait behind a slow network round trip.
-     */
-    private val progressLocks = ConcurrentHashMap<String, Mutex>()
-
-    private fun progressLock(scope: String, bookDtoId: String): Mutex =
-        progressLocks.computeIfAbsent("$scope\u0000$bookDtoId") { Mutex() }
-
-    /**
-     * Serializes the durable store update only. Kept apart from [progressLock], which covers the
-     * HTTP round trip: persisting the next intent must never wait behind a slow upload.
+     * Serializes the durable store update only. Kept apart from [ProgressDeliveryLocks], which
+     * covers the HTTP round trip: persisting the next intent must never wait behind a slow upload.
      */
     private val progressQueueLocks = ConcurrentHashMap<String, Mutex>()
 
@@ -116,6 +106,7 @@ class ActionRepository @Inject constructor(
             markBookReadOrThrow(bookDtoId)
             return@actionOrFalse
         }
+        val change = booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = true)
         val queued = queueAndPush(
             bookDtoId,
             PendingProgress(
@@ -123,11 +114,10 @@ class ActionRepository @Inject constructor(
                 completed = true,
                 createdAtMs = System.currentTimeMillis(),
             ),
-            onDelivered = {
-                contentChangeBus.notify(
-                    booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = true),
-                )
-            },
+            // Patch local rows as soon as the intent is durable (works offline), then announce
+            // again once the server accepted it so aggregates re-read the updated state.
+            onQueued = { contentChangeBus.notify(change) },
+            onDelivered = { contentChangeBus.notify(change) },
         ) { clients ->
             clients.books.markBookReadProgress(
                 bookDtoId,
@@ -160,17 +150,15 @@ class ActionRepository @Inject constructor(
             markBookUnreadOrThrow(bookDtoId)
             return@actionOrFalse
         }
+        val change = booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = false)
         val queued = queueAndPush(
             bookDtoId,
             PendingProgress(
                 intent = ProgressIntent.MARK_UNREAD,
                 createdAtMs = System.currentTimeMillis(),
             ),
-            onDelivered = {
-                contentChangeBus.notify(
-                    booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = false),
-                )
-            },
+            onQueued = { contentChangeBus.notify(change) },
+            onDelivered = { contentChangeBus.notify(change) },
         ) { clients -> clients.books.deleteBookReadProgress(bookDtoId).awaitRemoteWrite() }
         if (!queued) throw NoActiveSessionException()
     }
@@ -193,9 +181,11 @@ class ActionRepository @Inject constructor(
 
     /**
      * Not broadcast per page: the reader reports progress on every settled page, so callers get the
-     * debounced SSE path. [onDelivered] is the convergence hook for the one report worth announcing:
-     * it runs once the write has actually been accepted (immediately for On My Device), so screens
-     * that re-read server aggregates after the announcement never read the pre-write state.
+     * debounced SSE path. [onQueued] is the local announcement hook for the one report worth
+     * showing: it runs as soon as the intent is durable (immediately for On My Device), so the
+     * shelves update even when the write is only queued offline. [onDelivered] is the convergence
+     * hook on server books: it runs once the write has actually been accepted, so screens that
+     * re-read server aggregates after the announcement never read the pre-write state.
      *
      * The write is durable before it is attempted: a downloaded book is still a server entity, and
      * an offline PUT used to vanish without a trace. Returning true after a queued write lets the
@@ -206,13 +196,15 @@ class ActionRepository @Inject constructor(
         page: Int,
         completed: Boolean = false,
         namespace: String? = null,
+        onQueued: (() -> Unit)? = null,
         onDelivered: (() -> Unit)? = null,
     ): Boolean {
         if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
-            val updated = progressLock("local", bookDtoId).withLock {
+            val updated = deliveryLocks.forBook("local", bookDtoId).withLock {
                 localCatalog.updateProgress(bookDtoId, page, completed)
             }
-            if (updated) onDelivered?.invoke()
+            // On My Device the catalog write is already the final state; announce once.
+            if (updated) onQueued?.invoke()
             return updated
         }
         val ownerNamespace = namespace ?: currentProgressNamespace() ?: return false
@@ -226,6 +218,9 @@ class ActionRepository @Inject constructor(
         // latest resume point only in memory (process death would lose it), and the read/unread
         // path waiting on the same book must not delay its durable queue either.
         enqueueProgress(ownerNamespace, bookDtoId, pending)
+        // Local shelves are told as soon as the intent is durable, so a report saved offline is
+        // not invisible until SSE; accepted delivery announces again to refresh server aggregates.
+        onQueued?.invoke()
         // Deliver asynchronously, serialized per book; superseded intents are skipped inside.
         launchDelivery(ownerNamespace, bookDtoId, pending, onDelivered) { clients ->
             clients.books.markBookReadProgress(
@@ -287,14 +282,15 @@ class ActionRepository @Inject constructor(
         onDelivered: (() -> Unit)?,
         request: suspend (ApiClients) -> RemoteWriteResult,
     ) {
-        val delivered = progressLock(namespace, bookDtoId).withLock {
+        val delivered = deliveryLocks.forBook(namespace, bookDtoId).withLock {
             if (progressStore.state(namespace, bookDtoId).pending != pending) return@withLock false
             val clients = sessionManager.clients.value
             if (clients == null || clients.cacheNamespace != namespace) return@withLock false
             when (val result = request(clients)) {
                 is RemoteWriteResult.Accepted -> {
+                    // A superseded acknowledgement (a newer local intent replaced this one while
+                    // the request was in flight) must not announce the old outcome.
                     progressStore.acknowledge(namespace, bookDtoId, pending)
-                    true
                 }
                 is RemoteWriteResult.Rejected -> {
                     if (OfflineProgressResolver.isPermanentRejection(result.code)) {
@@ -312,12 +308,14 @@ class ActionRepository @Inject constructor(
      * Stores the intent first, then tries the server once. A permanent rejection is dropped, a
      * transient failure stays queued for `ProgressSyncService`, and a newer local write is never
      * overwritten by a late acknowledgement (the store compares the whole pending value).
-     * [onDelivered] fires only after an accepted delivery, so convergence notifications tell
-     * screens to re-read aggregates the server has already updated.
+     * [onQueued] publishes the local change once the intent is durable (works offline);
+     * [onDelivered] fires only after an accepted, still-current delivery, so convergence
+     * notifications tell screens to re-read aggregates the server has already updated.
      */
     private suspend fun queueAndPush(
         bookDtoId: String,
         pending: PendingProgress,
+        onQueued: (() -> Unit)? = null,
         onDelivered: (() -> Unit)? = null,
         request: suspend (ApiClients) -> RemoteWriteResult,
     ): Boolean {
@@ -325,6 +323,7 @@ class ActionRepository @Inject constructor(
         // The durable intent is stored first and independently of the upload lock: a read/unread
         // tap following a slow reader PUT still writes its pending row immediately.
         enqueueProgress(namespace, bookDtoId, pending)
+        onQueued?.invoke()
         launchDelivery(namespace, bookDtoId, pending, onDelivered, request)
         return true
     }
