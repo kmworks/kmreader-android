@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
@@ -44,7 +45,7 @@ object NetworkModule {
 @Singleton
 class SessionManager @Inject constructor(
     @ApplicationContext context: Context,
-    configStore: ServerConfigStore,
+    private val configStore: ServerConfigStore,
     appSettings: AppSettingsStore,
     reachability: ServerReachability,
     sessionTokens: SessionTokenStore,
@@ -52,11 +53,17 @@ class SessionManager @Inject constructor(
 ) {
 
     /**
+     * The persisted active session, emitted only once its configuration has been read from disk.
+     * Unlike [activeSession], a `SignedOut` emission here is a real signed-out state rather than
+     * the startup placeholder, so screens can tell "still loading" from "no instance".
+     */
+    val persistedSession: Flow<ActiveSession> = configStore.activeSession.distinctUntilChanged()
+
+    /**
      * The active instance, including On My Device. Consumers that only need to know who owns local
      * state must read this instead of inferring a session from [clients].
      */
-    val activeSession: StateFlow<ActiveSession> = configStore.activeSession
-        .distinctUntilChanged()
+    val activeSession: StateFlow<ActiveSession> = persistedSession
         .stateIn(scope, SharingStarted.Eagerly, ActiveSession.SignedOut)
 
     /** Capability switchboard for the active instance; recomputed only when the instance changes. */
@@ -126,6 +133,28 @@ class SessionManager @Inject constructor(
             ActiveSession.SignedOut -> session
         }
     }.filterNotNull().distinctUntilChanged()
+
+    /**
+     * Waits until the active instance can serve content for a book of the given origin, returning
+     * whether it is the matching kind ([forLocalBook] selects On My Device over a Komga server).
+     *
+     * Unlike waiting on [contentSession] alone this terminates when the persisted session is signed
+     * out or belongs to the other instance kind: a reader restored for a local book while the app
+     * switched to a server (or vice versa) used to stay in Loading forever. The startup `SignedOut`
+     * placeholder of [contentSession] is ignored until [persistedSession] has read the stored
+     * configuration, so a cold start into a saved server session still waits for its client.
+     */
+    suspend fun awaitContentSession(forLocalBook: Boolean): Boolean = combine(
+        contentSession,
+        persistedSession,
+    ) { content, persisted ->
+        when {
+            content.isSignedIn && (content is ActiveSession.Local) == forLocalBook -> true
+            persisted is ActiveSession.SignedOut -> false
+            persisted.isSignedIn && (persisted is ActiveSession.Local) != forLocalBook -> false
+            else -> null
+        }
+    }.filterNotNull().first()
 
     /**
      * Dedicated loader for third-party covers (komf identify results, tracker remote covers): carries no

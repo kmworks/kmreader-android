@@ -147,16 +147,19 @@ class ActionRepository @Inject constructor(
         )
         // Persist first so this intent supersedes any queued reader page intent, then wait for
         // the shared delivery lock so an in-flight reader PUT cannot finish after this delete.
-        val generation = enqueueProgress(namespace, bookDtoId, pending)
+        // The replaced intent is captured atomically with the enqueue so a transient failure can
+        // put it back instead of losing a previously queued resume point.
+        val record = enqueueProgress(namespace, bookDtoId, pending, readPrevious = true)
+        val generation = record.generation
         val change = booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = read)
-        deliveryLocks.forBook(namespace, bookDtoId).withLock {
+        val failure: Exception? = deliveryLocks.forBook(namespace, bookDtoId).withLock {
             if (progressStore.state(namespace, bookDtoId).pending != pending) {
                 throw IllegalStateException("Book read state was superseded while the write was waiting")
             }
             if (sessionManager.clients.value !== clients) {
                 throw IllegalStateException("Active server changed while the write was in flight")
             }
-            try {
+            val uploadFailure = try {
                 if (read) {
                     clients.books
                         .markBookReadProgress(bookDtoId, ReadProgressUpdateDto(completed = true))
@@ -164,15 +167,13 @@ class ActionRepository @Inject constructor(
                 } else {
                     clients.books.deleteBookReadProgress(bookDtoId).awaitSuccessOrThrow()
                 }
+                null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // The batch controller reports this item as failed, so a transient failure must not
-                // leave its intent queued for ProgressSyncService to apply later without any local
-                // notification. discard() compares the pending value, so a newer intent is safe.
-                progressStore.discard(namespace, bookDtoId, pending)
-                throw e
+                e
             }
+            if (uploadFailure != null) return@withLock uploadFailure
             val acknowledged = progressStore.acknowledge(namespace, bookDtoId, pending)
             if (sessionManager.clients.value !== clients) {
                 throw IllegalStateException("Active server changed while the write was in flight")
@@ -180,6 +181,22 @@ class ActionRepository @Inject constructor(
             if (acknowledged) {
                 announceIfCurrent(namespace, bookDtoId, generation) { contentChangeBus.notify(change) }
             }
+            null
+        }
+        if (failure != null) {
+            // The batch controller reports this item as failed, so a transient failure must not
+            // leave its intent queued for ProgressSyncService to apply later without any local
+            // notification. restoreIntent puts back the intent this write replaced only while
+            // `pending` is still current: a queued reader resume point survives the failed batch
+            // item, and a newer local write that arrived meanwhile is left untouched.
+            deliveryLocks.restoreIntent(
+                cacheNamespace = namespace,
+                bookDtoId = bookDtoId,
+                failed = pending,
+                current = { progressStore.state(namespace, bookDtoId).pending },
+                restore = { progressStore.queue(namespace, bookDtoId, record.previous) },
+            )
+            throw failure
         }
     }
 
@@ -239,7 +256,7 @@ class ActionRepository @Inject constructor(
         // Persist before any upload serializer: a slow PUT for an earlier page must not keep the
         // latest resume point only in memory (process death would lose it), and the read/unread
         // path waiting on the same book must not delay its durable queue either.
-        val generation = enqueueProgress(ownerNamespace, bookDtoId, pending, onQueued)
+        val generation = enqueueProgress(ownerNamespace, bookDtoId, pending, onQueued).generation
         // Deliver asynchronously, serialized per book; superseded intents are skipped inside.
         launchDelivery(ownerNamespace, bookDtoId, pending, generation, onDelivered) { clients ->
             clients.books.markBookReadProgress(
@@ -257,18 +274,25 @@ class ActionRepository @Inject constructor(
      * Stores the pending intent and bumps its per-book generation under the shared intent lock,
      * then runs [onQueued] inside that same lock. Ordering the local announcement with the
      * generation bump means a later intent's local change can never be overwritten by an earlier
-     * delivery's [announceIfCurrent] callback.
+     * delivery's [announceIfCurrent] callback. [readPrevious] also captures the pending intent
+     * this write replaced, atomically with the enqueue, for failure rollback.
      */
     private suspend fun enqueueProgress(
         namespace: String,
         bookDtoId: String,
         pending: PendingProgress,
         onQueued: (() -> Unit)? = null,
-    ): Long = deliveryLocks.recordIntent(
+        readPrevious: Boolean = false,
+    ): ProgressDeliveryLocks.IntentRecord = deliveryLocks.recordIntent(
         cacheNamespace = namespace,
         bookDtoId = bookDtoId,
         enqueue = { progressStore.queue(namespace, bookDtoId, pending) },
         onQueued = onQueued,
+        readPrevious = if (readPrevious) {
+            { progressStore.state(namespace, bookDtoId).pending }
+        } else {
+            null
+        },
     )
 
     /**
@@ -367,7 +391,7 @@ class ActionRepository @Inject constructor(
         val namespace = currentProgressNamespace() ?: return false
         // The durable intent is stored first and independently of the upload lock: a read/unread
         // tap following a slow reader PUT still writes its pending row immediately.
-        val generation = enqueueProgress(namespace, bookDtoId, pending, onQueued)
+        val generation = enqueueProgress(namespace, bookDtoId, pending, onQueued).generation
         launchDelivery(namespace, bookDtoId, pending, generation, onDelivered, request)
         return true
     }

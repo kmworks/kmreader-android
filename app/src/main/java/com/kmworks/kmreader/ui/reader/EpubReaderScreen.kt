@@ -619,9 +619,12 @@ class EpubReaderViewModel @Inject constructor(
             // Cold restore: wait for a signed-in session whose client exists (Local at once) before
             // reading the manifest, otherwise an empty repository answer is shown as a load error.
             // No early activeSession snapshot: it can still be SignedOut while the saved config is
-            // loading, and hasSession must be published only once this wait resolves.
-            sessionManager.contentSession.first { session ->
-                session.isSignedIn && (session is ActiveSession.Local) == LocalIds.isBook(dtoId)
+            // loading, and hasSession must be published only once this wait resolves. A persisted
+            // SignedOut or the other instance kind terminates the wait with the connection-required
+            // exit instead of hanging forever.
+            if (!sessionManager.awaitContentSession(forLocalBook = LocalIds.isBook(dtoId))) {
+                _uiState.value = _uiState.value.copy(hasSession = false, loading = false)
+                return@launch
             }
             _uiState.value = _uiState.value.copy(hasSession = true)
             refreshFonts()

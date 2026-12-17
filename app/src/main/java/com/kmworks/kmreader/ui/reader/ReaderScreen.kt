@@ -286,17 +286,17 @@ fun ReaderScreen(
         presentedBook.id == book.id -> entryBookDtoId
         else -> null
     }
-    // Restored pair after process death: claim the saved stable id during composition, before the
-    // page-stack lists underneath project colliding ids or the load asks the repository for a
-    // mapping. The host claims the entry book; a book the session continued into only lives in the
-    // saved `presentedBook` slot, so it is claimed here. A colliding mapping already registered
-    // for this id must lose to the saved one, not hide it.
-    remember(presentedBook.id, restoredDtoId) {
+    // Restored pair after process death: claim the saved stable id as soon as composition commits,
+    // before the load asks the repository for a mapping. The host claims the entry book; a book the
+    // session continued into only lives in the saved `presentedBook` slot, so it is claimed here.
+    // A colliding mapping already registered for this id must lose to the saved one, not hide it.
+    // Kept out of `remember`: mutating a global registry inside the calculation is a composition
+    // side effect that speculative/abandoned compositions must not perform.
+    SideEffect {
         if (restoredDtoId != null && DetailIdRegistry.bookDtoId(presentedBook.id) != restoredDtoId) {
             StableIds.claimBook(presentedBook.id, restoredDtoId)
             DetailIdRegistry.registerBook(presentedBook.id, restoredDtoId)
         }
-        restoredDtoId
     }
 
     // Mirrors the original shouldShowControls (initially false): the chrome stays hidden while
@@ -841,15 +841,24 @@ fun ReaderScreen(
         if (isWebtoon) {
             // Align the rebuilt list to the outgoing surface's visible cell instead of trusting
             // the page counter: while a paged turn is settling `page` can lag behind its settled
-            // cell, and seeding webtoon from that stale page would land one cell earlier.
-            val sourceCell = turnStateAnchorCell
-            val position = sourceCell?.readerPosition(page) ?: turnStateAnchorPosition
+            // cell, and seeding webtoon from that stale page would land one cell earlier. Once the
+            // hand-off has completed (or the user already acted while it ran) the webtoon's own
+            // visible cell is the live position: re-anchoring to the outgoing cell would undo the
+            // user's scroll when the generation key switches from navigationGeneration to the
+            // captured anchor generation.
+            val rebased = navigationGeneration != turnStateAnchorGeneration
+            val aligned = turnStateAnchorReady || rebased
+            val currentIndex = webtoonState.firstVisibleItemIndex
+            val currentCell = items.getOrNull(currentIndex)
+            val sourceCell = if (aligned) currentCell else turnStateAnchorCell
+            val position = sourceCell?.readerPosition(page)
+                ?: if (aligned) ReaderPosition(page) else turnStateAnchorPosition
             val target = when (sourceCell) {
                 is ReaderViewItem.End, is ReaderViewItem.PreviousEnd ->
                     ReaderViewItemAnchor.indexOf(items, sourceCell)
                 else -> items.indexOfPosition(position)
             }
-            if (target >= 0 && target != webtoonState.firstVisibleItemIndex) {
+            if (target >= 0 && target != currentIndex) {
                 webtoonState.scrollToItem(target)
             }
             if (target >= 0) page = position.page

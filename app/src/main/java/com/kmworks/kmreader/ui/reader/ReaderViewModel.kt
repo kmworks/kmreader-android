@@ -259,9 +259,17 @@ class ReaderViewModel @Inject constructor(
             // client: every repository answers empty while that client is missing, which used to
             // commit Error for a server book with no retry. contentSession publishes a server only
             // once its client exists (and Local at once), so wait for a signed-in session first.
+            // A persisted SignedOut or the other instance kind is a terminal mismatch: fail to the
+            // retryable error state instead of waiting forever on a session that will never match.
             val localBook = com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)
-            sessionManager.contentSession.first { session ->
-                session.isSignedIn && (session is ActiveSession.Local) == localBook
+            if (!sessionManager.awaitContentSession(forLocalBook = localBook)) {
+                if (isCurrent()) {
+                    _uiState.update { current ->
+                        if (generation != loadGeneration || current.bookDtoId != dtoId) current
+                        else current.copy(status = ReaderPagesStatus.Error)
+                    }
+                }
+                return@launch
             }
             if (!isCurrent()) return@launch
             // One catalog read per book decides how many look-ahead derivations may run at once.
@@ -736,8 +744,9 @@ class ReaderViewModel @Inject constructor(
      * the server could deliver page 6 before page 5 (stored progress regresses) and then let the
      * newer acknowledgement clear the pending queue. Submissions are queued synchronously in call
      * order, drained on the application scope so writes survive the view model being cleared, and
-     * only the exit flush announces its success to the local shelves — after the server accepted
-     * the write, so the shelves' aggregate refresh reads the updated state.
+     * only the exit flush announces to the local shelves: once as soon as its intent is durable
+     * (so offline shelves update) and again after the server accepted it (so aggregates re-read
+     * the updated state). Per-page reports stay silent.
      */
     private val progressSubmissions = Channel<ProgressSubmission>(Channel.UNLIMITED)
     private val progressDrained = CompletableDeferred<Unit>()

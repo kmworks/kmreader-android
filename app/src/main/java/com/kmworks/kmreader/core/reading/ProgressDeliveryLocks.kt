@@ -21,7 +21,9 @@ import kotlinx.coroutines.sync.withLock
  *
  * Both mutex tables are fixed-size stripes and the generation table is bounded, so a long session
  * that touches thousands of books (a batch "mark read" over the whole library) does not keep one
- * lock and one map entry per book forever. Books sharing a stripe serialize, which is harmless.
+ * lock and one map entry per book forever. Books that hash to the same stripe serialize their
+ * uploads; with 64 stripes this is rare, but a batch over a large library can occasionally queue an
+ * unrelated book behind one slow upload. That is a throughput trade-off, not a correctness one.
  */
 @Singleton
 class ProgressDeliveryLocks @Inject constructor() {
@@ -46,22 +48,48 @@ class ProgressDeliveryLocks @Inject constructor() {
     private fun intentLock(cacheNamespace: String, bookDtoId: String): Mutex =
         intentLocks[stripe(key(cacheNamespace, bookDtoId))]
 
+    /** What [recordIntent] stored: the new intent's [generation] and the intent it replaced. */
+    data class IntentRecord(val generation: Long, val previous: PendingProgress?)
+
     /** Stores a new durable intent, bumps its generation and publishes the local change atomically. */
     suspend fun recordIntent(
         cacheNamespace: String,
         bookDtoId: String,
         enqueue: suspend () -> Unit,
         onQueued: (() -> Unit)? = null,
-    ): Long = intentLock(cacheNamespace, bookDtoId).withLock {
+        readPrevious: (suspend () -> PendingProgress?)? = null,
+    ): IntentRecord = intentLock(cacheNamespace, bookDtoId).withLock {
+        val previous = readPrevious?.invoke()
         enqueue()
-        val generation = synchronized(generationsGuard) {
+        val generation = nextGeneration(cacheNamespace, bookDtoId)
+        onQueued?.invoke()
+        IntentRecord(generation, previous)
+    }
+
+    /**
+     * Puts the intent a failed write superseded back only while [failed] is still the book's
+     * pending intent. Serialized with enqueueing, so a newer local write that arrived meanwhile is
+     * left untouched. Used by throwing batch actions: the item is reported as failed, so neither
+     * the failed intent may stay queued nor may the older resume point it replaced be lost.
+     */
+    suspend fun restoreIntent(
+        cacheNamespace: String,
+        bookDtoId: String,
+        failed: PendingProgress,
+        current: suspend () -> PendingProgress?,
+        restore: suspend () -> Unit,
+    ): Boolean = intentLock(cacheNamespace, bookDtoId).withLock {
+        if (current() != failed) return@withLock false
+        restore()
+        true
+    }
+
+    private fun nextGeneration(cacheNamespace: String, bookDtoId: String): Long =
+        synchronized(generationsGuard) {
             val next = generationCounter.incrementAndGet()
             intentGenerations[key(cacheNamespace, bookDtoId)] = next
             next
         }
-        onQueued?.invoke()
-        generation
-    }
 
     /** Current generation of the latest intent (0 when none was recorded in this process). */
     suspend fun currentGeneration(cacheNamespace: String, bookDtoId: String): Long =
