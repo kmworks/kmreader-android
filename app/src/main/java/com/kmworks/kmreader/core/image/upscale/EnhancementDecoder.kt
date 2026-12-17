@@ -114,10 +114,12 @@ class EnhancementDecoder private constructor(
                 "cache hit, stale denoise=${stale.denoise} for ${config.denoise} " +
                     "(${stale.bitmap.width}x${stale.bitmap.height}): $pageUrl",
             )
-            if (!enhancer.isDisabled) {
+            val canRegenerate = !enhancer.isDisabled &&
+                (priority != ImageEnhancer.PRIORITY_PRELOAD || enhancer.canPreload(cacheKey))
+            if (canRegenerate) {
                 // The native input is the full-resolution source; decoding it here costs a few tens of
                 // milliseconds against a ~10 s re-run, and it cannot be deferred past this frame anyway
-                // because ImageSource is single-shot.
+                // because ImageSource is single-shot. Skip it when the queue cannot accept the work.
                 decodeSample(1)?.let { sourceBitmap ->
                     requestEnhancement(cacheKey, sourceBitmap, config, priority, keepAlso = stale.denoise)
                 }

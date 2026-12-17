@@ -147,13 +147,16 @@ class ImageEnhancer @Inject constructor(
         lock.withLock {
             val existing = taskByKey[key]
             if (existing != null) {
-                // Boost a still-queued task when a more urgent request arrives for the same page,
-                // including while background work is paused for reader interaction.
-                if (!existing.started && priority > existing.priority) {
-                    queue.remove(existing)
+                // Boost a queued task's position when a more urgent request arrives for the same
+                // page. Also record the boost on an in-flight task: panel pausing is priority-aware,
+                // so a background page that just became visible must be allowed to finish.
+                if (priority > existing.priority) {
+                    if (!existing.started) queue.remove(existing)
                     existing.priority = priority
-                    queue.add(existing)
-                    signal.trySend(Unit)
+                    if (!existing.started) {
+                        queue.add(existing)
+                        signal.trySend(Unit)
+                    }
                 }
                 deferred = existing.deferred
             } else {
