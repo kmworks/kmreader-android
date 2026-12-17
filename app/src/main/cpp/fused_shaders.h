@@ -6,7 +6,7 @@
 // keeps the GPU waiting per tile. These shaders move both conversions onto the GPU and let the
 // page live in VRAM end to end: one upload of the page, one download of the result.
 //
-// Both shaders are written for elempack=1 buffers. ncnn may still return the network output
+// All shaders are written for elempack=1 buffers. ncnn may still return the network output
 // channel-packed; the host unpacks it before dispatching the postproc shader.
 
 #ifndef WAIFU2X_FUSED_SHADERS_H
@@ -49,6 +49,59 @@ void main() {
     tile_data[idx] = float(px & 0xFFu) / 255.0;
     tile_data[idx + p.tile_cstep] = float((px >> 8) & 0xFFu) / 255.0;
     tile_data[idx + 2 * p.tile_cstep] = float((px >> 16) & 0xFFu) / 255.0;
+}
+)";
+
+// FP16 storage variant. Extractor::input(VkMat) does not cast an FP32 buffer for an FP16 net,
+// so the shader must emit the exact storage the network consumes. Each invocation owns a complete
+// uint: two adjacent elements are packed together, never read-modify-written by neighbouring
+// invocations. The last odd element is paired with zero. tile_cstep is even (ncnn aligns cstep).
+inline constexpr const char* kPreprocFp16Shader = R"(
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(binding = 0) buffer src_blob { uint src_data[]; };
+layout(binding = 1) buffer tile_blob { uint tile_data[]; };
+
+layout(push_constant) uniform parameter {
+    int srcw_px;
+    int srch;
+    int src_w;
+    int tilew;
+    int tileh;
+    int tile_cstep;  // channel stride in half elements, not uint words
+    int pad;
+    int sx0;
+    int sy0;
+} p;
+
+vec3 load_pixel(int idx) {
+    const int tx = idx % p.tilew;
+    const int ty = idx / p.tilew;
+    const int sx = clamp(p.sx0 + tx - p.pad, 0, p.src_w - 1);
+    const int sy = clamp(p.sy0 + ty - p.pad, 0, p.srch - 1);
+    const uint px = src_data[sy * p.srcw_px + sx];
+    return vec3(
+        float(px & 0xFFu) / 255.0,
+        float((px >> 8) & 0xFFu) / 255.0,
+        float((px >> 16) & 0xFFu) / 255.0
+    );
+}
+
+void main() {
+    const int dispatch_w = (p.tilew + 1) / 2;
+    const int pair = int(gl_GlobalInvocationID.y) * dispatch_w + int(gl_GlobalInvocationID.x);
+    const int pixel_count = p.tilew * p.tileh;
+    const int first = pair * 2;
+    if (first >= pixel_count) return;
+
+    const vec3 a = load_pixel(first);
+    const vec3 b = first + 1 < pixel_count ? load_pixel(first + 1) : vec3(0.0);
+    const int channel_words = p.tile_cstep / 2;
+    tile_data[pair] = packHalf2x16(vec2(a.x, b.x));
+    tile_data[pair + channel_words] = packHalf2x16(vec2(a.y, b.y));
+    tile_data[pair + 2 * channel_words] = packHalf2x16(vec2(a.z, b.z));
 }
 )";
 

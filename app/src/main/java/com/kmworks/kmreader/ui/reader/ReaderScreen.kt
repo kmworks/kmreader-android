@@ -144,8 +144,10 @@ import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.image.BorderCropTransformation
 import com.kmworks.kmreader.core.image.upscale.EnhancementCache
 import com.kmworks.kmreader.core.image.upscale.EnhancementDecoder
+import com.kmworks.kmreader.core.image.upscale.EnhancementSchedulingPolicy
 import com.kmworks.kmreader.core.image.upscale.ImageEnhancer
 import com.kmworks.kmreader.core.image.upscale.UpscaleConfig
+import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookSaver
 import com.kmworks.kmreader.data.NotableEntity
@@ -348,6 +350,7 @@ fun ReaderScreen(
     // number / progress indicators stay consistent (menuOpen is not a sheet: its popup is anchored
     // to the top bar and closes before any sheet opens).
     val sheetOpen = showSettings || showPageJump || showDetailSheet || contextMenuPage != null
+    val readerPanelsOpen = chromeVisible || menuOpen || sheetOpen
     val chromeShown = chromeVisible && !sheetOpen
 
     // Zoom: double tap toggles between 1x and the configured scale, pinch zooms continuously
@@ -696,18 +699,24 @@ fun ReaderScreen(
         }
     }
 
-    // While a finger is on the page (or a programmed turn is animating), let the native tile loop
-    // park between tiles. The current tile still finishes, but scrolling no longer competes with a
-    // 10-15 second FP32 upscale for the GPU command queue.
+    // While a finger is on the page (or a programmed turn is animating), park the native tile loop
+    // between tiles. Menus and panels gate only background work: a visible page may still finish,
+    // but prefetch no longer competes with slider/chrome interaction. Closing a panel re-emits the
+    // current preload window below, so skipped work is retried without requiring another page turn.
     LaunchedEffect(isWebtoon, turnState, webtoonState, imageEnhancer) {
         snapshotFlow {
-            if (isWebtoon) webtoonState.isScrollInProgress else turnState.isScrolling
-        }.distinctUntilChanged().collect { scrolling ->
-            imageEnhancer.setPaused(scrolling)
+            val navigating = if (isWebtoon) webtoonState.isScrollInProgress else turnState.isScrolling
+            navigating to readerPanelsOpen
+        }.distinctUntilChanged().collect { (navigating, panelsOpen) ->
+            imageEnhancer.setBackgroundPaused(panelsOpen)
+            imageEnhancer.setPaused(navigating)
         }
     }
     DisposableEffect(imageEnhancer) {
-        onDispose { imageEnhancer.setPaused(false) }
+        onDispose {
+            imageEnhancer.setPaused(false)
+            imageEnhancer.setBackgroundPaused(false)
+        }
     }
 
     // First entry (including restored progress): both scroll states are already constructed at the
@@ -910,7 +919,7 @@ fun ReaderScreen(
     // otherwise it warms the disk cache only: a prefetched
     // full-size decode would be rejected by the sized display request (Precision.EXACT), so decoding
     // here just burns heap on bitmaps that can never be shown.
-    LaunchedEffect(turnState, isWebtoon, items, uiState.bookDtoId, imageLoader, settings.preloadProfile, wifiOnlyPreload, settings.upscale) {
+    LaunchedEffect(turnState, isWebtoon, items, uiState.bookDtoId, imageLoader, settings.preloadProfile, wifiOnlyPreload, settings.upscale, readerPanelsOpen) {
         if (isWebtoon) return@LaunchedEffect
         snapshotFlow {
             Triple(
@@ -931,14 +940,17 @@ fun ReaderScreen(
                 }
                 if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
                 val upscale = settings.upscale.takeIf { it.mode != UpscaleMode.Off }
-                val ahead = upscale?.preloadAhead ?: 0
+                val ahead = EnhancementSchedulingPolicy.preloadAhead(
+                    configured = upscale?.preloadAhead ?: 0,
+                    isSlow = imageEnhancer.isSlow,
+                )
                 val profile = settings.preloadProfile
                 // The current item is already requested at PRIORITY_VISIBLE. Preprocessing is
                 // forward-only and budgeted in pages, but a spread is taken as a whole: with 3 and a
                 // dual-page layout the window is 2 spreads (4 pages) — never one spread plus half of
                 // the next — because the queued work cannot cover "half a spread" in any useful way.
                 val enhancedPages = HashSet<Int>()
-                if (upscale != null) {
+                if (upscale != null && !readerPanelsOpen) {
                     var remaining = ahead
                     var cursor = index + 1
                     while (remaining > 0 && cursor < items.size) {
@@ -1053,7 +1065,7 @@ fun ReaderScreen(
             }
     }
     // Webtoon preloading: the look-ahead window of the active scroll state.
-    LaunchedEffect(webtoonState, uiState.bookDtoId, isWebtoon, items, imageLoader, settings.preloadProfile, wifiOnlyPreload, progressArmed, settings.upscale) {
+    LaunchedEffect(webtoonState, uiState.bookDtoId, isWebtoon, items, imageLoader, settings.preloadProfile, wifiOnlyPreload, progressArmed, settings.upscale, readerPanelsOpen) {
         if (!isWebtoon || !progressArmed) return@LaunchedEffect
         snapshotFlow {
             Triple(
@@ -1071,12 +1083,15 @@ fun ReaderScreen(
                 }
                 if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
                 val upscale = settings.upscale.takeIf { it.mode != UpscaleMode.Off }
-                val ahead = upscale?.preloadAhead ?: 0
+                val ahead = EnhancementSchedulingPolicy.preloadAhead(
+                    configured = upscale?.preloadAhead ?: 0,
+                    isSlow = imageEnhancer.isSlow,
+                )
                 val profile = settings.preloadProfile
                 // Same forward-only, page-budgeted split as the paged reader (webtoon items are
                 // single pages, so no rounding is involved here).
                 val enhancedPages = HashSet<Int>()
-                if (upscale != null) {
+                if (upscale != null && !readerPanelsOpen) {
                     var remaining = ahead
                     var cursor = index + 1
                     while (remaining > 0 && cursor < items.size) {

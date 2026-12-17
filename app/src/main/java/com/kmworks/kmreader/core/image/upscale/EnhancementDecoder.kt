@@ -64,9 +64,9 @@ class EnhancementDecoder private constructor(
 
         val cacheKey = EnhancementCache.cacheKey(pageUrl, config.denoise, config.precision)
 
-        if (priority == ImageEnhancer.PRIORITY_PRELOAD && enhancer.isSlow) {
-            // Background precompute cannot keep up on this device. Do not even decode the full
-            // source, or every settle would still allocate a multi-megapixel bitmap for nothing.
+        if (priority == ImageEnhancer.PRIORITY_PRELOAD && enhancer.isBackgroundPaused) {
+            // A turn/menu/panel owns the GPU interaction. Do not allocate a full source bitmap for
+            // work that cannot start; the settled-page collector reissues the window on resume.
             return decodeSampled(srcWidth, srcHeight, PRELOAD_DECODE_TARGET, PRELOAD_DECODE_TARGET)
         }
 
@@ -123,6 +123,10 @@ class EnhancementDecoder private constructor(
                 }
             }
             return DecodeResult(stale.bitmap.asImage(), false)
+        }
+
+        if (priority == ImageEnhancer.PRIORITY_PRELOAD && !enhancer.canPreload(cacheKey)) {
+            return decodeSampled(srcWidth, srcHeight, PRELOAD_DECODE_TARGET, PRELOAD_DECODE_TARGET)
         }
 
         // Enhancement input is the full-resolution source (plan §5.2): the 2x output IS the detail.

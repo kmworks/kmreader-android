@@ -47,21 +47,13 @@ class ImageEnhancer @Inject constructor(
         private const val MAX_CONSECUTIVE_FAILURES = 3
 
         /**
-         * Hard ceiling for queued native work. Preload tasks are dropped once the queue is full;
-         * visible requests still get in and can boost an existing preload of the same page. Without
-         * this a fast settled-index stream can enqueue more large source bitmaps than the single
-         * worker can drain, turning a short prefetch burst into sustained memory/GPU pressure.
-         */
-        private const val MAX_PENDING_TASKS = 6
-
-        /**
-         * A page that takes this long is beyond what prefetch can hide. Stop admitting background
-         * enhancements for the rest of the reading session; the visible page still runs, but the
-         * queue cannot build up a multi-minute backlog on a slow GPU.
+         * A page this slow shrinks future preload windows to one page and trims the existing
+         * background backlog. It must not disable preprocessing altogether: on a slow device the
+         * next page is exactly where useful look-ahead is still needed.
          */
         private const val SLOW_TASK_MILLIS = 5_000L
 
-        /** A later quick page proves the slow run was an outlier, so background work may resume. */
+        /** A later quick page proves the slow run was an outlier, so the normal window may resume. */
         private const val FAST_RECOVERY_MILLIS = 1_500L
     }
 
@@ -113,10 +105,23 @@ class ImageEnhancer @Inject constructor(
     var isDisabled: Boolean = false
         private set
 
-    /** True after a page took long enough that preloading would only create a backlog. */
+    /** True after a slow page; the reader uses this to shrink, not disable, its preload window. */
     @Volatile
     var isSlow: Boolean = false
         private set
+
+    /** All native work is parked between tiles while a page turn is active. */
+    @Volatile
+    private var interactionPaused = false
+
+    /** Background work is parked while menus/panels own the interaction, and during page turns. */
+    @Volatile
+    private var backgroundPauseRequested = false
+    private var runningTask: Task? = null
+    private var lastPriority: Int? = null
+
+    /** Compose reads this between settled-page events; the worker publishes changes under [lock]. */
+    val isBackgroundPaused: Boolean get() = interactionPaused || backgroundPauseRequested
 
     private var nextSeq = 0L
 
@@ -141,20 +146,20 @@ class ImageEnhancer @Inject constructor(
         val deferred: CompletableDeferred<Any?>
         lock.withLock {
             val existing = taskByKey[key]
-            if (existing == null && priority == PRIORITY_PRELOAD &&
-                (isSlow || taskByKey.size >= MAX_PENDING_TASKS)
-            ) {
-                return null
-            }
             if (existing != null) {
-                // Boost a still-queued task when a more urgent request arrives for the same page.
+                // Boost a still-queued task when a more urgent request arrives for the same page,
+                // including while background work is paused for reader interaction.
                 if (!existing.started && priority > existing.priority) {
                     queue.remove(existing)
                     existing.priority = priority
                     queue.add(existing)
+                    signal.trySend(Unit)
                 }
                 deferred = existing.deferred
             } else {
+                if (priority == PRIORITY_PRELOAD && !canAdmitPreloadLocked()) {
+                    return null
+                }
                 deferred = CompletableDeferred()
                 val task = Task(key, priority, distance.coerceAtLeast(0), nextSeq++, gen, deferred) { block() }
                 taskByKey[key] = task
@@ -162,12 +167,54 @@ class ImageEnhancer @Inject constructor(
                 _processingKeys.update { it + key }
                 signal.trySend(Unit)
             }
+            // A foreground request cannot make progress while a menu has parked the current
+            // background tile loop. Let that in-flight page drain; no new background page starts.
+            if (priority > PRIORITY_PRELOAD) updateNativePauseLocked()
         }
         return deferred.await() as T?
     }
 
-    /** Park/resume native tile submission while the reader is being touched. */
-    fun setPaused(paused: Boolean) = Waifu2xBridge.setPaused(paused)
+    /** Avoid a full-source decode when a preload is already scheduled or currently cannot run. */
+    fun canPreload(key: String): Boolean = lock.withLock {
+        val existing = taskByKey[key]
+        if (existing != null) return@withLock false
+        canAdmitPreloadLocked()
+    }
+
+    private fun canAdmitPreloadLocked(): Boolean {
+        if (isDisabled || isBackgroundPaused) return false
+        val preloadCount = taskByKey.values.count { it.priority == PRIORITY_PRELOAD }
+        return EnhancementSchedulingPolicy.canAdmitPreload(preloadCount, taskByKey.size, isSlow)
+    }
+
+    /** Park/resume all native tile submission during a page turn, and gate background queue work. */
+    fun setPaused(paused: Boolean) {
+        lock.withLock {
+            if (interactionPaused == paused) return
+            interactionPaused = paused
+            updateNativePauseLocked()
+            signal.trySend(Unit)
+        }
+    }
+
+    /** Pause background work while chrome, menus or modal panels are being used. */
+    fun setBackgroundPaused(paused: Boolean) {
+        lock.withLock {
+            if (backgroundPauseRequested == paused) return
+            backgroundPauseRequested = paused
+            updateNativePauseLocked()
+            signal.trySend(Unit)
+        }
+    }
+
+    private fun updateNativePauseLocked() {
+        val running = runningTask
+        val foregroundWaiting = running?.priority == PRIORITY_PRELOAD &&
+            taskByKey.values.any { it !== running && it.priority > PRIORITY_PRELOAD }
+        val pauseBackgroundTile = isBackgroundPaused && running?.priority == PRIORITY_PRELOAD &&
+            !foregroundWaiting
+        Waifu2xBridge.setPaused(interactionPaused || pauseBackgroundTile)
+    }
 
     /** Invalidates every queued task (chapter switch / leaving the reader) and re-arms the breaker. */
     fun nextGeneration() {
@@ -179,6 +226,10 @@ class ImageEnhancer @Inject constructor(
             consecutiveFailures = 0
             isDisabled = false
             isSlow = false
+            interactionPaused = false
+            backgroundPauseRequested = false
+            lastPriority = null
+            updateNativePauseLocked()
             _readyKeys.value = emptySet()
             _processingKeys.value = emptySet()
             val iterator = queue.iterator()
@@ -203,18 +254,50 @@ class ImageEnhancer @Inject constructor(
 
     private fun pickNext(): Task? {
         lock.withLock {
-            while (true) {
-                val task = queue.poll() ?: return null
-                if (task.generation != generation) {
-                    taskByKey.remove(task.key)
-                    _processingKeys.update { it - task.key }
-                    task.deferred.complete(null)
-                    continue
-                }
-                task.started = true
-                return task
+            val stale = queue.filter { it.generation != generation }
+            stale.forEach { task ->
+                queue.remove(task)
+                taskByKey.remove(task.key)
+                _processingKeys.update { it - task.key }
+                task.deferred.complete(null)
             }
+            if (queue.isEmpty()) return null
+
+            val pending = queue.toList()
+            val foreground = pending.filter { it.priority > PRIORITY_PRELOAD }.minWithOrNull(comparator)
+            val preload = pending.filter { it.priority == PRIORITY_PRELOAD }.minWithOrNull(comparator)
+            val hasVisible = pending.any { it.priority >= PRIORITY_VISIBLE }
+            val selectPreload = preload != null && EnhancementSchedulingPolicy.shouldSelectPreload(
+                lastPriority = lastPriority,
+                hasVisible = hasVisible,
+                hasForeground = foreground != null,
+                backgroundPaused = isBackgroundPaused,
+            )
+            val task = when {
+                selectPreload -> preload
+                foreground != null -> foreground
+                !isBackgroundPaused -> preload
+                else -> null
+            } ?: return null
+
+            queue.remove(task)
+            task.started = true
+            runningTask = task
+            updateNativePauseLocked()
+            return task
         }
+    }
+
+    private fun trimPreloadsForSlowDeviceLocked(): Int {
+        val queuedPreloads = queue.filter { it.priority == PRIORITY_PRELOAD }.sortedWith(comparator)
+        val excess = queuedPreloads.drop(EnhancementSchedulingPolicy.SLOW_MAX_PENDING_PRELOADS)
+        excess.forEach { task ->
+            queue.remove(task)
+            taskByKey.remove(task.key)
+            _processingKeys.update { it - task.key }
+            task.deferred.complete(null)
+        }
+        return excess.size
     }
 
     private suspend fun workerLoop() {
@@ -236,6 +319,8 @@ class ImageEnhancer @Inject constructor(
             val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000
             lock.withLock {
                 taskByKey.remove(task.key)
+                if (runningTask === task) runningTask = null
+                lastPriority = task.priority
                 _processingKeys.update { it - task.key }
                 if (task.generation != generation) {
                     // Superseded while running: the result belongs to the old reading session.
@@ -254,8 +339,17 @@ class ImageEnhancer @Inject constructor(
                     } else {
                         consecutiveFailures = 0
                         if (elapsedMs >= SLOW_TASK_MILLIS) {
+                            val enteredSlowMode = !isSlow
                             isSlow = true
-                            Log.i(TAG, "enhancement took ${elapsedMs}ms; pausing background prefetch")
+                            val dropped = trimPreloadsForSlowDeviceLocked()
+                            if (enteredSlowMode) {
+                                Log.i(TAG, "enhancement took ${elapsedMs}ms; preload window limited to one page")
+                                AppLog.i(
+                                    EnhancementDecoder.APP_TAG,
+                                    "slow device: preload window=1, dropped $dropped queued preload(s); " +
+                                        "background preprocessing remains enabled",
+                                )
+                            }
                         } else if (elapsedMs <= FAST_RECOVERY_MILLIS) {
                             isSlow = false
                         }
@@ -266,6 +360,8 @@ class ImageEnhancer @Inject constructor(
                     }
                     task.deferred.complete(result)
                 }
+                updateNativePauseLocked()
+                signal.trySend(Unit)
             }
         }
     }

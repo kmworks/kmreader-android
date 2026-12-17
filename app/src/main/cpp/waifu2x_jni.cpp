@@ -222,6 +222,7 @@ struct Waifu2xContext {
     /** True when the fused preproc/postproc shaders are usable; otherwise the staged CPU path runs. */
     bool fused = false;
     std::unique_ptr<ShaderPipeline> preproc;
+    std::unique_ptr<ShaderPipeline> preproc_fp16;
     std::unique_ptr<ShaderPipeline> postproc_fp32;
     std::unique_ptr<ShaderPipeline> postproc_fp16;
     std::string param_path;
@@ -230,6 +231,7 @@ struct Waifu2xContext {
     // Pipelines must die before the net: both reference the VulkanDevice.
     ~Waifu2xContext() {
         preproc.reset();
+        preproc_fp16.reset();
         postproc_fp32.reset();
         postproc_fp16.reset();
         net.clear();
@@ -417,17 +419,21 @@ bool create_fused_pipelines(Waifu2xContext* ctx) {
     }
 
     auto preproc = std::make_unique<ShaderPipeline>(vkdev);
+    auto preproc_fp16 = std::make_unique<ShaderPipeline>(vkdev);
     auto postproc_fp32 = std::make_unique<ShaderPipeline>(vkdev);
     auto postproc_fp16 = std::make_unique<ShaderPipeline>(vkdev);
     const ncnn::Option& opt = ctx->net.opt;
-    nlog("fused: compiling preproc shader");
-    if (preproc->create_from_source("preproc", kPreprocShader, opt) != 0) return false;
-    nlog("fused: preproc ready, compiling postproc_fp32 shader");
+    nlog("fused: compiling preproc_fp32 shader");
+    if (preproc->create_from_source("preproc_fp32", kPreprocShader, opt) != 0) return false;
+    nlog("fused: preproc_fp32 ready, compiling preproc_fp16 shader");
+    if (preproc_fp16->create_from_source("preproc_fp16", kPreprocFp16Shader, opt) != 0) return false;
+    nlog("fused: preproc_fp16 ready, compiling postproc_fp32 shader");
     if (postproc_fp32->create_from_source("postproc_fp32", kPostprocFp32Shader, opt) != 0) return false;
     nlog("fused: postproc_fp32 ready, compiling postproc_fp16 shader");
     if (postproc_fp16->create_from_source("postproc_fp16", kPostprocFp16Shader, opt) != 0) return false;
 
     ctx->preproc = std::move(preproc);
+    ctx->preproc_fp16 = std::move(preproc_fp16);
     ctx->postproc_fp32 = std::move(postproc_fp32);
     ctx->postproc_fp16 = std::move(postproc_fp16);
     LOGI("fused preproc/postproc shaders compiled");
@@ -704,9 +710,18 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 const int tw = inner_w + 2 * kPrepadding;
                 const int th = inner_h + 2 * kPrepadding;
 
-                ncnn::VkMat tile_vk(tw, th, 3, 4u, blob_alloc);
+                // Extractor::input(VkMat) stores the buffer unchanged. Match the network's actual
+                // storage instead of handing an FP16 net an FP32 tile and letting its pipelines
+                // interpret the bits incorrectly (staged gets this conversion from record_upload).
+                const size_t tile_element_size = ctx->use_fp16 ? 2u : 4u;
+                ncnn::VkMat tile_vk(tw, th, 3, tile_element_size, blob_alloc);
                 if (tile_vk.empty()) {
                     set_error("fused: tile allocation failed (%dx%d)", tw, th);
+                    ok = false;
+                    break;
+                }
+                if (ctx->use_fp16 && tile_vk.cstep % 2 != 0) {
+                    set_error("fused: odd fp16 tile cstep=%zu cannot be packed safely", tile_vk.cstep);
                     ok = false;
                     break;
                 }
@@ -728,8 +743,14 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
                 // hand-filled keeps dims=0 and d=0, ncnn derives the group counts (z in particular)
                 // from those, and vkCmdDispatch(..., 0) legally does nothing —which is exactly how
                 // both dispatches silently became no-ops and the alpha self-test failed.
-                const ncnn::Mat pre_dispatcher(tw, th, 1);
-                cmd.record_pipeline(ctx->preproc.get(), {src_vk, tile_vk}, no_images,
+                const ncnn::Pipeline* preproc =
+                    ctx->use_fp16 ? ctx->preproc_fp16.get() : ctx->preproc.get();
+                // FP16 owns one packed uint per two linear elements. Its shader derives the same
+                // linear pair id from this half-width dispatcher; FP32 keeps one pixel per thread.
+                const ncnn::Mat pre_dispatcher = ctx->use_fp16
+                    ? ncnn::Mat((tw + 1) / 2, th, 1)
+                    : ncnn::Mat(tw, th, 1);
+                cmd.record_pipeline(preproc, {src_vk, tile_vk}, no_images,
                                     pre_constants, pre_dispatcher);
                 // ncnn tracks buffer hazards through these flags; a custom dispatch does not update
                 // them, so without this the network may read the tile before the write is visible.

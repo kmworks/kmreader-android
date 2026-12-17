@@ -128,17 +128,21 @@ class EnhancementCache @Inject constructor(
 
     init {
         scope.launch {
-            sessionManager.clients
-                .distinctUntilChanged { old, new -> old?.cacheNamespace == new?.cacheNamespace }
-                .collect { clients ->
+            // Local Mode has no ApiClients, but it is still a signed-in instance with its own
+            // durable namespace. contentSession publishes it immediately and Komga only when its
+            // matching client is ready, so both instances get isolated enhancement caches.
+            sessionManager.contentSession
+                .distinctUntilChanged { old, new -> old.cacheNamespace == new.cacheNamespace }
+                .collect { session ->
                     val previous = diskCache.value
                     diskCache.value = null
                     clearMemory()
                     runCatching { previous?.shutdown() }
-                    if (clients != null) {
+                    val namespace = session.cacheNamespace
+                    if (namespace != null) {
                         val dir = ImageCachePaths.directory(
                             context.cacheDir,
-                            ImageCachePaths.instanceKey(clients.cacheNamespace),
+                            ImageCachePaths.instanceKey(namespace),
                             ImageCachePaths.KIND_ENHANCED,
                         ).apply { mkdirs() }
                         val cache = DiskCache.Builder()
@@ -146,7 +150,7 @@ class EnhancementCache @Inject constructor(
                             .maxSizeBytes(MAX_SIZE_BYTES)
                             .build()
                         // Purge entries written under an earlier key layout (they are unreachable).
-                        withContext(Dispatchers.IO) { migrateLayout(cache, clients.cacheNamespace) }
+                        withContext(Dispatchers.IO) { migrateLayout(cache, namespace) }
                         diskCache.value = cache
                     }
                 }
