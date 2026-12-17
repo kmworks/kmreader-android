@@ -26,7 +26,6 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import retrofit2.HttpException
 
 /**
  * Write operations repository: mark read/unread, read-progress reporting, add to collection/read list.
@@ -173,7 +172,19 @@ class ActionRepository @Inject constructor(
             } catch (e: Exception) {
                 e
             }
-            if (uploadFailure != null) return@withLock uploadFailure
+            if (uploadFailure != null) {
+                // Restore while still holding the delivery lock: releasing it first would let
+                // ProgressSyncService acquire it, replay the intent this caller reports as failed,
+                // and acknowledge it before the rollback ran.
+                deliveryLocks.restoreIntent(
+                    cacheNamespace = namespace,
+                    bookDtoId = bookDtoId,
+                    failed = pending,
+                    current = { progressStore.state(namespace, bookDtoId).pending },
+                    restore = { progressStore.queue(namespace, bookDtoId, record.previous) },
+                )
+                return@withLock uploadFailure
+            }
             val acknowledged = progressStore.acknowledge(namespace, bookDtoId, pending)
             if (sessionManager.clients.value !== clients) {
                 throw IllegalStateException("Active server changed while the write was in flight")
@@ -186,16 +197,9 @@ class ActionRepository @Inject constructor(
         if (failure != null) {
             // The batch controller reports this item as failed, so a transient failure must not
             // leave its intent queued for ProgressSyncService to apply later without any local
-            // notification. restoreIntent puts back the intent this write replaced only while
-            // `pending` is still current: a queued reader resume point survives the failed batch
-            // item, and a newer local write that arrived meanwhile is left untouched.
-            deliveryLocks.restoreIntent(
-                cacheNamespace = namespace,
-                bookDtoId = bookDtoId,
-                failed = pending,
-                current = { progressStore.state(namespace, bookDtoId).pending },
-                restore = { progressStore.queue(namespace, bookDtoId, record.previous) },
-            )
+            // notification. restoreIntent (run under the delivery lock above) puts back the intent
+            // this write replaced only while `pending` is still current: a queued reader resume
+            // point survives the failed batch item, and a newer local write is left untouched.
             throw failure
         }
     }

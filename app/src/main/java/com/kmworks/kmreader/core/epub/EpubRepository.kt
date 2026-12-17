@@ -306,13 +306,15 @@ class EpubRepository @Inject constructor(
                 ),
             ),
         )
-        val result = reportProgressionResult(bookDtoId, progression, completed, positionIndex)
-        if (result is RemoteWriteResult.Accepted) return true
+        val submission = submitProgression(bookDtoId, progression, completed, positionIndex)
+        if (submission.result is RemoteWriteResult.Accepted) return true
         // Offline (or retryable) writes are queued before the request. Telling the reader "failed"
         // for those would suppress its session gate and its final progress announcement, even
-        // though the position is safely on disk and will be replayed.
-        val namespace = sessionManager.clients.value?.cacheNamespace ?: return false
-        return progressStore.state(namespace, bookDtoId).pending != null
+        // though the position is safely on disk and will be replayed. A report superseded by a
+        // newer local position no longer owns the queue, so it must not announce its stale values.
+        val namespace = submission.namespace ?: return false
+        val pending = submission.pending ?: return false
+        return progressStore.state(namespace, bookDtoId).pending == pending
     }
 
     /**
@@ -324,7 +326,21 @@ class EpubRepository @Inject constructor(
         progression: EpubProgressionDto,
         completed: Boolean = false,
         positionIndex: EpubPositionIndex? = null,
-    ): RemoteWriteResult = withContext(Dispatchers.IO) {
+    ): RemoteWriteResult =
+        submitProgression(bookDtoId, progression, completed, positionIndex).result
+
+    private data class ProgressionSubmission(
+        val result: RemoteWriteResult,
+        val namespace: String? = null,
+        val pending: PendingProgress? = null,
+    )
+
+    private suspend fun submitProgression(
+        bookDtoId: String,
+        progression: EpubProgressionDto,
+        completed: Boolean,
+        positionIndex: EpubPositionIndex?,
+    ): ProgressionSubmission = withContext(Dispatchers.IO) {
         if (LocalIds.isBook(bookDtoId)) {
             val ok = localContent.saveProgression(
                 bookId = bookDtoId,
@@ -334,10 +350,12 @@ class EpubRepository @Inject constructor(
                 completed = completed ||
                     (progression.locator.locations?.totalProgression ?: 0f) >= 0.999f,
             )
-            return@withContext if (ok) RemoteWriteResult.Accepted else RemoteWriteResult.Unavailable
+            return@withContext ProgressionSubmission(
+                if (ok) RemoteWriteResult.Accepted else RemoteWriteResult.Unavailable,
+            )
         }
         val namespace = sessionManager.clients.value?.cacheNamespace
-            ?: return@withContext RemoteWriteResult.Unavailable
+            ?: return@withContext ProgressionSubmission(RemoteWriteResult.Unavailable)
         val pending = PendingProgress(
             intent = ProgressIntent.EPUB,
             completed = completed,
@@ -358,16 +376,17 @@ class EpubRepository @Inject constructor(
         // this call waited; the upload itself must target the client of [namespace], never the
         // currently active server.
         deliveryLocks.forBook(namespace, bookDtoId).withLock {
+            val unavailable = ProgressionSubmission(RemoteWriteResult.Unavailable, namespace, pending)
             if (progressStore.state(namespace, bookDtoId).pending != pending) {
-                return@withLock RemoteWriteResult.Unavailable
+                return@withLock unavailable
             }
             val clients = sessionManager.clients.value?.takeIf { it.cacheNamespace == namespace }
-                ?: return@withLock RemoteWriteResult.Unavailable
+                ?: return@withLock unavailable
             val uploaded = uploadProgression(clients, bookDtoId, progression, positionIndex)
             if (uploaded is RemoteWriteResult.Accepted) {
                 progressStore.acknowledge(namespace, bookDtoId, pending)
             }
-            uploaded
+            ProgressionSubmission(uploaded, namespace, pending)
         }
     }
 

@@ -149,9 +149,12 @@ class SessionManager @Inject constructor(
         persistedSession,
     ) { content, persisted ->
         when {
-            content.isSignedIn && (content is ActiveSession.Local) == forLocalBook -> true
-            persisted is ActiveSession.SignedOut -> false
-            persisted.isSignedIn && (persisted is ActiveSession.Local) != forLocalBook -> false
+            !persisted.isSignedIn -> false
+            (persisted is ActiveSession.Local) != forLocalBook -> false
+            // Both flows subscribe to the same DataStore independently and may briefly disagree
+            // while an instance switch is in progress: require the served content to be the
+            // persisted instance before treating it as ready.
+            content == persisted -> true
             else -> null
         }
     }.filterNotNull().first()

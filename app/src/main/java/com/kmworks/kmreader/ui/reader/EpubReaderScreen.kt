@@ -174,7 +174,6 @@ import com.kmworks.kmreader.core.reader.EpubOverlayItem
 import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.fonts.FontRepository
 import com.kmworks.kmreader.core.local.LocalIds
-import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.ReadListReadingService
@@ -285,8 +284,10 @@ class EpubReaderViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        // On My Device is a signed-in session without a server: the reader must open there too.
-        EpubUiState(hasSession = sessionManager.activeSession.value.isSignedIn),
+        // Optimistic until load resolves the session: the startup activeSession placeholder is
+        // SignedOut, which would flash the connection-required screen on every cold restore before
+        // awaitContentSession answers. load() publishes hasSession=false when really signed out.
+        EpubUiState(hasSession = true),
     )
     val uiState: StateFlow<EpubUiState> = _uiState.asStateFlow()
 

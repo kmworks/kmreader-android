@@ -114,15 +114,18 @@ class ProgressSyncService @Inject constructor(
         bookDtoId: String,
         pending: PendingProgress,
     ): ReplayOutcome = deliveryLocks.forBook(cacheNamespace, bookDtoId).withLock {
+        // Capture the intent generation before rechecking the pending intent. recordIntent enqueues
+        // under the intent lock before bumping the generation, so reading generation first can only
+        // pair an old generation with an old pending value; the reverse order (pending then
+        // generation) could pair a newer generation with the old pending and let this replay claim
+        // ownership of an intent it no longer represents.
+        val generation = deliveryLocks.currentGeneration(cacheNamespace, bookDtoId)
         // Recheck the durable intent under the shared delivery lock: a live upload may have
         // acknowledged or superseded the captured intent since syncPending read it, and uploading
         // it now would regress the server with nothing queued to repair it.
         if (store.state(cacheNamespace, bookDtoId).pending != pending) {
             return@withLock ReplayOutcome.Keep
         }
-        // Capture the intent generation while the exact pending intent is confirmed: a newer local
-        // intent queued before the acknowledgement runs bumps the generation and owns the UI.
-        val generation = deliveryLocks.currentGeneration(cacheNamespace, bookDtoId)
         replayLocked(cacheNamespace, bookDtoId, pending, generation)
     }
 
