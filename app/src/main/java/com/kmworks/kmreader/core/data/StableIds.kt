@@ -22,6 +22,7 @@ object StableIds {
     private val owners = ConcurrentHashMap<Int, Owner>()
     private val assignments = ConcurrentHashMap<String, Int>()
 
+    @Synchronized
     fun of(kind: String, dtoId: String): Int {
         val key = "$kind:$dtoId"
         assignments[key]?.let { assigned ->
@@ -41,9 +42,35 @@ object StableIds {
         return candidate
     }
 
+    /**
+     * Re-establishes [stableId] as the id of [dtoId] after process recreation. The ids saved in
+     * Compose state came from this allocator before the process died; without reserving them here
+     * a colliding DTO projected first could take the restored id and overwrite its registry
+     * mapping. Returns false when [stableId] already belongs to a different DTO of this kind.
+     */
+    @Synchronized
+    fun reserve(kind: String, stableId: Int, dtoId: String): Boolean {
+        val owner = owners[stableId]
+        if (owner != null && (owner.kind != kind || owner.dtoId != dtoId)) return false
+        val key = "$kind:$dtoId"
+        val previous = assignments[key]
+        if (previous != null && previous != stableId) {
+            val previousOwner = owners[previous]
+            if (previousOwner != null && previousOwner.kind == kind && previousOwner.dtoId == dtoId) {
+                owners.remove(previous)
+            }
+        }
+        owners[stableId] = Owner(kind, dtoId)
+        assignments[key] = stableId
+        return true
+    }
+
     fun series(dtoId: String): Int = of(KIND_SERIES, dtoId)
     fun book(dtoId: String): Int = of(KIND_BOOK, dtoId)
     fun collection(dtoId: String): Int = of(KIND_COLLECTION, dtoId)
     fun readList(dtoId: String): Int = of(KIND_READLIST, dtoId)
     fun smartList(dtoId: String): Int = of(KIND_SMARTLIST, dtoId)
+
+    fun reserveBook(stableId: Int, dtoId: String): Boolean = reserve(KIND_BOOK, stableId, dtoId)
+    fun reserveReadList(stableId: Int, dtoId: String): Boolean = reserve(KIND_READLIST, stableId, dtoId)
 }

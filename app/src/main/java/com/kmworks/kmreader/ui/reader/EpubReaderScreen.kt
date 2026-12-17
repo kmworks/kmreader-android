@@ -590,12 +590,12 @@ class EpubReaderViewModel @Inject constructor(
         if (loadedBookId == book.id) return
         loadedBookId = book.id
         sessionReadListStableId = readListStableId
-        if (!sessionManager.activeSession.value.isSignedIn) return
         _uiState.value = _uiState.value.copy(loading = true, error = null)
         viewModelScope.launch {
             val dtoId = DetailIdRegistry.bookDtoId(book.id)
             if (dtoId == null) {
                 _uiState.value = _uiState.value.copy(
+                    hasSession = true,
                     loading = false,
                     error = context.getString(R.string.epub_error_locate_book),
                 )
@@ -604,9 +604,12 @@ class EpubReaderViewModel @Inject constructor(
             bookDtoId = dtoId
             // Cold restore: wait for a signed-in session whose client exists (Local at once) before
             // reading the manifest, otherwise an empty repository answer is shown as a load error.
+            // No early activeSession snapshot: it can still be SignedOut while the saved config is
+            // loading, and hasSession must be published only once this wait resolves.
             sessionManager.contentSession.first { session ->
                 session.isSignedIn && (session is ActiveSession.Local) == LocalIds.isBook(dtoId)
             }
+            _uiState.value = _uiState.value.copy(hasSession = true)
             refreshFonts()
             // Search text, query jobs and pending auto-open all belong to the previously open book.
             searchJob?.cancel()

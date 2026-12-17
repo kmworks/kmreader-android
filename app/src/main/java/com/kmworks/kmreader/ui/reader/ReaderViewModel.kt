@@ -11,6 +11,7 @@ import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ReaderReadListContext
 import com.kmworks.kmreader.core.data.ReaderRepository
+import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.download.DownloadKind
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.download.OfflineLibrary
@@ -233,7 +234,9 @@ class ReaderViewModel @Inject constructor(
         lastSettledPage = 0
         val dtoId = readerRepository.bookDtoId(book.id) ?: knownDtoId?.also { dto ->
             // Restored reader route after process death: the in-memory stable-id registry is gone,
-            // so register the saved DTO mapping again before any sibling/detail lookup needs it.
+            // so reserve the saved stable id against collision and register the DTO mapping again
+            // before any sibling/detail lookup needs it.
+            StableIds.reserveBook(book.id, dto)
             DetailIdRegistry.registerBook(book.id, dto)
         }
         if (dtoId == null) {

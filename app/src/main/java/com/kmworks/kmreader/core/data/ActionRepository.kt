@@ -14,13 +14,11 @@ import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.core.reading.PendingProgress
 import com.kmworks.kmreader.core.reading.ProgressDeliveryLocks
 import com.kmworks.kmreader.core.reading.ProgressIntent
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -28,6 +26,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import retrofit2.HttpException
 
 /**
  * Write operations repository: mark read/unread, read-progress reporting, add to collection/read list.
@@ -49,15 +48,6 @@ class ActionRepository @Inject constructor(
     private companion object {
         const val TAG = "Actions"
     }
-
-    /**
-     * Serializes the durable store update only. Kept apart from [ProgressDeliveryLocks], which
-     * covers the HTTP round trip: persisting the next intent must never wait behind a slow upload.
-     */
-    private val progressQueueLocks = ConcurrentHashMap<String, Mutex>()
-
-    private fun progressQueueLock(scope: String, bookDtoId: String): Mutex =
-        progressQueueLocks.computeIfAbsent("$scope\u0000$bookDtoId") { Mutex() }
 
 
     suspend fun markSeriesRead(seriesDtoId: String): Boolean = actionOrFalse {
@@ -127,22 +117,67 @@ class ActionRepository @Inject constructor(
         if (!queued) throw NoActiveSessionException()
     }
 
-    suspend fun markBookReadOrThrow(bookDtoId: String) {
+    /**
+     * Throwing counterpart used by batch actions: it still owns a durable pending intent (so a
+     * reader PUT cannot land after it or leave an older queued intent behind) and uploads under
+     * the shared delivery lock, while keeping the caller's remote-error contract by rethrowing
+     * the HTTP/network failure. A permanent rejection drops the intent; a transient failure keeps
+     * it queued for replay like the non-throwing path.
+     */
+    suspend fun markBookReadOrThrow(bookDtoId: String) = markBookReadStateOrThrow(bookDtoId, read = true)
+
+    suspend fun markBookUnreadOrThrow(bookDtoId: String) = markBookReadStateOrThrow(bookDtoId, read = false)
+
+    private suspend fun markBookReadStateOrThrow(bookDtoId: String, read: Boolean) {
         if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
-            localCatalog.setCompleted(bookDtoId, completed = true)
+            localCatalog.setCompleted(bookDtoId, completed = read)
             contentChangeBus.notify(
-                booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = true),
+                booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = read),
             )
             return
         }
         val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
-        clients.books
-            .markBookReadProgress(bookDtoId, ReadProgressUpdateDto(completed = true))
-            .awaitSuccessOrThrow()
-        ensureCurrentSession(clients)
-        contentChangeBus.notify(
-            booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = true),
+        val namespace = clients.cacheNamespace
+        val pending = PendingProgress(
+            intent = if (read) ProgressIntent.MARK_READ else ProgressIntent.MARK_UNREAD,
+            completed = read,
+            createdAtMs = System.currentTimeMillis(),
         )
+        // Persist first so this intent supersedes any queued reader page intent, then wait for
+        // the shared delivery lock so an in-flight reader PUT cannot finish after this delete.
+        val generation = enqueueProgress(namespace, bookDtoId, pending)
+        val change = booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = read)
+        deliveryLocks.forBook(namespace, bookDtoId).withLock {
+            if (progressStore.state(namespace, bookDtoId).pending != pending) {
+                throw IllegalStateException("Book read state was superseded while the write was waiting")
+            }
+            if (sessionManager.clients.value !== clients) {
+                throw IllegalStateException("Active server changed while the write was in flight")
+            }
+            try {
+                if (read) {
+                    clients.books
+                        .markBookReadProgress(bookDtoId, ReadProgressUpdateDto(completed = true))
+                        .awaitSuccessOrThrow()
+                } else {
+                    clients.books.deleteBookReadProgress(bookDtoId).awaitSuccessOrThrow()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if ((e as? HttpException)?.code()?.let(OfflineProgressResolver::isPermanentRejection) == true) {
+                    progressStore.discard(namespace, bookDtoId, pending)
+                }
+                throw e
+            }
+            val acknowledged = progressStore.acknowledge(namespace, bookDtoId, pending)
+            if (sessionManager.clients.value !== clients) {
+                throw IllegalStateException("Active server changed while the write was in flight")
+            }
+            if (acknowledged) {
+                announceIfCurrent(namespace, bookDtoId, generation) { contentChangeBus.notify(change) }
+            }
+        }
     }
 
     suspend fun markBookUnread(bookDtoId: String): Boolean = actionOrFalse {
@@ -161,22 +196,6 @@ class ActionRepository @Inject constructor(
             onDelivered = { contentChangeBus.notify(change) },
         ) { clients -> clients.books.deleteBookReadProgress(bookDtoId).awaitRemoteWrite() }
         if (!queued) throw NoActiveSessionException()
-    }
-
-    suspend fun markBookUnreadOrThrow(bookDtoId: String) {
-        if (com.kmworks.kmreader.core.local.LocalIds.isBook(bookDtoId)) {
-            localCatalog.setCompleted(bookDtoId, completed = false)
-            contentChangeBus.notify(
-                booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = false),
-            )
-            return
-        }
-        val clients = sessionManager.clients.value ?: throw NoActiveSessionException()
-        clients.books.deleteBookReadProgress(bookDtoId).awaitSuccessOrThrow()
-        ensureCurrentSession(clients)
-        contentChangeBus.notify(
-            booksChanged(listOf(bookDtoId), ContentChangeKind.ReadStateChanged, read = false),
-        )
     }
 
     /**
@@ -217,12 +236,9 @@ class ActionRepository @Inject constructor(
         // Persist before any upload serializer: a slow PUT for an earlier page must not keep the
         // latest resume point only in memory (process death would lose it), and the read/unread
         // path waiting on the same book must not delay its durable queue either.
-        enqueueProgress(ownerNamespace, bookDtoId, pending)
-        // Local shelves are told as soon as the intent is durable, so a report saved offline is
-        // not invisible until SSE; accepted delivery announces again to refresh server aggregates.
-        onQueued?.invoke()
+        val generation = enqueueProgress(ownerNamespace, bookDtoId, pending, onQueued)
         // Deliver asynchronously, serialized per book; superseded intents are skipped inside.
-        launchDelivery(ownerNamespace, bookDtoId, pending, onDelivered) { clients ->
+        launchDelivery(ownerNamespace, bookDtoId, pending, generation, onDelivered) { clients ->
             clients.books.markBookReadProgress(
                 bookDtoId,
                 ReadProgressUpdateDto(completed = if (pending.completed) true else null, page = pending.page),
@@ -234,14 +250,38 @@ class ActionRepository @Inject constructor(
     private fun currentProgressNamespace(): String? =
         (sessionManager.activeSession.value as? ActiveSession.Komga)?.config?.cacheNamespace
 
+    /**
+     * Stores the pending intent and bumps its per-book generation under the shared intent lock,
+     * then runs [onQueued] inside that same lock. Ordering the local announcement with the
+     * generation bump means a later intent's local change can never be overwritten by an earlier
+     * delivery's [announceIfCurrent] callback.
+     */
     private suspend fun enqueueProgress(
         namespace: String,
         bookDtoId: String,
         pending: PendingProgress,
+        onQueued: (() -> Unit)? = null,
+    ): Long = deliveryLocks.recordIntent(
+        cacheNamespace = namespace,
+        bookDtoId = bookDtoId,
+        enqueue = { progressStore.queue(namespace, bookDtoId, pending) },
+        onQueued = onQueued,
+    )
+
+    /**
+     * Runs a delivery announcement only if [generation] is still the latest durable intent for the
+     * book, serialized with enqueueing through the shared intent lock. A stale accepted delivery
+     * (the user already queued the opposite read state or a newer page) is dropped instead of
+     * patching the screens back to the old value while the newer intent uploads or waits offline.
+     */
+    private suspend fun announceIfCurrent(
+        namespace: String,
+        bookDtoId: String,
+        generation: Long,
+        onDelivered: (() -> Unit)?,
     ) {
-        progressQueueLock(namespace, bookDtoId).withLock {
-            progressStore.queue(namespace, bookDtoId, pending)
-        }
+        if (onDelivered == null) return
+        deliveryLocks.announceIfCurrent(namespace, bookDtoId, generation, onDelivered)
     }
 
     /**
@@ -254,12 +294,13 @@ class ActionRepository @Inject constructor(
         namespace: String,
         bookDtoId: String,
         pending: PendingProgress,
+        generation: Long,
         onDelivered: (() -> Unit)?,
         request: suspend (ApiClients) -> RemoteWriteResult,
     ) {
         appScope.launch {
             try {
-                deliverIfCurrent(namespace, bookDtoId, pending, onDelivered, request)
+                deliverIfCurrent(namespace, bookDtoId, pending, generation, onDelivered, request)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -279,6 +320,7 @@ class ActionRepository @Inject constructor(
         namespace: String,
         bookDtoId: String,
         pending: PendingProgress,
+        generation: Long,
         onDelivered: (() -> Unit)?,
         request: suspend (ApiClients) -> RemoteWriteResult,
     ) {
@@ -301,7 +343,7 @@ class ActionRepository @Inject constructor(
                 RemoteWriteResult.Unavailable -> false
             }
         }
-        if (delivered) onDelivered?.invoke()
+        if (delivered) announceIfCurrent(namespace, bookDtoId, generation, onDelivered)
     }
 
     /**
@@ -322,9 +364,8 @@ class ActionRepository @Inject constructor(
         val namespace = currentProgressNamespace() ?: return false
         // The durable intent is stored first and independently of the upload lock: a read/unread
         // tap following a slow reader PUT still writes its pending row immediately.
-        enqueueProgress(namespace, bookDtoId, pending)
-        onQueued?.invoke()
-        launchDelivery(namespace, bookDtoId, pending, onDelivered, request)
+        val generation = enqueueProgress(namespace, bookDtoId, pending, onQueued)
+        launchDelivery(namespace, bookDtoId, pending, generation, onDelivered, request)
         return true
     }
 

@@ -83,6 +83,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.DetailIdRegistry
+import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.CollectionDetail
@@ -464,10 +465,17 @@ fun AppRoot(
                 // and EPUB readers can resolve their book and the read-list continuation can keep
                 // its list order. The saved entry id keeps the reader's `key(page.id)` saveable
                 // slot restoring its presented book (a continued volume), not the entry volume.
-                restored.bookDtoId?.let { DetailIdRegistry.registerBook(route.book.id, it) }
+                // Their restored ids are reserved in StableIds first: the allocator starts empty
+                // after process death, and a colliding sibling projected before this screen would
+                // otherwise acquire the same id and overwrite the mapping restored below.
+                restored.bookDtoId?.let { dtoId ->
+                    StableIds.reserveBook(route.book.id, dtoId)
+                    DetailIdRegistry.registerBook(route.book.id, dtoId)
+                }
                 val listStableId = restored.readListStableId
                 val listDtoId = restored.readListDtoId
                 if (listStableId != null && listDtoId != null) {
+                    StableIds.reserveReadList(listStableId, listDtoId)
                     DetailIdRegistry.registerReadList(listStableId, listDtoId)
                 }
                 add(PageEntry(id = restored.pageId, route = route))

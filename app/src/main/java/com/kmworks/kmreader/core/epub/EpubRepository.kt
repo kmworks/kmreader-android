@@ -4,6 +4,7 @@ import com.kmworks.kmreader.core.data.LocalApiFactory
 import com.kmworks.kmreader.core.data.RemoteWriteResult
 import com.kmworks.kmreader.core.data.awaitRemoteWrite
 import com.kmworks.kmreader.core.local.LocalIds
+import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.core.reading.PendingProgress
@@ -343,15 +344,26 @@ class EpubRepository @Inject constructor(
             createdAtMs = System.currentTimeMillis(),
             progressionJson = json.encodeToString(progression),
         )
-        progressStore.queue(namespace, bookDtoId, pending)
+        // Record the intent through the shared coordinator before waiting for the delivery lock:
+        // it bumps the book's intent generation (invalidating a stale replay announcement) and
+        // serializes the durable write with live page/read-state intents.
+        deliveryLocks.recordIntent(
+            cacheNamespace = namespace,
+            bookDtoId = bookDtoId,
+            enqueue = { progressStore.queue(namespace, bookDtoId, pending) },
+        )
         // Share the delivery lock with queue replay: an older replay must not upload after this
         // newer report and regress the server progression. Recheck under the lock because a newer
-        // local report may have replaced [pending] while this call waited.
+        // local report may have replaced [pending] and the owning session may have changed while
+        // this call waited; the upload itself must target the client of [namespace], never the
+        // currently active server.
         deliveryLocks.forBook(namespace, bookDtoId).withLock {
             if (progressStore.state(namespace, bookDtoId).pending != pending) {
                 return@withLock RemoteWriteResult.Unavailable
             }
-            val uploaded = uploadProgression(bookDtoId, progression, positionIndex)
+            val clients = sessionManager.clients.value?.takeIf { it.cacheNamespace == namespace }
+                ?: return@withLock RemoteWriteResult.Unavailable
+            val uploaded = uploadProgression(clients, bookDtoId, progression, positionIndex)
             if (uploaded is RemoteWriteResult.Accepted) {
                 progressStore.acknowledge(namespace, bookDtoId, pending)
             }
@@ -363,22 +375,27 @@ class EpubRepository @Inject constructor(
      * The single server-write boundary for live reports and durable-queue replay. In particular,
      * replay must not call reportProgressionResult: replacing the queued value would prevent the
      * sync service's acknowledgement or rejection from matching the pending intent it drained.
+     *
+     * [clients] is the session that owns the pending intent, passed in by the caller so a server
+     * switch while waiting for the delivery lock cannot redirect the upload (or its position
+     * lookup) to another instance's book with the same DTO id.
      */
     internal suspend fun uploadProgression(
+        clients: ApiClients,
         bookDtoId: String,
         progression: EpubProgressionDto,
         positionIndex: EpubPositionIndex? = null,
     ): RemoteWriteResult = withContext(Dispatchers.IO) {
         uploadMutex.withLock {
+            val epubApi = LocalApiFactory.create(clients, EpubApi::class.java)
             // A reader normally supplies its compact index. A replay (or an early flush before the
             // reader's async load finishes) fetches it now instead of sending a known-risky raw
             // chapter fraction. Failure retains the clamped fallback, matching the iOS behavior.
             val index = positionIndex ?: progression.locator.locations?.progression?.let {
-                positions(bookDtoId)?.let(::buildEpubPositionIndex)
+                fetchOrNull { epubApi.positions(bookDtoId) }?.let(::buildEpubPositionIndex)
             }
             val upload = snapEpubProgressionForUpload(progression, index)
-            api?.updateProgression(bookDtoId, upload)?.awaitRemoteWrite()
-                ?: RemoteWriteResult.Unavailable
+            epubApi.updateProgression(bookDtoId, upload).awaitRemoteWrite()
         }
     }
 
