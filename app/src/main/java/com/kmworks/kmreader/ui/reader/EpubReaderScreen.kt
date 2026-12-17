@@ -173,6 +173,7 @@ import com.kmworks.kmreader.core.reader.EpubOverlayItem
 import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.fonts.FontRepository
 import com.kmworks.kmreader.core.local.LocalIds
+import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.ReadListReadingService
@@ -601,6 +602,11 @@ class EpubReaderViewModel @Inject constructor(
                 return@launch
             }
             bookDtoId = dtoId
+            // Cold restore: wait for a signed-in session whose client exists (Local at once) before
+            // reading the manifest, otherwise an empty repository answer is shown as a load error.
+            sessionManager.contentSession.first { session ->
+                session.isSignedIn && (session is ActiveSession.Local) == LocalIds.isBook(dtoId)
+            }
             refreshFonts()
             // Search text, query jobs and pending auto-open all belong to the previously open book.
             searchJob?.cancel()

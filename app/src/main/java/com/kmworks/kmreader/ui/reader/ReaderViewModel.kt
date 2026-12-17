@@ -249,6 +249,15 @@ class ReaderViewModel @Inject constructor(
         // coroutine's remaining work stale even when the dto id matches again.
         fun isCurrent(): Boolean = generation == loadGeneration && _uiState.value.bookDtoId == dtoId
         viewModelScope.launch {
+            // A cold restore can compose the reader before SessionManager has finished building its
+            // client: every repository answers empty while that client is missing, which used to
+            // commit Error for a server book with no retry. contentSession publishes a server only
+            // once its client exists (and Local at once), so wait for a signed-in session first.
+            val localBook = com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)
+            sessionManager.contentSession.first { session ->
+                session.isSignedIn && (session is ActiveSession.Local) == localBook
+            }
+            if (!isCurrent()) return@launch
             // One catalog read per book decides how many look-ahead derivations may run at once.
             // Done before Ready so the first probe window already uses the right budget.
             if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
@@ -721,7 +730,8 @@ class ReaderViewModel @Inject constructor(
      * the server could deliver page 6 before page 5 (stored progress regresses) and then let the
      * newer acknowledgement clear the pending queue. Submissions are queued synchronously in call
      * order, drained on the application scope so writes survive the view model being cleared, and
-     * only the exit flush announces its success to the local shelves.
+     * only the exit flush announces its success to the local shelves — after the server accepted
+     * the write, so the shelves' aggregate refresh reads the updated state.
      */
     private val progressSubmissions = Channel<ProgressSubmission>(Channel.UNLIMITED)
     private val progressDrained = CompletableDeferred<Unit>()
@@ -736,21 +746,25 @@ class ReaderViewModel @Inject constructor(
     }
 
     private suspend fun writeProgress(submission: ProgressSubmission) {
-        runCatching {
-            actionRepository.updateBookReadProgress(
-                bookDtoId = submission.dtoId,
-                page = submission.page,
-                completed = submission.completed,
-                namespace = submission.namespace,
-            )
-        }.onSuccess { ok ->
-            if (submission.announce && ok) {
+        val onDelivered: (() -> Unit)? = if (submission.announce) {
+            {
                 actionRepository.announceBookProgress(
                     submission.dtoId,
                     submission.completed,
                     submission.progress,
                 )
             }
+        } else {
+            null
+        }
+        runCatching {
+            actionRepository.updateBookReadProgress(
+                bookDtoId = submission.dtoId,
+                page = submission.page,
+                completed = submission.completed,
+                namespace = submission.namespace,
+                onDelivered = onDelivered,
+            )
         }.onFailure {
             AppLog.w("ReaderVM", "progress PUT failed page=${submission.page}: ${it.message}")
         }

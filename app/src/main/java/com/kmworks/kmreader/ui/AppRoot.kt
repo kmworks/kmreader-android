@@ -221,6 +221,8 @@ private data class ReaderRoute(
     val startAtEnd: Boolean = false,
     /** Komga DTO id (or local id) registered when the route was pushed, saved so process restoration can reload it. */
     val bookDtoId: String? = null,
+    /** Read-list DTO id paired with [readListStableId]; the in-memory registry loses it with the process. */
+    val readListDtoId: String? = null,
 ) : Route {
     override val key: String get() = "reader:${book.id}:$incognito:$startAtEnd"
 }
@@ -237,6 +239,9 @@ private data class SavedReaderRoute(
     val readListStableId: Int?,
     val startAtEnd: Boolean,
     val bookDtoId: String?,
+    val readListDtoId: String?,
+    /** The navigation entry id whose `key(page.id)` saveable slot holds the reader's presented book. */
+    val pageId: Long,
 ) {
     fun toRoute(): ReaderRoute = ReaderRoute(
         book = book,
@@ -245,6 +250,7 @@ private data class SavedReaderRoute(
         readListStableId = readListStableId,
         startAtEnd = startAtEnd,
         bookDtoId = bookDtoId,
+        readListDtoId = readListDtoId,
     )
 }
 
@@ -258,6 +264,8 @@ private val SavedReaderRouteSaver: Saver<SavedReaderRoute?, Bundle> = Saver(
                 if (route.readListStableId != null) putInt("readListStableId", route.readListStableId)
                 putBoolean("startAtEnd", route.startAtEnd)
                 if (route.bookDtoId != null) putString("bookDtoId", route.bookDtoId)
+                if (route.readListDtoId != null) putString("readListDtoId", route.readListDtoId)
+                putLong("pageId", route.pageId)
             }
         }
     },
@@ -270,6 +278,8 @@ private val SavedReaderRouteSaver: Saver<SavedReaderRoute?, Bundle> = Saver(
                 readListStableId = if (bundle.containsKey("readListStableId")) bundle.getInt("readListStableId") else null,
                 startAtEnd = bundle.getBoolean("startAtEnd"),
                 bookDtoId = bundle.getString("bookDtoId"),
+                readListDtoId = bundle.getString("readListDtoId"),
+                pageId = if (bundle.containsKey("pageId")) bundle.getLong("pageId") else 0L,
             )
         }
     },
@@ -447,14 +457,28 @@ fun AppRoot(
     // from (a detail page, a filtered list, a list detail) instead of leaving the app.
     val pages = remember {
         mutableStateListOf<PageEntry>().apply {
-            savedReaderRoute?.toRoute()?.let { route -> add(PageEntry(id = 0L, route = route)) }
+            val restored = savedReaderRoute
+            restored?.toRoute()?.let { route ->
+                // The stable-id registry is in-memory and wiped with the process: re-seed the saved
+                // book and read-list mappings before the restored reader composes, so both the comic
+                // and EPUB readers can resolve their book and the read-list continuation can keep
+                // its list order. The saved entry id keeps the reader's `key(page.id)` saveable
+                // slot restoring its presented book (a continued volume), not the entry volume.
+                restored.bookDtoId?.let { DetailIdRegistry.registerBook(route.book.id, it) }
+                val listStableId = restored.readListStableId
+                val listDtoId = restored.readListDtoId
+                if (listStableId != null && listDtoId != null) {
+                    DetailIdRegistry.registerReadList(listStableId, listDtoId)
+                }
+                add(PageEntry(id = restored.pageId, route = route))
+            }
         }
     }
     // Reflect the stack's top route into the saved-state slot. Structural equality keeps an unchanged
     // route from recomposing, and popping the reader clears the slot so it is not reopened next launch.
-    val topRoute = pages.lastOrNull()?.route
+    val topEntry = pages.lastOrNull()
     SideEffect {
-        savedReaderRoute = (topRoute as? ReaderRoute)?.let { route ->
+        savedReaderRoute = (topEntry?.route as? ReaderRoute)?.let { route ->
             SavedReaderRoute(
                 book = route.book,
                 format = route.format,
@@ -462,6 +486,8 @@ fun AppRoot(
                 readListStableId = route.readListStableId,
                 startAtEnd = route.startAtEnd,
                 bookDtoId = route.bookDtoId,
+                readListDtoId = route.readListDtoId,
+                pageId = topEntry.id,
             )
         }
     }
@@ -479,7 +505,7 @@ fun AppRoot(
     )
     // Identifies this appearance of a page rather than the page itself: the same route can be opened again
     // after it was closed, and the motion that slides a page in has to belong to the appearance.
-    var pageSequence by remember { mutableLongStateOf(if (pages.isEmpty()) 0L else 1L) }
+    var pageSequence by remember { mutableLongStateOf((pages.maxOfOrNull { it.id } ?: -1L) + 1L) }
     // Keeps every metadata-chip jump a distinct request (so a second jump re-applies the filter instead of
     // being treated as unchanged)
     var filterSequence by remember { mutableLongStateOf(0L) }
@@ -577,6 +603,7 @@ fun AppRoot(
                 incognito = incognito,
                 readListStableId = readListId,
                 bookDtoId = DetailIdRegistry.bookDtoId(book.id),
+                readListDtoId = DetailIdRegistry.readListDtoId(readListId),
             ),
         )
     }
@@ -957,6 +984,8 @@ fun AppRoot(
                                 readListStableId = route.readListStableId,
                                 startAtEnd = atEnd,
                                 bookDtoId = DetailIdRegistry.bookDtoId(next.id),
+                                readListDtoId = route.readListDtoId
+                                    ?: route.readListStableId?.let { DetailIdRegistry.readListDtoId(it) },
                             ),
                         )
                     }
