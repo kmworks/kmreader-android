@@ -644,7 +644,10 @@ fun ReaderScreen(
         )
     }
 
-    LaunchedEffect(generatedItems, isWebtoon) {
+    // turnState is a key too: a style switch replaces the active surface while a geometry
+    // publication is waiting for it to settle; the old surface is disposed with its transition
+    // state (and may never report complete), so the wait must move to the new surface.
+    LaunchedEffect(generatedItems, isWebtoon, turnState) {
         while (true) {
             val waitingGeneration = navigationGeneration
             if (isWebtoon) {
@@ -1008,7 +1011,39 @@ fun ReaderScreen(
             item?.pageKeeping(page)?.let(viewModel::reportProgress)
         }
     }
-    // Webtoon: preloading + progress reporting
+    // Webtoon progress: reported from the active scroll state, debounced so a scroll settles on one
+    // page. The first stable value only confirms the restored/aligned position (mirrors the paged
+    // collector): opening a book without turning must not record progress, even with the recording
+    // gate disabled. Keyed without `items` so a list update does not reset the first-event guard.
+    LaunchedEffect(webtoonState, uiState.bookDtoId, progressArmed, turnStateAnchorReady, isWebtoon) {
+        if (!isWebtoon || !progressArmed || !turnStateAnchorReady) return@LaunchedEffect
+        var firstCommittedEvent = true
+        snapshotFlow {
+            Triple(
+                webtoonState.firstVisibleItemIndex,
+                turnStateAnchorReady && !geometryAnchorPending,
+                observerItems.value === observerGeneratedItems.value,
+            )
+        }
+            .debounce(300)
+            .collect { (index, anchored, stable) ->
+                if (uiState.bookDtoId == null || !anchored || !stable) return@collect
+                if (firstCommittedEvent) {
+                    firstCommittedEvent = false
+                    return@collect
+                }
+                val item = observerItems.value.getOrNull(index)
+                // A final spread cut in half must not be marked read on its first half (webui #307):
+                // the second half is the one that finishes the book.
+                if (item is ReaderViewItem.Half && !item.secondHalf &&
+                    item.page.number == uiState.pages.size
+                ) return@collect
+                // A cell that already holds the current page keeps it, so resuming into a
+                // temporarily paired spread does not report its neighbour.
+                item?.pageKeeping(page)?.let(viewModel::reportProgress)
+            }
+    }
+    // Webtoon preloading: the look-ahead window of the active scroll state.
     LaunchedEffect(webtoonState, uiState.bookDtoId, isWebtoon, items, imageLoader, settings.preloadProfile, wifiOnlyPreload, progressArmed, settings.upscale) {
         if (!isWebtoon || !progressArmed) return@LaunchedEffect
         snapshotFlow {
@@ -1021,11 +1056,6 @@ fun ReaderScreen(
             .debounce(300)
             .collect { (index, anchored, stable) ->
                 if (uiState.bookDtoId == null || !anchored || !stable) return@collect
-                val item = items.getOrNull(index)
-                if (item is ReaderViewItem.Half && !item.secondHalf &&
-                    item.page.number == uiState.pages.size
-                ) return@collect
-                item?.pageKeeping(page)?.let { viewModel.reportProgress(it) }
                 // Same look-ahead geometry probe as the paged reader, on the webtoon window.
                 for (i in (index - ProbeWindowBefore)..(index + ProbeWindowAfter)) {
                     items.getOrNull(i)?.pages?.forEach(viewModel::probePage)

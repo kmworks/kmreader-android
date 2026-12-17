@@ -295,7 +295,9 @@ class EpubRepository @Inject constructor(
         positionIndex: EpubPositionIndex? = null,
     ): Boolean {
         val progression = EpubProgressionDto(
-            modified = modifiedClock.next(),
+            // Stamped inside the serialized intent write below, so the modification order matches
+            // the durable queue order even when two reports race on different dispatchers.
+            modified = "",
             device = EpubDeviceDto(id = deviceId, name = deviceName),
             locator = EpubLocatorDto(
                 href = href,
@@ -306,7 +308,13 @@ class EpubRepository @Inject constructor(
                 ),
             ),
         )
-        val submission = submitProgression(bookDtoId, progression, completed, positionIndex)
+        val submission = submitProgression(
+            bookDtoId = bookDtoId,
+            progression = progression,
+            completed = completed,
+            positionIndex = positionIndex,
+            stampModified = true,
+        )
         if (submission.result is RemoteWriteResult.Accepted) {
             // Accepted but superseded (the acknowledgement did not match our pending intent) no
             // longer owns the queue, so its stale locator must not trigger a flush announcement.
@@ -346,6 +354,7 @@ class EpubRepository @Inject constructor(
         progression: EpubProgressionDto,
         completed: Boolean,
         positionIndex: EpubPositionIndex?,
+        stampModified: Boolean = false,
     ): ProgressionSubmission = withContext(Dispatchers.IO) {
         if (LocalIds.isBook(bookDtoId)) {
             val ok = localContent.saveProgression(
@@ -363,20 +372,35 @@ class EpubRepository @Inject constructor(
         }
         val namespace = sessionManager.clients.value?.cacheNamespace
             ?: return@withContext ProgressionSubmission(RemoteWriteResult.Unavailable)
-        val pending = PendingProgress(
-            intent = ProgressIntent.EPUB,
-            completed = completed,
-            createdAtMs = System.currentTimeMillis(),
-            progressionJson = json.encodeToString(progression),
-        )
         // Record the intent through the shared coordinator before waiting for the delivery lock:
         // it bumps the book's intent generation (invalidating a stale replay announcement) and
-        // serializes the durable write with live page/read-state intents.
+        // serializes the durable write with live page/read-state intents. The `modified` timestamp
+        // is allocated under that same per-book serialization as well: allocating it before the
+        // queue write let two concurrent reports (a periodic tick and the exit flush) enqueue in
+        // the opposite order of their timestamps, so the newer locator carried the older
+        // `modified` and the server rejected it as not strictly newer.
+        var queued: Pair<PendingProgress, EpubProgressionDto>? = null
         deliveryLocks.recordIntent(
             cacheNamespace = namespace,
             bookDtoId = bookDtoId,
-            enqueue = { progressStore.queue(namespace, bookDtoId, pending) },
+            enqueue = {
+                val stamped = if (stampModified) {
+                    progression.copy(modified = modifiedClock.next())
+                } else {
+                    progression
+                }
+                val pending = PendingProgress(
+                    intent = ProgressIntent.EPUB,
+                    completed = completed,
+                    createdAtMs = System.currentTimeMillis(),
+                    progressionJson = json.encodeToString(stamped),
+                )
+                progressStore.queue(namespace, bookDtoId, pending)
+                queued = pending to stamped
+            },
         )
+        val (pending, stampedProgression) = queued
+            ?: return@withContext ProgressionSubmission(RemoteWriteResult.Unavailable, namespace)
         // Share the delivery lock with queue replay: an older replay must not upload after this
         // newer report and regress the server progression. Recheck under the lock because a newer
         // local report may have replaced [pending] and the owning session may have changed while
@@ -389,7 +413,7 @@ class EpubRepository @Inject constructor(
             }
             val clients = sessionManager.clients.value?.takeIf { it.cacheNamespace == namespace }
                 ?: return@withLock unavailable
-            val uploaded = uploadProgression(clients, bookDtoId, progression, positionIndex)
+            val uploaded = uploadProgression(clients, bookDtoId, stampedProgression, positionIndex)
             val acknowledged = uploaded is RemoteWriteResult.Accepted &&
                 progressStore.acknowledge(namespace, bookDtoId, pending)
             ProgressionSubmission(uploaded, namespace, pending, acknowledged)
