@@ -127,6 +127,7 @@ import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.AdjacentBooksResolver
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.DetailIdRegistry
+import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.download.DownloadTaskUi
@@ -586,13 +587,23 @@ class EpubReaderViewModel @Inject constructor(
      * order; [startAtEnd] opens the last chapter at its bottom (explicit end-of-book entries — the
      * backward seam resumes the previous book's own progress instead).
      */
-    fun load(book: Book, readListStableId: Int? = null, startAtEnd: Boolean = false) {
+    fun load(
+        book: Book,
+        readListStableId: Int? = null,
+        startAtEnd: Boolean = false,
+        knownDtoId: String? = null,
+    ) {
         if (loadedBookId == book.id) return
         loadedBookId = book.id
         sessionReadListStableId = readListStableId
         _uiState.value = _uiState.value.copy(loading = true, error = null)
         viewModelScope.launch {
-            val dtoId = DetailIdRegistry.bookDtoId(book.id)
+            // Restored route after process death: the in-memory stable-id registry is gone, so
+            // reserve the saved stable id and register the DTO mapping the route carried along.
+            val dtoId = DetailIdRegistry.bookDtoId(book.id) ?: knownDtoId?.also { dto ->
+                StableIds.reserveBook(book.id, dto)
+                DetailIdRegistry.registerBook(book.id, dto)
+            }
             if (dtoId == null) {
                 _uiState.value = _uiState.value.copy(
                     hasSession = true,
@@ -1325,6 +1336,8 @@ fun EpubReaderScreen(
     readListStableId: Int? = null,
     /** Open the book on its last page (explicit end-of-book entry; the backward seam resumes progress). */
     startAtEnd: Boolean = false,
+    /** DTO id saved with the restored route: resolves the book after process death, before the stable-id registry rebuilds. */
+    entryBookDtoId: String? = null,
     /** Opens a neighbouring book with the reader for its format; [startAtEnd] travels on the route. */
     onOpenBook: (Book, Boolean) -> Unit = { _, _ -> },
     onVisitSeries: (Book) -> Unit = {},
@@ -1335,7 +1348,7 @@ fun EpubReaderScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(book.id, incognito, startAtEnd) {
         viewModel.incognito = incognito
-        viewModel.load(book, readListStableId, startAtEnd)
+        viewModel.load(book, readListStableId, startAtEnd, entryBookDtoId)
     }
     if (state.hasSession) {
         RealEpubReader(

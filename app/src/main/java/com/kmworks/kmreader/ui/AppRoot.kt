@@ -493,8 +493,12 @@ fun AppRoot(
                 incognito = route.incognito,
                 readListStableId = route.readListStableId,
                 startAtEnd = route.startAtEnd,
-                bookDtoId = route.bookDtoId,
-                readListDtoId = route.readListDtoId,
+                // The route captures the DTO id when it is pushed; a reader that resolved it only
+                // after loading can still save it here through the registry, so restoration never
+                // loses the identity just because it was unknown at tap time.
+                bookDtoId = route.bookDtoId ?: DetailIdRegistry.bookDtoId(route.book.id),
+                readListDtoId = route.readListDtoId
+                    ?: route.readListStableId?.let { DetailIdRegistry.readListDtoId(it) },
                 pageId = topEntry.id,
             )
         }
@@ -1004,6 +1008,7 @@ fun AppRoot(
                             incognito = route.incognito,
                             readListStableId = route.readListStableId,
                             startAtEnd = route.startAtEnd,
+                            entryBookDtoId = route.bookDtoId ?: DetailIdRegistry.bookDtoId(route.book.id),
                             onOpenBook = ::openAdjacent,
                             onVisitSeries = {
                                 pop()
