@@ -126,10 +126,13 @@ class SessionManager @Inject constructor(
     val contentSession: Flow<ActiveSession> = combine(
         activeSession,
         clients,
-    ) { session, clients ->
+    ) { session, client ->
         when (session) {
             is ActiveSession.Local -> session
-            is ActiveSession.Komga -> session.takeIf { clients != null }
+            // The client must belong to this exact configuration, not merely be non-null:
+            // activeSession and clients subscribe to DataStore independently, so during an
+            // instance switch the session can already be B while clients still holds A.
+            is ActiveSession.Komga -> session.takeIf { client?.config == session.config }
             ActiveSession.SignedOut -> session
         }
     }.filterNotNull().distinctUntilChanged()

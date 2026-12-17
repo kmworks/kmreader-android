@@ -155,16 +155,26 @@ class ActionRepository @Inject constructor(
             if (progressStore.state(namespace, bookDtoId).pending != pending) {
                 throw IllegalStateException("Book read state was superseded while the write was waiting")
             }
-            if (sessionManager.clients.value !== clients) {
-                throw IllegalStateException("Active server changed while the write was in flight")
+            // Compare namespaces rather than ApiClients identity: a settings change (network
+            // timeout) rebuilds the client for the same server and must not fail a batch item.
+            // Another account/server or On My Device changes the namespace instead.
+            val activeClients = sessionManager.clients.value?.takeIf { it.cacheNamespace == namespace }
+            if (activeClients == null) {
+                return@withLock rollbackBatchIntent(
+                    namespace = namespace,
+                    bookDtoId = bookDtoId,
+                    failed = pending,
+                    previous = record.previous,
+                    failure = IllegalStateException("Active server changed while the write was waiting"),
+                )
             }
             val uploadFailure = try {
                 if (read) {
-                    clients.books
+                    activeClients.books
                         .markBookReadProgress(bookDtoId, ReadProgressUpdateDto(completed = true))
                         .awaitSuccessOrThrow()
                 } else {
-                    clients.books.deleteBookReadProgress(bookDtoId).awaitSuccessOrThrow()
+                    activeClients.books.deleteBookReadProgress(bookDtoId).awaitSuccessOrThrow()
                 }
                 null
             } catch (e: CancellationException) {
@@ -176,20 +186,19 @@ class ActionRepository @Inject constructor(
                 // Restore while still holding the delivery lock: releasing it first would let
                 // ProgressSyncService acquire it, replay the intent this caller reports as failed,
                 // and acknowledge it before the rollback ran.
-                deliveryLocks.restoreIntent(
-                    cacheNamespace = namespace,
+                return@withLock rollbackBatchIntent(
+                    namespace = namespace,
                     bookDtoId = bookDtoId,
                     failed = pending,
-                    current = { progressStore.state(namespace, bookDtoId).pending },
-                    restore = { progressStore.queue(namespace, bookDtoId, record.previous) },
+                    previous = record.previous,
+                    failure = uploadFailure,
                 )
-                return@withLock uploadFailure
             }
             val acknowledged = progressStore.acknowledge(namespace, bookDtoId, pending)
-            if (sessionManager.clients.value !== clients) {
-                throw IllegalStateException("Active server changed while the write was in flight")
-            }
-            if (acknowledged) {
+            // A server switch after the upload is not a failed item: the write already succeeded
+            // and its pending intent was acknowledged. Only skip the local announcement, which
+            // belongs to an instance that is no longer on screen.
+            if (acknowledged && sessionManager.clients.value?.cacheNamespace == namespace) {
                 announceIfCurrent(namespace, bookDtoId, generation) { contentChangeBus.notify(change) }
             }
             null
@@ -197,11 +206,33 @@ class ActionRepository @Inject constructor(
         if (failure != null) {
             // The batch controller reports this item as failed, so a transient failure must not
             // leave its intent queued for ProgressSyncService to apply later without any local
-            // notification. restoreIntent (run under the delivery lock above) puts back the intent
-            // this write replaced only while `pending` is still current: a queued reader resume
-            // point survives the failed batch item, and a newer local write is left untouched.
+            // notification. rollbackBatchIntent (run under the delivery lock above) puts back the
+            // intent this write replaced only while `pending` is still current: a queued reader
+            // resume point survives the failed batch item, and a newer local write is left intact.
             throw failure
         }
+    }
+
+    /**
+     * Undoes a failed batch intent while the caller still holds the book's delivery lock: puts
+     * back the intent the failed write replaced (only while [failed] is still the pending one)
+     * and returns [failure] so the caller can rethrow it after releasing the lock.
+     */
+    private suspend fun rollbackBatchIntent(
+        namespace: String,
+        bookDtoId: String,
+        failed: PendingProgress,
+        previous: PendingProgress?,
+        failure: Exception,
+    ): Exception {
+        deliveryLocks.restoreIntent(
+            cacheNamespace = namespace,
+            bookDtoId = bookDtoId,
+            failed = failed,
+            current = { progressStore.state(namespace, bookDtoId).pending },
+            restore = { progressStore.queue(namespace, bookDtoId, previous) },
+        )
+        return failure
     }
 
     suspend fun markBookUnread(bookDtoId: String): Boolean = actionOrFalse {

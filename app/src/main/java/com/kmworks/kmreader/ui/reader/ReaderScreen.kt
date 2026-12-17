@@ -609,12 +609,18 @@ fun ReaderScreen(
             outgoing.items.getOrNull(index)
         }
     }
-    val turnStateAnchorPosition = remember(turnState) {
+    // Key every hand-off slot on (turnState, isWebtoon): switching between Scroll and Webtoon
+    // must reset the same state as switching Cover/Scroll, even if the scroll states are ever
+    // reused across surfaces.
+    val turnStateAnchorPosition = remember(turnState, isWebtoon) {
         turnStateAnchorCell?.readerPosition(page) ?: ReaderPosition(page)
     }
-    val turnStateAnchorGeneration = remember(turnState) { navigationGeneration }
-    var turnStateOverlayCell by remember(turnState) { mutableStateOf(turnStateAnchorCell) }
-    var turnStateAnchorReady by remember(turnState) { mutableStateOf(false) }
+    val turnStateAnchorGeneration = remember(turnState, isWebtoon) { navigationGeneration }
+    var turnStateOverlayCell by remember(turnState, isWebtoon) { mutableStateOf(turnStateAnchorCell) }
+    var turnStateAnchorReady by remember(turnState, isWebtoon) { mutableStateOf(false) }
+    // Whether the first layout pass for this book has anchored the restored page. Style changes
+    // after that pass perform the hand-off alignment; the first pass only arms it.
+    var layoutAnchorInitialized by remember(presentedBook.id) { mutableStateOf(false) }
     // Only an unfinished style hand-off listens to new input generations. Once aligned, ordinary
     // page turns must not restart the layout effect and issue redundant scroll requests.
     val layoutAnchorGenerationKey = if (turnStateAnchorReady) turnStateAnchorGeneration else navigationGeneration
@@ -657,8 +663,19 @@ fun ReaderScreen(
                 // already the earlier new list: recapturing from it would overwrite the real old
                 // cell with an unrelated one. Keep the already-captured cell until it is consumed.
                 if (!geometryAnchorPending) {
-                    val current = if (isWebtoon) webtoonState.firstVisibleItemIndex else turnState.settledIndex
-                    geometryAnchorCell = items.getOrNull(current)
+                    // During a style hand-off the outgoing surface's captured cell is authoritative:
+                    // the rebuilt surface's initial index can come from a lagging `page` counter,
+                    // and using it here would overwrite the hand-off target when the new structure
+                    // is anchored. Ordinary geometry updates keep reading the active settled index.
+                    val styleAnchor = if (layoutAnchorInitialized && !turnStateAnchorReady) {
+                        turnStateAnchorCell
+                    } else {
+                        null
+                    }
+                    geometryAnchorCell = styleAnchor ?: run {
+                        val current = if (isWebtoon) webtoonState.firstVisibleItemIndex else turnState.settledIndex
+                        items.getOrNull(current)
+                    }
                     geometrySourceGeneration = navigationGeneration
                 }
                 geometryAnchorPending = true
@@ -824,7 +841,6 @@ fun ReaderScreen(
     // that reads the NEW list at the old index and can overwrite `page` with an adjacent page.
     // The first pass for a book is not a style change: the states were just constructed at the resume
     // index, and scrolling again here cancels the reader's very first tap.
-    var layoutAnchorInitialized by remember(presentedBook.id) { mutableStateOf(false) }
     LaunchedEffect(
         pageInitialized,
         coverDeck,

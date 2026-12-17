@@ -308,7 +308,9 @@ class ReaderViewModel @Inject constructor(
             // Only a live answer may be mirrored: the download's cached sample is the older one this
             // mirror is supposed to beat, so writing it back would move the resume point backwards.
             val liveProgress = detail?.readProgress
-            if (namespace != null && liveProgress != null && localProgress?.pending == null && isCurrent()) {
+            if (!localBook && namespace != null && liveProgress != null &&
+                localProgress?.pending == null && isCurrent()
+            ) {
                 runCatching {
                     progressStore.updateMirror(
                         namespace,

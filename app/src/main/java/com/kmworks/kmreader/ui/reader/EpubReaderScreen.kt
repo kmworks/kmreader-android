@@ -286,8 +286,9 @@ class EpubReaderViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(
         // Optimistic until load resolves the session: the startup activeSession placeholder is
         // SignedOut, which would flash the connection-required screen on every cold restore before
-        // awaitContentSession answers. load() publishes hasSession=false when really signed out.
-        EpubUiState(hasSession = true),
+        // awaitContentSession answers. loading starts true so the first frame shows the loading
+        // state instead of an empty reader shell; load() publishes hasSession=false when signed out.
+        EpubUiState(hasSession = true, loading = true),
     )
     val uiState: StateFlow<EpubUiState> = _uiState.asStateFlow()
 

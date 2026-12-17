@@ -307,7 +307,11 @@ class EpubRepository @Inject constructor(
             ),
         )
         val submission = submitProgression(bookDtoId, progression, completed, positionIndex)
-        if (submission.result is RemoteWriteResult.Accepted) return true
+        if (submission.result is RemoteWriteResult.Accepted) {
+            // Accepted but superseded (the acknowledgement did not match our pending intent) no
+            // longer owns the queue, so its stale locator must not trigger a flush announcement.
+            return submission.acknowledged
+        }
         // Offline (or retryable) writes are queued before the request. Telling the reader "failed"
         // for those would suppress its session gate and its final progress announcement, even
         // though the position is safely on disk and will be replayed. A report superseded by a
@@ -333,6 +337,8 @@ class EpubRepository @Inject constructor(
         val result: RemoteWriteResult,
         val namespace: String? = null,
         val pending: PendingProgress? = null,
+        /** True only when this submission owns the accepted position (or is the local write). */
+        val acknowledged: Boolean = false,
     )
 
     private suspend fun submitProgression(
@@ -351,7 +357,8 @@ class EpubRepository @Inject constructor(
                     (progression.locator.locations?.totalProgression ?: 0f) >= 0.999f,
             )
             return@withContext ProgressionSubmission(
-                if (ok) RemoteWriteResult.Accepted else RemoteWriteResult.Unavailable,
+                result = if (ok) RemoteWriteResult.Accepted else RemoteWriteResult.Unavailable,
+                acknowledged = ok,
             )
         }
         val namespace = sessionManager.clients.value?.cacheNamespace
@@ -383,10 +390,9 @@ class EpubRepository @Inject constructor(
             val clients = sessionManager.clients.value?.takeIf { it.cacheNamespace == namespace }
                 ?: return@withLock unavailable
             val uploaded = uploadProgression(clients, bookDtoId, progression, positionIndex)
-            if (uploaded is RemoteWriteResult.Accepted) {
+            val acknowledged = uploaded is RemoteWriteResult.Accepted &&
                 progressStore.acknowledge(namespace, bookDtoId, pending)
-            }
-            ProgressionSubmission(uploaded, namespace, pending)
+            ProgressionSubmission(uploaded, namespace, pending, acknowledged)
         }
     }
 
