@@ -212,10 +212,16 @@ class ServerConfigStore(private val context: Context) {
                 .getOrNull()?.map { it.normalized() }
         }.orEmpty()
 
-    suspend fun save(config: ServerConfig) {
+    /**
+     * Write the active session. [bumpEpoch] advances the instance-identity epoch, which drops the UI's
+     * saved tab state (scroll positions and drafts). Switching to a different instance must bump; a
+     * same-instance edit (renaming, changing a password/API key, endpoint failover) must not yank the
+     * user back to the top of every tab.
+     */
+    suspend fun save(config: ServerConfig, bumpEpoch: Boolean = true) {
         context.serverConfigStore.edit { prefs ->
             writeActiveConfig(prefs, config)
-            bumpSessionEpoch(prefs)
+            if (bumpEpoch) bumpSessionEpoch(prefs)
         }
     }
 
