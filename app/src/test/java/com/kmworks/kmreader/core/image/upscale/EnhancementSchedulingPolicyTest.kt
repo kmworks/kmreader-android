@@ -1,5 +1,7 @@
 package com.kmworks.kmreader.core.image.upscale
 
+import com.kmworks.kmreader.ui.reader.DenoiseLevel
+import com.kmworks.kmreader.ui.reader.UpscalePrecision
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -117,5 +119,16 @@ class EnhancementSchedulingPolicyTest {
         assertFalse(EnhancementSchedulingPolicy.shouldCancelQueued("preload", retained))
         assertTrue(EnhancementSchedulingPolicy.shouldCancelQueued("old-page", retained))
         assertTrue(EnhancementSchedulingPolicy.shouldCancelQueued("old-page", emptySet()))
+    }
+
+    @Test
+    fun `window membership uses the enhancement task key rather than the raw URL`() {
+        val url = "file:/book/pages/00001.img"
+        val taskKey = EnhancementCache.cacheKey(url, DenoiseLevel.Low, UpscalePrecision.Auto)
+        val retainedKeys = setOf(taskKey)
+
+        assertFalse(EnhancementSchedulingPolicy.shouldCancelQueued(taskKey, retainedKeys))
+        assertTrue(EnhancementSchedulingPolicy.shouldCancelQueued(url, retainedKeys))
+        assertFalse(taskKey == url)
     }
 }

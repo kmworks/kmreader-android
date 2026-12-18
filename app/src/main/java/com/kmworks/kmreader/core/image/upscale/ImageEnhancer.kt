@@ -151,12 +151,7 @@ class ImageEnhancer @Inject constructor(
                 // page. Also record the boost on an in-flight task: panel pausing is priority-aware,
                 // so a background page that just became visible must be allowed to finish.
                 if (priority > existing.priority) {
-                    if (!existing.started) queue.remove(existing)
-                    existing.priority = priority
-                    if (!existing.started) {
-                        queue.add(existing)
-                        signal.trySend(Unit)
-                    }
+                    boostPriorityLocked(existing, priority)
                 }
                 deferred = existing.deferred
             } else {
@@ -175,6 +170,28 @@ class ImageEnhancer @Inject constructor(
             if (priority > PRIORITY_PRELOAD) updateNativePauseLocked()
         }
         return deferred.await() as T?
+    }
+
+    private fun boostPriorityLocked(task: Task, priority: Int) {
+        if (priority <= task.priority) return
+        if (!task.started) queue.remove(task)
+        task.priority = priority
+        if (!task.started) {
+            queue.add(task)
+            signal.trySend(Unit)
+        }
+    }
+
+    /**
+     * Reuses an existing queued/running task while restoring a page to the active window. Returns
+     * true without another source decode; the caller only needs to issue a new Coil request on false.
+     */
+    fun boostIfScheduled(key: String, priority: Int): Boolean = lock.withLock {
+        val task = taskByKey[key] ?: return@withLock false
+        if (task.generation != generation) return@withLock false
+        boostPriorityLocked(task, priority)
+        if (priority > PRIORITY_PRELOAD) updateNativePauseLocked()
+        true
     }
 
     /** Avoid a full-source decode when a preload is already scheduled or currently cannot run. */
