@@ -41,6 +41,7 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.ui.components.CoverArt
+import com.kmworks.kmreader.ui.components.CoverShadowStyle
 import kotlin.math.max
 
 /**
@@ -437,6 +438,9 @@ private fun BookCover(book: Book) {
         hue = book.hue,
         stableId = book.id,
         modifier = Modifier.width(120.dp).height(160.dp),
+        // This end-page cover previously drew no shadow (followThumbnailPreference was false); keep it flat so this
+        // change only adds the horizontal-card cover shadow, not a new one here.
+        shadowStyle = CoverShadowStyle.None,
     )
 }
 

@@ -463,8 +463,11 @@ fun CoverArt(
                         Modifier.fillMaxSize()
                     },
                 )
+                // iOS `effectiveShadowStyle = thumbnailShowShadow ? shadowStyle : .none` is independent of
+                // preserveAspectRatio, so the shadow must NOT be gated on followThumbnailPreference: the
+                // horizontal card crops to its slot (no letterbox) yet still carries a .platform shadow.
                 .coverShadow(
-                    if (followThumbnailPreference && display.showShadow && loadedAspect != null) {
+                    if (display.showShadow && loadedAspect != null) {
                         shadowStyle
                     } else {
                         CoverShadowStyle.None
@@ -1225,8 +1228,11 @@ internal fun HorizontalCardContainer(
     Row(
         modifier = modifier
             .shadow(4.dp, HorizontalCardShape)
-            .clip(HorizontalCardShape)
-            .background(background)
+            // iOS HorizontalCardSkeleton rounds the card with a filled RoundedRectangle and does NOT clip its
+            // contents, so the cover's .platform shadow spills into the padding and past the card edge. The corner
+            // radius lives on the background here; a row-level clip would shear the cover shadow off flat. The
+            // click ripple is left unclipped, matching the grid cards' combinedClickable.
+            .background(background, HorizontalCardShape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1240,6 +1246,9 @@ internal fun HorizontalCardContainer(
                 .then(if (blurUnread) Modifier.blur(6.dp) else Modifier),
             stableId = coverStableId,
             contentScale = ContentScale.Crop,
+            // iOS BookHorizontalCardView passes shadowStyle: .platform to the skeleton, so the cover keeps its
+            // own shadow even though it is cropped to the slot (preserveAspectRatioOverride: false there).
+            shadowStyle = CoverShadowStyle.Platform,
             onCoverBitmap = reportTint,
         )
         Spacer(Modifier.width(8.dp))
