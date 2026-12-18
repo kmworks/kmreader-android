@@ -49,6 +49,7 @@ import com.kmworks.kmreader.core.komf.parseKomfProviderLinks
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.CoverArt
+import com.kmworks.kmreader.ui.components.CoverShadowStyle
 import com.kmworks.kmreader.ui.components.AppTextAction
 import com.kmworks.kmreader.ui.components.MiuixPanelHeader
 import com.kmworks.kmreader.ui.components.MiuixPanelProgress
@@ -385,6 +386,9 @@ private fun KomfResultRow(
                 modifier = Modifier
                     .width(40.dp)
                     .height(60.dp),
+                // Utility search-result thumbnail: stays flat now that CoverArt's shadow is no longer gated on
+                // followThumbnailPreference (these rows never opted into the card shadow).
+                shadowStyle = CoverShadowStyle.None,
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -444,6 +448,9 @@ private fun KomfResultRow(
                 modifier = Modifier
                     .width(40.dp)
                     .height(60.dp),
+                // Utility search-result thumbnail: stays flat now that CoverArt's shadow is no longer gated on
+                // followThumbnailPreference (these rows never opted into the card shadow).
+                shadowStyle = CoverShadowStyle.None,
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {

@@ -61,6 +61,7 @@ import com.kmworks.kmreader.core.tracker.TrackerRepository
 import com.kmworks.kmreader.core.tracker.TrackerSearchItemDto
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.CoverArt
+import com.kmworks.kmreader.ui.components.CoverShadowStyle
 import com.kmworks.kmreader.ui.components.AppChoiceChip
 import com.kmworks.kmreader.ui.components.AppFormTextField
 import com.kmworks.kmreader.ui.components.AppDropdownField
@@ -648,6 +649,9 @@ private fun RowScope.TrackerSearchResultContent(
         modifier = Modifier
             .width(if (overline != null) 36.dp else 40.dp)
             .height(if (overline != null) 54.dp else 60.dp),
+        // iOS TrackerBindingRow passes shadowStyle: .none for these search-result thumbnails; keep them flat now
+        // that CoverArt's shadow is no longer gated on followThumbnailPreference.
+        shadowStyle = CoverShadowStyle.None,
     )
     Spacer(Modifier.width(if (overline != null) 10.dp else 12.dp))
     Column(modifier = Modifier.weight(1f)) {
