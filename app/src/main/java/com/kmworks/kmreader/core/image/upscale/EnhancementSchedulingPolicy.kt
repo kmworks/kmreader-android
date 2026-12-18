@@ -15,6 +15,12 @@ internal object EnhancementSchedulingPolicy {
         return preloadCount < preloadLimit && totalCount < MAX_PENDING_TASKS
     }
 
+    /** Only queued tasks are offered to this rule; running native work is never cancelled. */
+    fun shouldCancelQueued(key: String, retainedKeys: Set<String>): Boolean = key !in retainedKeys
+
+    /** A page can be visible and inside the preload range at once; its strongest role always wins. */
+    fun mergePriority(current: Int?, incoming: Int): Int = maxOf(current ?: incoming, incoming)
+
     /**
      * Visible work always wins. Otherwise alternate foreground (normally adjacent-page) and preload
      * work: a continuous stream of adjacent compositions must not starve every background page.
