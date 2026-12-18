@@ -601,6 +601,7 @@ private fun DashboardSectionRow(
         state = stripState,
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         // read-list section renders continuation cards (aligned with ReadListsInProgressSectionView)
         if (section.id == ReadListsInProgressSectionId) {
@@ -645,13 +646,10 @@ private fun DashboardSectionRow(
             // Trailing loading row: shown while another page exists; reaching it requests the page.
             if (hasMore) {
                 item(key = "load-more") {
+                    // The real cards own the strip height in every display mode. A fixed placeholder
+                    // height changes the row's cross-axis size and makes the following sections jump.
                     Box(
-                        modifier = Modifier
-                            .width(72.dp)
-                            .height(
-                                if (cardKind == DashboardCardKind.Horizontal) 120.dp
-                                else cardKind.widthDp.dp * 1.5f,
-                            ),
+                        modifier = Modifier.width(72.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp))

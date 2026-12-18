@@ -1245,14 +1245,14 @@ private fun SearchGroup(
             state = stripState,
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             content()
             if (hasMore) {
                 item(key = "load-more") {
+                    // The cards own the strip height; the spinner must not resize their section.
                     Box(
-                        modifier = Modifier
-                            .width(72.dp)
-                            .height(164.dp),
+                        modifier = Modifier.width(72.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
