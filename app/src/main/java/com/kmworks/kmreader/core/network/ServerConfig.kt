@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kmworks.kmreader.core.local.session.ActiveSession
@@ -112,11 +113,27 @@ class ServerConfigStore(private val context: Context) {
         val ActiveSessionKind = stringPreferencesKey("active_session_kind")
         /** Fixed local-instance id; only meaningful when [ActiveSessionKind] is [ACTIVE_SESSION_LOCAL]. */
         val ActiveSessionId = stringPreferencesKey("active_session_id")
+        /**
+         * Monotonic counter bumped only when the active *instance identity* changes (switch/login/
+         * local/logout), never on same-instance writes such as lastUsedAt or endpoint changes.
+         * The UI folds it into each tab's saveable-state key so switching servers drops scroll
+         * positions — including when switching back to a previously used server, whose Session
+         * value compares equal and would otherwise restore its old offset.
+         */
+        val SessionEpoch = longPreferencesKey("session_epoch")
     }
 
     private val json = Json { ignoreUnknownKeys = true }
 
     val config: Flow<ServerConfig?> = context.serverConfigStore.data.map(::readActiveConfig)
+
+    /**
+     * Bumped whenever the active instance *identity* changes (switch / login / local / logout).
+     * Same-instance writes (lastUsedAt, endpoint change) leave it untouched. The UI folds this into
+     * each tab's saveable-state key so a switch drops scroll positions, including when returning to
+     * a previously used server whose [ActiveSession] value compares equal.
+     */
+    val sessionEpoch: Flow<Long> = context.serverConfigStore.data.map { it[Keys.SessionEpoch] ?: 0L }
 
     /**
      * Active instance kind. Kept beside the Komga credentials instead of replacing them: entering
@@ -196,7 +213,15 @@ class ServerConfigStore(private val context: Context) {
         }.orEmpty()
 
     suspend fun save(config: ServerConfig) {
-        context.serverConfigStore.edit { prefs -> writeActiveConfig(prefs, config) }
+        context.serverConfigStore.edit { prefs ->
+            writeActiveConfig(prefs, config)
+            bumpSessionEpoch(prefs)
+        }
+    }
+
+    /** Advance the identity-change epoch inside the same DataStore transaction as the session write. */
+    private fun bumpSessionEpoch(prefs: MutablePreferences) {
+        prefs[Keys.SessionEpoch] = (prefs[Keys.SessionEpoch] ?: 0L) + 1
     }
 
     /**
@@ -249,6 +274,7 @@ class ServerConfigStore(private val context: Context) {
             prefs[Keys.InstancesJson] = json.encodeToString(list)
             val active = instance.toConfig()
             writeActiveConfig(prefs, active)
+            bumpSessionEpoch(prefs)
             activated = active
         }
         return checkNotNull(activated)
@@ -330,6 +356,7 @@ class ServerConfigStore(private val context: Context) {
         context.serverConfigStore.edit { prefs ->
             prefs[Keys.ActiveSessionKind] = ACTIVE_SESSION_LOCAL
             prefs[Keys.ActiveSessionId] = id
+            bumpSessionEpoch(prefs)
         }
     }
 
@@ -345,6 +372,7 @@ class ServerConfigStore(private val context: Context) {
             prefs.remove(Keys.CacheKeyUrl)
             prefs.remove(Keys.ActiveSessionKind)
             prefs.remove(Keys.ActiveSessionId)
+            bumpSessionEpoch(prefs)
         }
     }
 
