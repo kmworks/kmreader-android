@@ -290,6 +290,16 @@ fun ReaderSettingsSheet(
                     onSelect = { value -> onUpdate { it.copy(upscale = it.upscale.copy(precision = value)) } },
                 )
                 SettingsChoiceRow(
+                    label = stringResource(R.string.reader_upscale_preprocessing_title),
+                    options = UpscalePreprocessingMode.entries,
+                    selected = settings.upscale.preprocessingMode,
+                    optionLabel = { stringResource(it.labelRes) },
+                    onSelect = { value ->
+                        onUpdate { it.copy(upscale = it.upscale.copy(preprocessingMode = value)) }
+                    },
+                )
+                SettingsHintText(stringResource(R.string.reader_upscale_preprocessing_hint))
+                SettingsChoiceRow(
                     label = stringResource(R.string.reader_upscale_preload_ahead_title),
                     options = (0..UpscaleSettings.MAX_PRELOAD_AHEAD).toList(),
                     selected = settings.upscale.preloadAhead,

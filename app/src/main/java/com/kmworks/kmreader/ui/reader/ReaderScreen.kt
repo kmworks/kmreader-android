@@ -2656,6 +2656,7 @@ private fun PageImage(
             denoise = upscale.denoise,
             autoTriggerScale = upscale.autoTriggerScale,
             precision = upscale.precision,
+            preprocessingMode = upscale.preprocessingMode,
         )
     }
     val pageCacheKey = remember(url, upscaleConfig) {
@@ -3167,6 +3168,7 @@ private suspend fun coil3.ImageLoader.enhancedPreload(context: Context, url: Str
                         denoise = upscale.denoise,
                         autoTriggerScale = upscale.autoTriggerScale,
                         precision = upscale.precision,
+                        preprocessingMode = upscale.preprocessingMode,
                     ),
                     pageUrl = url,
                     priority = ImageEnhancer.PRIORITY_PRELOAD,

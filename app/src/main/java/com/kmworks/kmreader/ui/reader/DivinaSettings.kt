@@ -151,8 +151,18 @@ enum class UpscalePrecision(@StringRes val labelRes: Int) {
     Fp32(R.string.upscale_precision_fp32),
 }
 
+/** Where tile conversion runs. Inference still uses Vulkan whenever the device supports it. */
+enum class UpscalePreprocessingMode(@StringRes val labelRes: Int) {
+    Cpu(R.string.upscale_preprocessing_cpu),
+    Gpu(R.string.upscale_preprocessing_gpu),
+}
+
 /**
  * Waifu2x upscaling settings (default Auto + Low matches the iOS waifu2x photo noise0 model).
+ *
+ * [preprocessingMode] selects staged CPU tile conversion (the compatibility default) or fused GPU
+ * conversion. It does not disable Vulkan model inference in CPU mode; GPU mode falls back to staged
+ * conversion when its self-test fails.
  *
  * [preloadAhead] is how many *following pages* are preprocessed in the background. The current
  * visible page always gets a visible-priority request on its own; 0 therefore means "current page
@@ -169,6 +179,7 @@ data class UpscaleSettings(
     val denoise: DenoiseLevel = DenoiseLevel.Low,
     val autoTriggerScale: Float = UpscaleConfig.DEFAULT_AUTO_TRIGGER_SCALE,
     val precision: UpscalePrecision = UpscalePrecision.Auto,
+    val preprocessingMode: UpscalePreprocessingMode = UpscalePreprocessingMode.Cpu,
     val preloadAhead: Int = DEFAULT_PRELOAD_AHEAD,
 ) {
     companion object {

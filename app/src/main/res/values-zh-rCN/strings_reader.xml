@@ -57,6 +57,10 @@
     <string name="upscale_precision_auto">自动（FP16，失败回退）</string>
     <string name="upscale_precision_fp16">FP16（更快）</string>
     <string name="upscale_precision_fp32">FP32（更准）</string>
+    <string name="reader_upscale_preprocessing_title">预处理设备</string>
+    <string name="upscale_preprocessing_cpu">CPU</string>
+    <string name="upscale_preprocessing_gpu">GPU</string>
+    <string name="reader_upscale_preprocessing_hint">CPU 使用分阶段像素转换，兼容性最高。GPU 使用 Vulkan 着色器，自检失败时回退 CPU。两种模式在设备支持时都会使用 GPU 进行模型推理。</string>
     <string name="reader_upscale_badge_description">正在超分 2x</string>
     <string name="reader_upscale_preload_ahead_title">预处理后续页数</string>
     <string name="reader_upscale_preload_ahead_off">仅当前页</string>

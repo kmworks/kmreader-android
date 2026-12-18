@@ -19,6 +19,7 @@ import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.ui.reader.DenoiseLevel
 import com.kmworks.kmreader.ui.reader.UpscaleMode
 import com.kmworks.kmreader.ui.reader.UpscalePrecision
+import com.kmworks.kmreader.ui.reader.UpscalePreprocessingMode
 
 /**
  * Coil decoder that upscales page images with waifu2x.
@@ -156,7 +157,13 @@ class EnhancementDecoder private constructor(
         keepAlso: DenoiseLevel?,
     ) {
         enhancer.prefetch(cacheKey, priority) {
-            if (!Waifu2xBridge.ensureInitialized(context, config.denoise.bridgeModel, config.precision)) {
+            if (!Waifu2xBridge.ensureInitialized(
+                    context,
+                    config.denoise.bridgeModel,
+                    config.precision,
+                    config.preprocessingMode,
+                )
+            ) {
                 warn("engine unavailable (${config.denoise.bridgeModel.modelSuffix})")
                 return@prefetch null
             }
@@ -283,11 +290,12 @@ class EnhancementDecoder private constructor(
                 denoise = enumExtra(extras[KEY_DENOISE], DenoiseLevel.Low),
                 autoTriggerScale = extras[KEY_AUTO_SCALE] ?: UpscaleConfig.DEFAULT_AUTO_TRIGGER_SCALE,
                 precision = enumExtra(extras[KEY_PRECISION], UpscalePrecision.Auto),
+                preprocessingMode = enumExtra(extras[KEY_PREPROCESSING], UpscalePreprocessingMode.Cpu),
             )
             val priority = extras[KEY_PRIORITY] ?: ImageEnhancer.PRIORITY_VISIBLE
             val cover = extras[KEY_COVER] == true
-            Log.i(TAG, "marked for upscaling: $pageUrl (mode=${config.mode}, denoise=${config.denoise}, priority=$priority, cover=$cover)")
-            AppLog.i(APP_TAG, "marked for upscaling (mode=${config.mode}, denoise=${config.denoise}, priority=$priority, cover=$cover)")
+            Log.i(TAG, "marked for upscaling: $pageUrl (mode=${config.mode}, denoise=${config.denoise}, preprocessing=${config.preprocessingMode}, priority=$priority, cover=$cover)")
+            AppLog.i(APP_TAG, "marked for upscaling (mode=${config.mode}, denoise=${config.denoise}, preprocessing=${config.preprocessingMode}, priority=$priority, cover=$cover)")
             return EnhancementDecoder(result.source, pageUrl, config, priority, options, context, cache, enhancer, cover)
         }
     }
@@ -308,6 +316,7 @@ class EnhancementDecoder private constructor(
         private val KEY_DENOISE = Extras.Key(default = DenoiseLevel.Low.name)
         private val KEY_AUTO_SCALE = Extras.Key(default = UpscaleConfig.DEFAULT_AUTO_TRIGGER_SCALE)
         private val KEY_PRECISION = Extras.Key(default = UpscalePrecision.Auto.name)
+        private val KEY_PREPROCESSING = Extras.Key(default = UpscalePreprocessingMode.Cpu.name)
         private val KEY_PRIORITY = Extras.Key(default = ImageEnhancer.PRIORITY_VISIBLE)
         private val KEY_COVER = Extras.Key(default = false)
 
@@ -335,6 +344,7 @@ class EnhancementDecoder private constructor(
             builder.extras.set(KEY_DENOISE, config.denoise.name)
             builder.extras.set(KEY_AUTO_SCALE, config.autoTriggerScale)
             builder.extras.set(KEY_PRECISION, config.precision.name)
+            builder.extras.set(KEY_PREPROCESSING, config.preprocessingMode.name)
             builder.extras.set(KEY_PRIORITY, priority)
             builder.extras.set(KEY_COVER, cover)
         }

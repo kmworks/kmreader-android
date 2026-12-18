@@ -26,6 +26,7 @@ import com.kmworks.kmreader.ui.reader.TapZoneInversion
 import com.kmworks.kmreader.ui.reader.TapZoneMode
 import com.kmworks.kmreader.ui.reader.UpscaleMode
 import com.kmworks.kmreader.ui.reader.UpscalePrecision
+import com.kmworks.kmreader.ui.reader.UpscalePreprocessingMode
 import com.kmworks.kmreader.ui.reader.UpscaleSettings
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -76,6 +77,7 @@ class DivinaSettingsStore @Inject constructor(
             prefs[Keys.UPSCALE_DENOISE] = next.upscale.denoise.name
             prefs[Keys.UPSCALE_AUTO_SCALE] = UpscaleConfig.clampAutoTriggerScale(next.upscale.autoTriggerScale)
             prefs[Keys.UPSCALE_PRECISION] = next.upscale.precision.name
+            prefs[Keys.UPSCALE_PREPROCESSING] = next.upscale.preprocessingMode.name
             prefs[Keys.UPSCALE_PRELOAD_AHEAD] = next.upscale.preloadAhead
                 .coerceIn(0, UpscaleSettings.MAX_PRELOAD_AHEAD)
             prefs[Keys.KEEP_SCREEN_AWAKE] = next.keepScreenAwake
@@ -254,6 +256,8 @@ class DivinaSettingsStore @Inject constructor(
                     this[Keys.UPSCALE_AUTO_SCALE] ?: defaults.upscale.autoTriggerScale,
                 ),
                 precision = enumOrNull<UpscalePrecision>(this[Keys.UPSCALE_PRECISION]) ?: defaults.upscale.precision,
+                preprocessingMode = enumOrNull<UpscalePreprocessingMode>(this[Keys.UPSCALE_PREPROCESSING])
+                    ?: defaults.upscale.preprocessingMode,
                 preloadAhead = (this[Keys.UPSCALE_PRELOAD_AHEAD] ?: defaults.upscale.preloadAhead)
                     .coerceIn(0, UpscaleSettings.MAX_PRELOAD_AHEAD),
             ),
@@ -292,6 +296,7 @@ class DivinaSettingsStore @Inject constructor(
         val UPSCALE_DENOISE = stringPreferencesKey("divinaWaifu2xDenoise")
         val UPSCALE_AUTO_SCALE = floatPreferencesKey("divinaWaifu2xAutoTriggerScale")
         val UPSCALE_PRECISION = stringPreferencesKey("divinaWaifu2xPrecision")
+        val UPSCALE_PREPROCESSING = stringPreferencesKey("divinaWaifu2xPreprocessingMode")
         val UPSCALE_PRELOAD_AHEAD = intPreferencesKey("divinaWaifu2xPreloadAhead")
         /** Kept under its legacy key name (written by the DIVINA-only switch before it became
          *  shared), so an existing user's choice carries over to EPUB unchanged. */

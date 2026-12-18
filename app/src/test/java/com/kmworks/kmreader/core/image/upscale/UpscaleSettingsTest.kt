@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.core.image.upscale
 
 import com.kmworks.kmreader.ui.reader.UpscalePrecision
+import com.kmworks.kmreader.ui.reader.UpscalePreprocessingMode
 import com.kmworks.kmreader.ui.reader.UpscaleSettings
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -10,6 +11,23 @@ class UpscaleSettingsTest {
     @Test
     fun `auto is the default precision`() {
         assertEquals(UpscalePrecision.Auto, UpscaleSettings().precision)
+    }
+
+    @Test
+    fun `cpu preprocessing is the compatibility default`() {
+        assertEquals(UpscalePreprocessingMode.Cpu, UpscaleSettings().preprocessingMode)
+        assertEquals(UpscalePreprocessingMode.Cpu, UpscaleConfig().preprocessingMode)
+    }
+
+    @Test
+    fun `preprocessing mode is part of request configuration but not cache identity`() {
+        val cpu = UpscaleConfig(preprocessingMode = UpscalePreprocessingMode.Cpu)
+        val gpu = UpscaleConfig(preprocessingMode = UpscalePreprocessingMode.Gpu)
+        assertEquals(false, cpu == gpu)
+        assertEquals(
+            EnhancementCache.cacheKey("page", cpu.denoise, cpu.precision),
+            EnhancementCache.cacheKey("page", gpu.denoise, gpu.precision),
+        )
     }
 
     @Test
