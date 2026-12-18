@@ -143,7 +143,9 @@ internal fun ReaderEndPage(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        // iOS sideBySide uses sectionsStack.alignment = .fill, which top-aligns the two sections;
+                        // CenterVertically instead centred the shorter card and threw the covers out of alignment.
+                        verticalAlignment = Alignment.Top,
                     ) {
                         // Mirrors nextOnLeadingSide: right-to-left puts the next book on the left
                         val previousSlot: @Composable () -> Unit = {
