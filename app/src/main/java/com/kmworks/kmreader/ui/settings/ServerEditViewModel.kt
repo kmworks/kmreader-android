@@ -277,7 +277,11 @@ class ServerEditViewModel @Inject constructor(
             if (wasActive) {
                 // Switching address changes every cover URL, so the stale cover-id registry must go.
                 if (updated.normalizedBaseUrl != original.normalizedBaseUrl) CoverUrlRegistry.clear()
-                configStore.save(updated.toConfig())
+                // Only an address/account change is a new instance identity: that is the sole case
+                // where saved tab state should be dropped. Renaming or rotating credentials keeps the
+                // same shelf, so don't bump the epoch and reset the user's scroll position.
+                val identityChanged = updated.sessionIdentity != original.sessionIdentity
+                configStore.save(updated.toConfig(), bumpEpoch = identityChanged)
             }
             _state.update { it.copy(saving = false, saved = true) }
         }

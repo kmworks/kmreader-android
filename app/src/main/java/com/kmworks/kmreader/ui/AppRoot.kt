@@ -416,6 +416,12 @@ fun AppRoot(
     // out of the bar — everything there is already on the device — while Lists is offered because the
     // catalog derives collections and read lists from the ComicInfo its files declare.
     val activeSession by rootViewModel.activeSession.collectAsStateWithLifecycle()
+    // Instance identity changes (switch / login / local / logout) advance this epoch. Folding it into
+    // each tab's saveable-state key drops the old scroll positions on a switch — including switching
+    // back to a server whose ActiveSession compares equal, which is exactly what "don't restore the
+    // position from before the switch" needs. Same-instance writes leave the epoch untouched, so a
+    // lastUsedAt or endpoint update does not yank the user back to the top of the shelf.
+    val sessionEpoch by rootViewModel.sessionEpoch.collectAsStateWithLifecycle()
     val localSession = activeSession is ActiveSession.Local
 
     var tab by remember { mutableStateOf(AppTab.Home) }
@@ -685,8 +691,27 @@ fun AppRoot(
                     drawContent()
                 }
                 val tabStateHolder = rememberSaveableStateHolder()
+                // The epoch is part of every tab's saveable-state key, so each instance switch mints a
+                // fresh key per tab. SaveableStateHolder retains every key it has ever composed, so
+                // repeated switches would otherwise accumulate one full tab set each. Prune the previous
+                // epoch once the new key has composed. Use a plain remember (not rememberSaveable): after
+                // process restore the epoch is already persisted, so the baseline must be this process's
+                // first observed value or we would wipe the very state we just restored.
+                var lastEpoch by remember { mutableLongStateOf(sessionEpoch) }
+                LaunchedEffect(sessionEpoch) {
+                    if (lastEpoch != sessionEpoch) {
+                        AppTab.values().forEach { entry ->
+                            tabStateHolder.removeState("${entry.name}#$lastEpoch")
+                        }
+                        lastEpoch = sessionEpoch
+                    }
+                }
                 Box(modifier = Modifier.fillMaxSize().layerBackdrop(tabBackdrop)) {
-                tabStateHolder.SaveableStateProvider(tab) {
+                // Key includes the instance-identity epoch: switching servers drops every tab's
+                // rememberSaveable state (scroll offsets, chips, drafts), and switching back does not
+                // restore the previous position. Within one instance the key is stable, so ordinary
+                // tab switches keep their state as before.
+                tabStateHolder.SaveableStateProvider("${tab.name}#$sessionEpoch") {
                 when (tab) {
                     AppTab.Home -> DashboardScreen(
                         onOpenSeries = openSeries,

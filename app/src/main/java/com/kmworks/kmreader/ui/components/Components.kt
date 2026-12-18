@@ -304,7 +304,11 @@ fun CoverArt(
         // registers covers one load later, On My Device settles its cover files asynchronously). Without
         // this version the URL lookup below was never re-run, so the placeholder stayed until the card
         // left composition — the "switch tab and back" workaround. Read it into the lookup's keys.
-        val coverRegistryVersion by CoverUrlRegistry.version.collectAsState()
+        // Only THIS id's version is observed: registering some other row must not invalidate this card's
+        // URL (the old single global version re-resolved and re-requested every cover on screen).
+        val coverRegistryVersion by remember(stableId) {
+            CoverUrlRegistry.versionFor(stableId)
+        }.collectAsState()
         // Absolute cover URL without cache-key parameters.
         val primaryBaseUrl = remember(stableId, imageUrl, serverBaseUrl, coverRegistryVersion) {
             if (stableId != null) CoverUrlRegistry.url(stableId, clients) else imageUrl?.takeIf { it.isNotBlank() }
@@ -326,17 +330,14 @@ fun CoverArt(
         val coverIdentity = remember(stableId, serverBaseUrl, usingFallback) {
             if (!usingFallback && stableId != null && serverBaseUrl != null) "$serverBaseUrl#cover:$stableId" else null
         }
-        val stamps by imageCaches.coverStamps.stamps.collectAsState()
         val expirationDays by imageCaches.coverExpirationDays.collectAsState()
-        // Null while the stamp table is still loading from disk. The stamp is part of Coil's cache key,
-        // so composing with a guessed key (0) and correcting it once the table lands throws away the
-        // cover already on screen and refetches it — that was the visible flash-then-reload.
-        val stampTable = stamps
-        val coverStamp: Long? = when {
-            coverIdentity == null -> 0L
-            stampTable == null -> null
-            else -> stampTable[coverIdentity] ?: 0L
-        }
+        // Subscribe to this cover's own stamp only. Collecting the whole table made the first sighting
+        // of any newly scrolled-in cover swap the map reference and re-key every cover on screen — the
+        // recomposition/request storm that felt like a race. The flow carries the same tri-state: null
+        // while the snapshot loads (don't fetch), 0L on first sighting, >0L a stable Coil cache key.
+        val coverStamp by remember(coverIdentity) {
+            imageCaches.coverStamps.stampFlow(coverIdentity)
+        }.collectAsState()
         LaunchedEffect(coverIdentity, coverStamp, expirationDays) {
             val identity = coverIdentity ?: return@LaunchedEffect
             val knownStamp = coverStamp ?: return@LaunchedEffect
@@ -351,11 +352,12 @@ fun CoverArt(
             imageCaches.evictCover(coverUrlWithVersion(primaryResolvedUrl, refresh.previous, 0))
         }
         val modelUrl = remember(resolvedUrl, coverStamp, coverVersion, usingFallback) {
+            val stamp = coverStamp
             when {
                 usingFallback -> resolvedUrl
                 // Stamp table not ready: no stable cache key exists yet, so don't fetch at all.
-                coverStamp == null -> null
-                else -> coverUrlWithVersion(resolvedUrl, coverStamp, coverVersion)
+                stamp == null -> null
+                else -> coverUrlWithVersion(resolvedUrl, stamp, coverVersion)
             }
         }
         val serverOwnedImage = resolvedUrl != null && serverBaseUrl != null &&

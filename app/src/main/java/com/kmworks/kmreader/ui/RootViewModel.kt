@@ -77,6 +77,15 @@ class RootViewModel @Inject constructor(
     val activeSession: StateFlow<ActiveSession> = configStore.activeSession
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ActiveSession.SignedOut)
 
+    /**
+     * Monotonic instance-identity epoch. Bumped whenever the active instance changes (switch / login /
+     * local / logout), so the tab skeleton can drop every tab's saved scroll state on a switch — even
+     * when switching back to a server whose [ActiveSession] value compares equal. Same-instance writes
+     * (lastUsedAt, endpoint) leave it untouched.
+     */
+    val sessionEpoch: StateFlow<Long> = configStore.sessionEpoch
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+
     /** Feature gates for the active instance (server transports vs local ownership). */
     val capabilities: StateFlow<InstanceCapabilities> = activeSession
         .map(InstanceCapabilities::of)

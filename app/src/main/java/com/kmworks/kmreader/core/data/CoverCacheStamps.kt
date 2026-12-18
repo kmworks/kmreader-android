@@ -33,6 +33,11 @@ private val Context.coverStampStore by preferencesDataStore(name = "cover_cache_
  * stamping an identity or building a cover cache key before the table is loaded invents a stamp that
  * the snapshot then contradicts — and every stamp is a Coil cache key, so a contradicting stamp throws
  * away the cover already on screen and refetches it (the visible flash-then-reload).
+ *
+ * Composition must **not** collect [stamps] wholesale: every identity share this one table, so any
+ * single first-sighting or merge would swap the map reference and re-key every visible cover. Cards
+ * subscribe to [stampFlow] instead — one flow per identity — so a write touches only the card it
+ * belongs to. [stamps] stays public only for the one-shot, non-composing lookup in `ThumbnailCache`.
  */
 @Singleton
 class CoverCacheStamps @Inject constructor(
@@ -44,6 +49,12 @@ class CoverCacheStamps @Inject constructor(
 
     /** Cover identity → last allowed display time (epoch millis); null while the snapshot is loading. */
     val stamps: StateFlow<Map<String, Long>?> = _stamps.asStateFlow()
+
+    /** Per-identity subscriptions, so one cover's stamp never re-keys another cover. */
+    private val flows = CoverStampFlows()
+
+    /** Subscribe to a single cover's cache stamp; null identity yields a constant zero flow. */
+    fun stampFlow(identity: String?): StateFlow<Long?> = flows.flow(identity, _stamps.value)
 
     init {
         scope.launch {
@@ -63,6 +74,9 @@ class CoverCacheStamps @Inject constructor(
                     _stamps.update { current ->
                         if (current == null) persisted else persisted + current
                     }
+                    // A merge only changes values this process already stamped in memory; bring the
+                    // affected per-identity flows along without touching the ones that stayed equal.
+                    flows.refresh(_stamps.value)
                 }
             }
         }
@@ -72,7 +86,7 @@ class CoverCacheStamps @Inject constructor(
     fun stamp(identity: String): Long {
         _stamps.value?.get(identity)?.let { return it }
         val now = System.currentTimeMillis()
-        _stamps.update { (it ?: emptyMap()) + (identity to now) }
+        publish(identity, now)
         persist(identity, now)
         return now
     }
@@ -85,9 +99,15 @@ class CoverCacheStamps @Inject constructor(
         val previous = _stamps.value?.get(identity) ?: return null
         val now = System.currentTimeMillis()
         if (now - previous <= days.coerceAtLeast(1) * DAY_MS) return null
-        _stamps.update { (it ?: emptyMap()) + (identity to now) }
+        publish(identity, now)
         persist(identity, now)
         return Refresh(previous = previous, current = now)
+    }
+
+    /** Update the shared table and only the flow of the identity whose stamp changed. */
+    private fun publish(identity: String, stamp: Long) {
+        _stamps.update { (it ?: emptyMap()) + (identity to stamp) }
+        flows.published(identity, stamp)
     }
 
     private fun persist(identity: String, stamp: Long) {
