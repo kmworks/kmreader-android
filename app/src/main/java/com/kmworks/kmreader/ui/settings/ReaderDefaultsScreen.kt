@@ -33,6 +33,7 @@ import com.kmworks.kmreader.ui.reader.ReadingDirection
 import com.kmworks.kmreader.ui.reader.SplitWidePageMode
 import com.kmworks.kmreader.ui.reader.UpscaleMode
 import com.kmworks.kmreader.ui.reader.UpscalePrecision
+import com.kmworks.kmreader.ui.reader.UpscalePreprocessingMode
 import com.kmworks.kmreader.ui.reader.UpscaleSettings
 import com.kmworks.kmreader.ui.reader.rememberReaderWindowInsetsCss
 import kotlin.math.roundToInt
@@ -248,6 +249,17 @@ fun ReaderDefaultsScreen(
                             onSelect = { precision ->
                                 readerSettingsViewModel.update {
                                     it.copy(upscale = it.upscale.copy(precision = precision))
+                                }
+                            },
+                        )
+                        SettingsRowDivider()
+                        SettingsPickerRow(
+                            title = stringResource(R.string.reader_upscale_preprocessing_title),
+                            selectedLabel = stringResource(divinaSettings.upscale.preprocessingMode.labelRes),
+                            options = UpscalePreprocessingMode.entries.map { it to stringResource(it.labelRes) },
+                            onSelect = { mode ->
+                                readerSettingsViewModel.update {
+                                    it.copy(upscale = it.upscale.copy(preprocessingMode = mode))
                                 }
                             },
                         )

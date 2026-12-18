@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.Log
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.ui.reader.UpscalePrecision
+import com.kmworks.kmreader.ui.reader.UpscalePreprocessingMode
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.sync.Mutex
@@ -64,6 +65,9 @@ object Waifu2xBridge {
     private var activePrecision: UpscalePrecision? = null
 
     @Volatile
+    private var activePreprocessingMode: UpscalePreprocessingMode? = null
+
+    @Volatile
     var isVulkan: Boolean = false
         private set
 
@@ -84,16 +88,19 @@ object Waifu2xBridge {
     }
 
     /**
-     * Ensures the engine is initialized for [model] at [precision], re-initializing when either
-     * changes. Returns false when the engine/model failed to load — callers must
-     * treat that as "upscaling unavailable" and fall back to the source image.
+     * Ensures the engine is initialized for [model], [precision] and [preprocessingMode],
+     * re-initializing when any changes. Returns false when the engine/model failed to load — callers
+     * must treat that as "upscaling unavailable" and fall back to the source image.
      */
     suspend fun ensureInitialized(
         context: Context,
         model: DenoiseModel,
         precision: UpscalePrecision = UpscalePrecision.Auto,
+        preprocessingMode: UpscalePreprocessingMode = UpscalePreprocessingMode.Cpu,
     ): Boolean = mutex.withLock {
-        if (handle != 0L && activeModel == model && activePrecision == precision) return@withLock true
+        if (handle != 0L && activeModel == model && activePrecision == precision &&
+            activePreprocessingMode == preprocessingMode
+        ) return@withLock true
         releaseLocked()
         val dir = try {
             extractModels(context)
@@ -102,7 +109,13 @@ object Waifu2xBridge {
             AppLog.e(EnhancementDecoder.APP_TAG, "model extraction failed: ${e.message}", e)
             return@withLock false
         }
-        val h = nativeInit(dir.absolutePath, model.modelSuffix, precision.ordinal, nativeLogPath(context))
+        val h = nativeInit(
+            dir.absolutePath,
+            model.modelSuffix,
+            precision.ordinal,
+            preprocessingMode.ordinal,
+            nativeLogPath(context),
+        )
         if (h == 0L) {
             val reason = lastError()
             Log.e(TAG, "nativeInit failed for ${model.modelSuffix}: $reason")
@@ -112,6 +125,7 @@ object Waifu2xBridge {
         handle = h
         activeModel = model
         activePrecision = precision
+        activePreprocessingMode = preprocessingMode
         isVulkan = nativeIsVulkan(h)
         isFp16 = nativeIsFp16(h)
         isFused = nativeIsFused(h)
@@ -119,6 +133,7 @@ object Waifu2xBridge {
         AppLog.i(
             EnhancementDecoder.APP_TAG,
             "engine initialized: ${model.modelSuffix}, request=${precision.name}, " +
+                "preprocessing=${preprocessingMode.name}, " +
                 "vulkan=$isVulkan, precision=${if (isFp16) "fp16" else "fp32"}, " +
                 "path=${if (isFused) "fused shaders" else "staged cpu"}",
         )
@@ -191,6 +206,7 @@ object Waifu2xBridge {
             handle = 0L
             activeModel = null
             activePrecision = null
+            activePreprocessingMode = null
             isVulkan = false
             isFp16 = false
             isFused = false
@@ -249,6 +265,7 @@ object Waifu2xBridge {
         modelDir: String,
         modelSuffix: String,
         precisionMode: Int,
+        preprocessingMode: Int,
         logPath: String,
     ): Long
     private external fun nativeProcess(handle: Long, input: Bitmap, output: Bitmap): Boolean

@@ -3,6 +3,7 @@ package com.kmworks.kmreader.core.image.upscale
 import com.kmworks.kmreader.ui.reader.DenoiseLevel
 import com.kmworks.kmreader.ui.reader.UpscaleMode
 import com.kmworks.kmreader.ui.reader.UpscalePrecision
+import com.kmworks.kmreader.ui.reader.UpscalePreprocessingMode
 
 /**
  * Resolved upscaling configuration for one image request.
@@ -24,6 +25,7 @@ data class UpscaleConfig(
     val denoise: DenoiseLevel = DenoiseLevel.Low,
     val autoTriggerScale: Float = DEFAULT_AUTO_TRIGGER_SCALE,
     val precision: UpscalePrecision = UpscalePrecision.Auto,
+    val preprocessingMode: UpscalePreprocessingMode = UpscalePreprocessingMode.Cpu,
 ) {
     val enabled: Boolean get() = mode != UpscaleMode.Off
 

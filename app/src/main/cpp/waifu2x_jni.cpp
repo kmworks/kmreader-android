@@ -1027,14 +1027,15 @@ bool run_fused(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 
 /**
  * Loads the net at the requested precision and proves the whole pipeline works on this device.
- * The fused shaders are tried first and dropped quietly when they fail, so a driver quirk costs
- * speed, never the feature.
+ * GPU preprocessing opts into the fused shaders and drops them quietly when they fail; CPU keeps
+ * the staged conversion path and never creates the custom Vulkan pipelines.
  */
-bool load_and_verify(Waifu2xContext* ctx, bool fp16) {
+bool load_and_verify(Waifu2xContext* ctx, bool fp16, bool gpu_preprocessing) {
     if (!load_net(ctx, fp16)) return false;
 
-    ctx->fused = ctx->use_vulkan && create_fused_pipelines(ctx);
-    nlog("init: net loaded (fp16=%d), fused pipelines=%d", fp16 ? 1 : 0, ctx->fused ? 1 : 0);
+    ctx->fused = gpu_preprocessing && ctx->use_vulkan && create_fused_pipelines(ctx);
+    nlog("init: net loaded (fp16=%d), preprocessing=%s, fused pipelines=%d",
+         fp16 ? 1 : 0, gpu_preprocessing ? "gpu" : "cpu", ctx->fused ? 1 : 0);
     if (run_selftest(ctx)) return true;
 
     if (ctx->fused) {
@@ -1194,7 +1195,7 @@ bool process(Waifu2xContext* ctx, const unsigned char* rgba_in, int in_stride,
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_kmworks_kmreader_core_image_upscale_Waifu2xBridge_nativeInit(
     JNIEnv* env, jobject /* thiz */, jstring model_dir, jstring model_suffix, jint precision_mode,
-    jstring log_path) {
+    jint preprocessing_mode, jstring log_path) {
     ensure_gpu_instance();
 
     const char* dir = env->GetStringUTFChars(model_dir, nullptr);
@@ -1207,7 +1208,8 @@ Java_com_kmworks_kmreader_core_image_upscale_Waifu2xBridge_nativeInit(
         }
         env->ReleaseStringUTFChars(log_path, path);
     }
-    nlog("init: model=%s precision_mode=%d", suffix, precision_mode);
+    nlog("init: model=%s precision_mode=%d preprocessing_mode=%d",
+         suffix, precision_mode, preprocessing_mode);
     auto* ctx = new Waifu2xContext();
     ctx->param_path = std::string(dir) + "/" + suffix + "_model.param";
     ctx->bin_path = std::string(dir) + "/" + suffix + "_model.bin";
@@ -1225,24 +1227,28 @@ Java_com_kmworks_kmreader_core_image_upscale_Waifu2xBridge_nativeInit(
     //   2 = Fp32  —force FP32 storage
     // Every real page is additionally range-checked below, because a synthetic self-test cannot
     // reproduce every input that makes a driver overflow FP16.
+    // preprocessing_mode mirrors UpscalePreprocessingMode: 0 = CPU staged conversion (default),
+    // 1 = GPU fused conversion. In both cases ncnn still uses Vulkan inference when available.
+    const bool gpu_preprocessing = preprocessing_mode == 1;
     bool ok = false;
     if (!ctx->use_vulkan) {
         // No compute queue: ncnn runs on CPU where fp16 storage needs a hardware-capable backend.
-        ok = load_and_verify(ctx, /*fp16=*/false);
+        ok = load_and_verify(ctx, /*fp16=*/false, gpu_preprocessing);
     } else if (precision_mode == 2) {
-        ok = load_and_verify(ctx, /*fp16=*/false);
+        ok = load_and_verify(ctx, /*fp16=*/false, gpu_preprocessing);
         if (!ok) {
             LOGE("fp32 engine self-test failed: %s", g_last_error.c_str());
         }
     } else {
-        ok = load_and_verify(ctx, /*fp16=*/true);
+        ok = load_and_verify(ctx, /*fp16=*/true, gpu_preprocessing);
         if (!ok && precision_mode == 0) {
             LOGW("fp16 path rejected on this device (%s), retrying with fp32", g_last_error.c_str());
             ctx->preproc.reset();
+            ctx->preproc_fp16.reset();
             ctx->postproc_fp32.reset();
             ctx->postproc_fp16.reset();
             ctx->net.clear();
-            ok = load_and_verify(ctx, /*fp16=*/false);
+            ok = load_and_verify(ctx, /*fp16=*/false, gpu_preprocessing);
         } else if (!ok) {
             LOGE("fp16 forced but the engine self-test failed: %s", g_last_error.c_str());
         }

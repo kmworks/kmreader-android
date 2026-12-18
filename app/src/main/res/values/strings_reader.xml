@@ -58,6 +58,10 @@
     <string name="upscale_precision_auto">Auto (FP16, falls back)</string>
     <string name="upscale_precision_fp16">FP16 (faster)</string>
     <string name="upscale_precision_fp32">FP32 (accurate)</string>
+    <string name="reader_upscale_preprocessing_title">Preprocessing device</string>
+    <string name="upscale_preprocessing_cpu">CPU</string>
+    <string name="upscale_preprocessing_gpu">GPU</string>
+    <string name="reader_upscale_preprocessing_hint">CPU uses staged tile conversion for maximum compatibility. GPU uses Vulkan shaders and falls back to CPU if its self-test fails. Model inference still uses the GPU in both modes when supported.</string>
     <string name="reader_upscale_badge_description">Upscaling page 2x</string>
     <string name="reader_upscale_preload_ahead_title">Preprocess following pages</string>
     <string name="reader_upscale_preload_ahead_off">Current page only</string>
