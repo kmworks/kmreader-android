@@ -131,4 +131,26 @@ class EnhancementSchedulingPolicyTest {
         assertTrue(EnhancementSchedulingPolicy.shouldCancelQueued(url, retainedKeys))
         assertFalse(taskKey == url)
     }
+
+    @Test
+    fun `overlapping preload never demotes visible or adjacent pages`() {
+        assertEquals(
+            ImageEnhancer.PRIORITY_VISIBLE,
+            EnhancementSchedulingPolicy.mergePriority(
+                ImageEnhancer.PRIORITY_VISIBLE,
+                ImageEnhancer.PRIORITY_PRELOAD,
+            ),
+        )
+        assertEquals(
+            ImageEnhancer.PRIORITY_ADJACENT,
+            EnhancementSchedulingPolicy.mergePriority(
+                ImageEnhancer.PRIORITY_ADJACENT,
+                ImageEnhancer.PRIORITY_PRELOAD,
+            ),
+        )
+        assertEquals(
+            ImageEnhancer.PRIORITY_PRELOAD,
+            EnhancementSchedulingPolicy.mergePriority(null, ImageEnhancer.PRIORITY_PRELOAD),
+        )
+    }
 }

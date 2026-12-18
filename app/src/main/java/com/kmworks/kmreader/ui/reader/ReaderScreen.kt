@@ -955,8 +955,8 @@ fun ReaderScreen(
                         items.getOrNull(itemIndex)?.pages?.forEach { number ->
                             viewModel.pageImageUrl(number)?.let { url ->
                                 val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
-                                val previous = windowRequests[key]?.second ?: ImageEnhancer.PRIORITY_PRELOAD
-                                windowRequests[key] = url to maxOf(previous, priority)
+                                val previous = windowRequests[key]?.second
+                                windowRequests[key] = url to EnhancementSchedulingPolicy.mergePriority(previous, priority)
                             }
                         }
                     }
@@ -973,7 +973,10 @@ fun ReaderScreen(
                         for (number in pages) {
                             viewModel.pageImageUrl(number)?.let { url ->
                                 val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
-                                windowRequests[key] = url to ImageEnhancer.PRIORITY_PRELOAD
+                                windowRequests[key] = url to EnhancementSchedulingPolicy.mergePriority(
+                                    windowRequests[key]?.second,
+                                    ImageEnhancer.PRIORITY_PRELOAD,
+                                )
                                 enhancedPages += number
                             }
                         }
@@ -984,10 +987,12 @@ fun ReaderScreen(
                     }
                 }
                 imageEnhancer.retainWindow(windowRequests.keys)
-                if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
+                val networkPreloadAllowed = !wifiOnlyPreload || isWifiConnected(context)
                 if (upscale != null) {
                     windowRequests.values.forEach { (url, priority) ->
-                        if (priority > ImageEnhancer.PRIORITY_PRELOAD || !readerPanelsOpen) {
+                        if (priority > ImageEnhancer.PRIORITY_PRELOAD ||
+                            (!readerPanelsOpen && networkPreloadAllowed)
+                        ) {
                             val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
                             if (!imageEnhancer.boostIfScheduled(key, priority)) {
                                 imageLoader.enhancedPreload(context, url, upscale, priority)
@@ -995,6 +1000,7 @@ fun ReaderScreen(
                         }
                     }
                 }
+                if (!networkPreloadAllowed) return@collect
                 // The original disk-prefetch window is intentionally unchanged. The enhancement
                 // window above additionally reissues the front/neighbour pages so cancelled work
                 // can recover when it becomes visible again.
@@ -1124,8 +1130,8 @@ fun ReaderScreen(
                         items.getOrNull(itemIndex)?.pages?.forEach { number ->
                             viewModel.pageImageUrl(number)?.let { url ->
                                 val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
-                                val previous = windowRequests[key]?.second ?: ImageEnhancer.PRIORITY_PRELOAD
-                                windowRequests[key] = url to maxOf(previous, priority)
+                                val previous = windowRequests[key]?.second
+                                windowRequests[key] = url to EnhancementSchedulingPolicy.mergePriority(previous, priority)
                             }
                         }
                     }
@@ -1151,7 +1157,10 @@ fun ReaderScreen(
                         for (number in pages) {
                             viewModel.pageImageUrl(number)?.let { url ->
                                 val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
-                                windowRequests[key] = url to ImageEnhancer.PRIORITY_PRELOAD
+                                windowRequests[key] = url to EnhancementSchedulingPolicy.mergePriority(
+                                    windowRequests[key]?.second,
+                                    ImageEnhancer.PRIORITY_PRELOAD,
+                                )
                                 enhancedPages += number
                             }
                         }
@@ -1160,10 +1169,12 @@ fun ReaderScreen(
                     }
                 }
                 imageEnhancer.retainWindow(windowRequests.keys)
-                if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
+                val networkPreloadAllowed = !wifiOnlyPreload || isWifiConnected(context)
                 if (upscale != null) {
                     windowRequests.values.forEach { (url, priority) ->
-                        if (priority > ImageEnhancer.PRIORITY_PRELOAD || !readerPanelsOpen) {
+                        if (priority > ImageEnhancer.PRIORITY_PRELOAD ||
+                            (!readerPanelsOpen && networkPreloadAllowed)
+                        ) {
                             val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
                             if (!imageEnhancer.boostIfScheduled(key, priority)) {
                                 imageLoader.enhancedPreload(context, url, upscale, priority)
@@ -1171,6 +1182,7 @@ fun ReaderScreen(
                         }
                     }
                 }
+                if (!networkPreloadAllowed) return@collect
                 // Same as the paged reader: keep the original disk window, forward-only for waifu2x.
                 for (i in (index - profile.before)..(index + profile.after)) {
                     if (i == index) continue
