@@ -109,4 +109,13 @@ class EnhancementSchedulingPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `only queued keys outside the active window are cancelled`() {
+        val retained = setOf("visible", "adjacent", "preload")
+        assertFalse(EnhancementSchedulingPolicy.shouldCancelQueued("visible", retained))
+        assertFalse(EnhancementSchedulingPolicy.shouldCancelQueued("preload", retained))
+        assertTrue(EnhancementSchedulingPolicy.shouldCancelQueued("old-page", retained))
+        assertTrue(EnhancementSchedulingPolicy.shouldCancelQueued("old-page", emptySet()))
+    }
 }

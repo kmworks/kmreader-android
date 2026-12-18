@@ -938,7 +938,6 @@ fun ReaderScreen(
                 for (i in (index - ProbeWindowBefore)..(index + ProbeWindowAfter)) {
                     items.getOrNull(i)?.pages?.forEach(viewModel::probePage)
                 }
-                if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
                 val upscale = settings.upscale.takeIf { it.mode != UpscaleMode.Off }
                 val ahead = EnhancementSchedulingPolicy.preloadAhead(
                     configured = upscale?.preloadAhead ?: 0,
@@ -950,14 +949,31 @@ fun ReaderScreen(
                 // dual-page layout the window is 2 spreads (4 pages) — never one spread plus half of
                 // the next — because the queued work cannot cover "half a spread" in any useful way.
                 val enhancedPages = HashSet<Int>()
-                if (upscale != null && !readerPanelsOpen) {
+                val windowRequests = LinkedHashMap<String, Int>()
+                if (upscale != null) {
+                    fun offerWindowItem(itemIndex: Int, priority: Int) {
+                        items.getOrNull(itemIndex)?.pages?.forEach { number ->
+                            viewModel.pageImageUrl(number)?.let { url ->
+                                windowRequests[url] = maxOf(
+                                    windowRequests[url] ?: ImageEnhancer.PRIORITY_PRELOAD,
+                                    priority,
+                                )
+                            }
+                        }
+                    }
+                    // The front page and its immediate neighbours may still be composed for the
+                    // turn animation. Older off-window requests are cancelled below; their painters
+                    // do not need to restart themselves because this window is actively reissued.
+                    offerWindowItem(index, ImageEnhancer.PRIORITY_VISIBLE)
+                    offerWindowItem(index - 1, ImageEnhancer.PRIORITY_ADJACENT)
+                    offerWindowItem(index + 1, ImageEnhancer.PRIORITY_ADJACENT)
                     var remaining = ahead
                     var cursor = index + 1
                     while (remaining > 0 && cursor < items.size) {
                         val pages = items.getOrNull(cursor)?.pages.orEmpty()
                         for (number in pages) {
                             viewModel.pageImageUrl(number)?.let { url ->
-                                imageLoader.enhancedPreload(context, url, upscale)
+                                windowRequests[url] = ImageEnhancer.PRIORITY_PRELOAD
                                 enhancedPages += number
                             }
                         }
@@ -967,9 +983,18 @@ fun ReaderScreen(
                         cursor++
                     }
                 }
-                // The original disk-prefetch window is intentionally unchanged: previous pages may
-                // still have their source bytes warmed, but only pages after the current one enter
-                // the waifu2x queue.
+                imageEnhancer.retainWindow(windowRequests.keys)
+                if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
+                if (upscale != null) {
+                    windowRequests.forEach { (url, priority) ->
+                        if (priority > ImageEnhancer.PRIORITY_PRELOAD || !readerPanelsOpen) {
+                            imageLoader.enhancedPreload(context, url, upscale, priority)
+                        }
+                    }
+                }
+                // The original disk-prefetch window is intentionally unchanged. The enhancement
+                // window above additionally reissues the front/neighbour pages so cancelled work
+                // can recover when it becomes visible again.
                 for (i in (index - profile.before)..(index + profile.after)) {
                     if (i == index) continue
                     items.getOrNull(i)?.pages?.forEach { number ->
@@ -1081,7 +1106,6 @@ fun ReaderScreen(
                 for (i in (index - ProbeWindowBefore)..(index + ProbeWindowAfter)) {
                     items.getOrNull(i)?.pages?.forEach(viewModel::probePage)
                 }
-                if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
                 val upscale = settings.upscale.takeIf { it.mode != UpscaleMode.Off }
                 val ahead = EnhancementSchedulingPolicy.preloadAhead(
                     configured = upscale?.preloadAhead ?: 0,
@@ -1091,19 +1115,54 @@ fun ReaderScreen(
                 // Same forward-only, page-budgeted split as the paged reader (webtoon items are
                 // single pages, so no rounding is involved here).
                 val enhancedPages = HashSet<Int>()
-                if (upscale != null && !readerPanelsOpen) {
+                val windowRequests = LinkedHashMap<String, Int>()
+                if (upscale != null) {
+                    fun offerWindowItem(itemIndex: Int, priority: Int) {
+                        items.getOrNull(itemIndex)?.pages?.forEach { number ->
+                            viewModel.pageImageUrl(number)?.let { url ->
+                                windowRequests[url] = maxOf(
+                                    windowRequests[url] ?: ImageEnhancer.PRIORITY_PRELOAD,
+                                    priority,
+                                )
+                            }
+                        }
+                    }
+                    // Webtoon can show several pages at once. Keep every visible cell plus one
+                    // neighbour at each end, rather than treating only the first visible page as
+                    // the display window.
+                    val visibleIndices = webtoonState.layoutInfo.visibleItemsInfo.map { it.index }
+                    visibleIndices.ifEmpty { listOf(index) }.forEach { visibleIndex ->
+                        offerWindowItem(visibleIndex, ImageEnhancer.PRIORITY_VISIBLE)
+                    }
+                    offerWindowItem(
+                        (visibleIndices.minOrNull() ?: index) - 1,
+                        ImageEnhancer.PRIORITY_ADJACENT,
+                    )
+                    offerWindowItem(
+                        (visibleIndices.maxOrNull() ?: index) + 1,
+                        ImageEnhancer.PRIORITY_ADJACENT,
+                    )
                     var remaining = ahead
                     var cursor = index + 1
                     while (remaining > 0 && cursor < items.size) {
                         val pages = items.getOrNull(cursor)?.pages.orEmpty()
                         for (number in pages) {
                             viewModel.pageImageUrl(number)?.let { url ->
-                                imageLoader.enhancedPreload(context, url, upscale)
+                                windowRequests[url] = ImageEnhancer.PRIORITY_PRELOAD
                                 enhancedPages += number
                             }
                         }
                         remaining -= pages.size
                         cursor++
+                    }
+                }
+                imageEnhancer.retainWindow(windowRequests.keys)
+                if (wifiOnlyPreload && !isWifiConnected(context)) return@collect
+                if (upscale != null) {
+                    windowRequests.forEach { (url, priority) ->
+                        if (priority > ImageEnhancer.PRIORITY_PRELOAD || !readerPanelsOpen) {
+                            imageLoader.enhancedPreload(context, url, upscale, priority)
+                        }
                     }
                 }
                 // Same as the paged reader: keep the original disk window, forward-only for waifu2x.
@@ -3151,12 +3210,18 @@ private fun coil3.ImageLoader.enqueueDiskPreload(context: Context, url: String) 
 
 /**
  * Enhancement-aware page preload: runs the full decode path
- * so a page that passes the trigger is enhanced through [ImageEnhancer] at [ImageEnhancer.PRIORITY_PRELOAD]
- * and lands in the EnhancementCache before it is displayed. Pages below the trigger are decoded
+ * so a page that passes the trigger is enhanced through [ImageEnhancer] at the requested priority
+ * ([ImageEnhancer.PRIORITY_PRELOAD] by default) and lands in the EnhancementCache before it is displayed.
+ * Pages below the trigger are decoded
  * tiny and discarded — their source bytes stay in Coil's disk cache, which is what the display
  * request will read.
  */
-private suspend fun coil3.ImageLoader.enhancedPreload(context: Context, url: String, upscale: UpscaleSettings) {
+private suspend fun coil3.ImageLoader.enhancedPreload(
+    context: Context,
+    url: String,
+    upscale: UpscaleSettings,
+    priority: Int = ImageEnhancer.PRIORITY_PRELOAD,
+) {
     execute(
         ImageRequest.Builder(context)
             .data(url)
@@ -3171,7 +3236,7 @@ private suspend fun coil3.ImageLoader.enhancedPreload(context: Context, url: Str
                         preprocessingMode = upscale.preprocessingMode,
                     ),
                     pageUrl = url,
-                    priority = ImageEnhancer.PRIORITY_PRELOAD,
+                    priority = priority,
                 )
             }
             .memoryCachePolicy(CachePolicy.DISABLED)
