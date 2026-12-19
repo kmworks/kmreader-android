@@ -44,6 +44,16 @@ class DownloadMetaTest {
     }
 
     @Test
+    fun `owned metadata is only usable by its instance and legacy metadata is unrestricted`() {
+        val owned = DownloadMeta("Book", 1, DownloadKind.Pages, "images", "server-a#alice")
+        val legacy = DownloadMeta("Book", 1, DownloadKind.Pages, "images")
+
+        assertTrue(owned.isUsableWith("server-a#alice"))
+        assertFalse(owned.isUsableWith("server-b#alice"))
+        assertTrue(legacy.isUsableWith("server-b#alice"))
+    }
+
+    @Test
     fun `saved cover is not counted as a page`() {
         val dir = temporaryFolder.newFolder()
         File(dir, "001.jpg").writeText("page")
@@ -74,6 +84,19 @@ class DownloadMetaTest {
 
         assertTrue(meta.isComplete(dir))
         assertNull(meta.coverFile(dir))
+    }
+
+    @Test
+    fun `a partial page directory is not a complete book`() {
+        val dir = temporaryFolder.newFolder()
+        File(dir, "001.jpg").writeText("page 1")
+        File(dir, "002.jpg").writeText("page 2")
+        val meta = DownloadMeta("Book", 4, DownloadKind.Pages, "images")
+
+        assertFalse(meta.isComplete(dir))
+        File(dir, "003.jpg").writeText("page 3")
+        File(dir, "004.jpg").writeText("page 4")
+        assertTrue(meta.isComplete(dir))
     }
 
     @Test

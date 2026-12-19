@@ -175,6 +175,7 @@ import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.fonts.FontRepository
 import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.ReadListReadingService
 import com.kmworks.kmreader.core.sse.SseService
@@ -262,6 +263,7 @@ data class EpubUiState(
 @HiltViewModel
 class EpubReaderViewModel @Inject constructor(
     private val sessionManager: SessionManager,
+    private val reachability: ServerReachability,
     private val epubRepository: EpubRepository,
     private val positionIndexStore: EpubPositionIndexStore,
     private val pageCountStore: EpubPageCountStore,
@@ -333,6 +335,8 @@ class EpubReaderViewModel @Inject constructor(
 
     private var bookDtoId: String? = null
     private var loadedBookId: Int = -1
+    /** Owning instance of the open book and all of its cached/queued reading state. */
+    private var readingProgressNamespace: String? = null
 
     /** Read list the current book was opened from; kept so the end page can retry the sibling lookup. */
     private var sessionReadListStableId: Int? = null
@@ -345,6 +349,7 @@ class EpubReaderViewModel @Inject constructor(
     private var equalWeight: Float = 1f
     private var currentChapterFraction: Float = 0f
     private var reportJob: Job? = null
+    private val reportDeduplicator = EpubProgressReportDeduplicator()
 
     /**
      * Measured page counts of the chapters this device has laid out (href → pages). The rest of the
@@ -521,6 +526,17 @@ class EpubReaderViewModel @Inject constructor(
             offlineLibrary.epubFile(dtoId)
         }
 
+    /** True when this book's owning instance is the one the current API client talks to. */
+    private fun canUseActiveServer(dtoId: String): Boolean =
+        LocalIds.isBook(dtoId) || sessionManager.clients.value?.cacheNamespace == readingProgressNamespace
+
+    /** Background refreshes pause during a known outage; visible/user-requested loads may still retry. */
+    private fun canAttemptBackgroundRequest(dtoId: String): Boolean =
+        canUseActiveServer(dtoId) && !reachability.offline.value
+
+    /** Derived EPUB caches are instance-scoped too; a raw DTO id is not globally unique. */
+    private fun derivedCacheBookId(dtoId: String): String = "${readingProgressNamespace.orEmpty()}:$dtoId"
+
     private suspend fun performSearch(query: String, generation: Long) {
         val dtoId = bookDtoId ?: return
         val chapters = _uiState.value.chapters
@@ -597,6 +613,7 @@ class EpubReaderViewModel @Inject constructor(
     ) {
         if (loadedBookId == book.id) return
         loadedBookId = book.id
+        readingProgressNamespace = null
         sessionReadListStableId = readListStableId
         _uiState.value = _uiState.value.copy(loading = true, error = null)
         viewModelScope.launch {
@@ -652,24 +669,14 @@ class EpubReaderViewModel @Inject constructor(
             bookmarkJob?.cancel()
             bookmarkSseJob?.cancel()
             bookmarkSyncJob?.cancel()
-            // Bookmarks are stored per instance namespace. On My Device has its own namespace, so the
-            // local store answers immediately and the remote sync simply never engages (no server
-            // owns this book); a Komga book keeps the server's namespace as before.
-            val namespace = sessionManager.activeSession.value.cacheNamespace
-            bookmarkNamespace = namespace
-            if (namespace == null) {
-                _bookmarks.value = emptyList()
-            } else {
-                bookmarkJob = viewModelScope.launch {
-                    bookmarkRepository.bookmarks(namespace, dtoId).collect { _bookmarks.value = it }
-                }
-            }
-            // Offline first: a downloaded EPUB carries its own manifest, so the TOC and the
-            // reading order survive without the server; the network manifest stays authoritative.
-            // A local book has no server at all: `EpubRepository` rebuilds the same manifest from
-            // its own file.
-            val manifest = runCatching { epubRepository.manifest(dtoId) }.getOrNull()
-                ?: offlineLibrary.epubManifest(dtoId)
+            val activeNamespace = sessionManager.activeSession.value.cacheNamespace
+            val ownerNamespace = offlineLibrary.ownerNamespace(dtoId)
+            // Offline first in execution order, not merely as a fallback: a downloaded EPUB already
+            // carries its manifest, so waiting for the network to fail before reading it kept the
+            // reader on loading for the full timeout. A local book has no server at all and its
+            // repository manifest is likewise rebuilt directly from the file.
+            val cachedManifest = offlineLibrary.epubManifest(dtoId)
+            val manifest = cachedManifest ?: runCatching { epubRepository.manifest(dtoId) }.getOrNull()
             val order = manifest?.readingOrder.orEmpty()
                 .filter { !it.href.isNullOrBlank() }
             if (order.isEmpty()) {
@@ -678,6 +685,23 @@ class EpubReaderViewModel @Inject constructor(
                     error = context.getString(R.string.epub_error_load_toc),
                 )
                 return@launch
+            }
+            // Only a readable EPUB manifest proves that this download backs the open book. Applying
+            // an owner from another format or a partial directory could otherwise redirect an online
+            // book with the same DTO id to the wrong account's progress and bookmarks.
+            val namespace = if (cachedManifest != null && ownerNamespace.isNotBlank()) {
+                ownerNamespace
+            } else {
+                activeNamespace
+            }
+            readingProgressNamespace = namespace
+            bookmarkNamespace = namespace
+            if (namespace == null) {
+                _bookmarks.value = emptyList()
+            } else {
+                bookmarkJob = viewModelScope.launch {
+                    bookmarkRepository.bookmarks(namespace, dtoId).collect { _bookmarks.value = it }
+                }
             }
             val titles = resolveEpubChapterTitles(
                 order = order,
@@ -697,14 +721,19 @@ class EpubReaderViewModel @Inject constructor(
             // affect the layout, so the first chapter must not wait for them. A cache hit answers
             // off the main thread in microseconds; a miss is fetched below, after the page is up.
             val positionKey = epubPositionIndexKey(chapters, book.pageCount)
-            positionIndex = positionIndexStore.cached(dtoId, positionKey)
+            positionIndex = positionIndexStore.cached(derivedCacheBookId(dtoId), positionKey)
             estimatedTotalPages = positionIndex?.total ?: 0
 
             // Restore saved progression (mirrors decodeRemoteWebPubProgression fallback to start)
-            val saved = epubRepository.savedProgression(dtoId)
+            val saved = epubRepository.savedProgression(
+                dtoId,
+                preferLocal = cachedManifest != null,
+                cacheNamespace = readingProgressNamespace,
+            )
             wasInProgress = saved != null
             sessionStartTotalProgression = null
             hasRecorded = false
+            reportDeduplicator.reset()
             var startIndex = 0
             var startFraction: Float? = null
             if (saved != null) {
@@ -733,6 +762,9 @@ class EpubReaderViewModel @Inject constructor(
                 readingProgression = manifest?.metadata?.readingProgression,
             )
 
+            if (cachedManifest != null && !startAtEnd && canAttemptBackgroundRequest(dtoId)) {
+                reconcileDownloadedProgress(dtoId, chapters, startIndex, startFraction ?: 0f)
+            }
             resolveAdjacent(dtoId, readListStableId)
             startBookmarkSync(dtoId, chapters)
             // Cached page counts first: they feed the whole-book page total for chapters this
@@ -746,6 +778,44 @@ class EpubReaderViewModel @Inject constructor(
     }
 
     /**
+     * A downloaded EPUB renders immediately from its mirror, then gives the owning server one chance
+     * to supply a newer initial position. The answer is applied only while the reader is still at the
+     * exact restored point: once the user moves, a late response must never pull the page back.
+     */
+    private fun reconcileDownloadedProgress(
+        dtoId: String,
+        chapters: List<EpubChapter>,
+        initialIndex: Int,
+        initialFraction: Float,
+    ) {
+        viewModelScope.launch {
+            val saved = epubRepository.savedProgression(
+                dtoId,
+                cacheNamespace = readingProgressNamespace,
+            ) ?: return@launch
+            if (!canAttemptBackgroundRequest(dtoId)) return@launch
+            val index = chapters.indexOfFirst { EpubHref.matches(it.href, saved.locator.href) }
+            if (index < 0) return@launch
+            val fraction = saved.locator.locations?.progression ?: 0f
+            val state = _uiState.value
+            if (state.bookDtoId != dtoId || state.chapters != chapters ||
+                state.currentChapterIndex != initialIndex || currentChapterFraction != initialFraction
+            ) {
+                return@launch
+            }
+            if (index == initialIndex && fraction == initialFraction) return@launch
+            currentChapterFraction = fraction
+            sessionStartTotalProgression = null
+            wasInProgress = true
+            _uiState.value = state.copy(
+                currentChapterIndex = index,
+                scrollToFraction = fraction,
+                totalProgression = totalFor(chapters, index, fraction),
+            )
+        }
+    }
+
+    /**
      * Reads the cached page counts of [chapters] for the current layout. A miss (first open, new
      * layout, re-imported book) is silent — the estimates stand in until the chapters are measured.
      */
@@ -754,7 +824,7 @@ class EpubReaderViewModel @Inject constructor(
         val key = epubPageCountKey(chapters, layout)
         pageCountJob?.cancel()
         pageCountJob = viewModelScope.launch {
-            val cached = pageCountStore.cached(dtoId, key) ?: return@launch
+            val cached = pageCountStore.cached(derivedCacheBookId(dtoId), key) ?: return@launch
             if (_uiState.value.bookDtoId != dtoId || _uiState.value.chapters.isEmpty()) return@launch
             val known = cached.filterKeys { href -> chapters.any { it.href == href } }
             if (known.isEmpty()) return@launch
@@ -791,12 +861,15 @@ class EpubReaderViewModel @Inject constructor(
      * silent — the reader keeps the equal-weight approximation and an unsnapped report.
      */
     private fun loadPositionIndex(dtoId: String, key: String) {
+        if (!canAttemptBackgroundRequest(dtoId)) return
         viewModelScope.launch {
+            if (!canAttemptBackgroundRequest(dtoId)) return@launch
             val positions = epubRepository.positions(dtoId) ?: return@launch
+            if (!canAttemptBackgroundRequest(dtoId)) return@launch
             if (_uiState.value.bookDtoId != dtoId || _uiState.value.chapters.isEmpty()) return@launch
             val index = buildEpubPositionIndex(positions)
             if (index.total <= 0) return@launch
-            positionIndexStore.remember(dtoId, key, index)
+            positionIndexStore.remember(derivedCacheBookId(dtoId), key, index)
             positionIndex = index
             estimatedTotalPages = index.total
             // The per-chapter estimates are derived from these counts, so the memoized mix is stale.
@@ -817,6 +890,18 @@ class EpubReaderViewModel @Inject constructor(
      * continuation junction) and then the neighbouring books, without delaying the first page.
      */
     private suspend fun resolveAdjacent(dtoId: String, readListStableId: Int?) {
+        if (!canUseActiveServer(dtoId)) {
+            if (_uiState.value.bookDtoId == dtoId) {
+                _uiState.value = _uiState.value.copy(adjacent = ReaderAdjacentBooks(loaded = true))
+            }
+            return
+        }
+        if (!canAttemptBackgroundRequest(dtoId)) {
+            if (_uiState.value.bookDtoId == dtoId) {
+                _uiState.value = _uiState.value.copy(adjacent = ReaderAdjacentBooks(failed = true))
+            }
+            return
+        }
         val context = runCatching {
             adjacentBooksResolver.readListContext(dtoId, readListStableId)
         }.getOrNull()
@@ -886,7 +971,7 @@ class EpubReaderViewModel @Inject constructor(
         if (chapters.isEmpty() || measuredPageCounts.isEmpty()) return
         val key = epubPageCountKey(chapters, layout)
         val counts = measuredPageCounts
-        viewModelScope.launch { pageCountStore.remember(dtoId, key, counts) }
+        viewModelScope.launch { pageCountStore.remember(derivedCacheBookId(dtoId), key, counts) }
     }
 
     /**
@@ -1049,7 +1134,7 @@ class EpubReaderViewModel @Inject constructor(
      * Events the cache already reflects are dropped so a local write does not cost a redundant fetch.
      */
     private fun startBookmarkSync(dtoId: String, chapters: List<EpubChapter>) {
-        if (incognito) return
+        if (incognito || !canAttemptBackgroundRequest(dtoId)) return
         bookmarkSseJob?.cancel()
         bookmarkSseJob = viewModelScope.launch {
             launch {
@@ -1181,6 +1266,7 @@ class EpubReaderViewModel @Inject constructor(
                 it
             }
         }
+        if (!canUseActiveServer(dtoId)) return null
         val base = epubRepository.baseUrl ?: return null
         // Path-style URL first (the documented resource route), then the legacy query form for
         // servers that only accept the href as a query parameter.
@@ -1270,6 +1356,13 @@ class EpubReaderViewModel @Inject constructor(
         // Android only knows the in-chapter fraction)
         val completed = state.currentChapterIndex >= state.chapters.lastIndex && fraction >= 0.99f
         if (!admitsRecording(total, completed)) return
+        val checkpoint = reportDeduplicator.claim(chapter.href, snapped, completed)
+        if (checkpoint == null) {
+            // The throttled report already owns this exact locator (possibly still in flight). Exit
+            // only publishes its local value; another durable write and PUT would be a duplicate.
+            if (flush) actionRepository.announceBookProgress(dtoId, completed, total)
+            return
+        }
         val launchScope = if (flush) appScope else viewModelScope
         launchScope.launch {
             val ok = epubRepository.reportProgression(
@@ -1281,10 +1374,13 @@ class EpubReaderViewModel @Inject constructor(
                 deviceName = deviceName,
                 completed = completed,
                 positionIndex = positionIndex,
+                cacheNamespace = readingProgressNamespace,
             )
             if (ok) {
                 hasRecorded = true
                 if (flush) actionRepository.announceBookProgress(dtoId, completed, total)
+            } else {
+                reportDeduplicator.releaseIfCurrent(checkpoint)
             }
         }
     }

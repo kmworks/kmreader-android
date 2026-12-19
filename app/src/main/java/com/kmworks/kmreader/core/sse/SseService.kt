@@ -271,6 +271,9 @@ class SseService @Inject constructor(
                 val name = type ?: "message"
                 val now = System.currentTimeMillis()
                 ifCurrent(generation) {
+                    // A live frame is stronger evidence than a failed unrelated API call: only this
+                    // current socket may clear the verdict, never a retired connection's late frame.
+                    clients.recordReachable()
                     if (id != null) lastEventId = id
                     _lastEventAt.value = now
                     _events.tryEmit(SseEvent(name = name, data = data, atMillis = now))

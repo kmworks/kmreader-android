@@ -1,6 +1,5 @@
 package com.kmworks.kmreader.ui.reader
 
-import androidx.compose.animation.core.animateFloatAsState
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -32,6 +31,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +47,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,7 +69,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.annotation.StringRes
 import coil3.ImageLoader
-import coil3.compose.AsyncImage
+import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Scale
 import com.kmworks.kmreader.R
@@ -86,6 +87,7 @@ import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.Text as MiuixText
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -632,6 +634,7 @@ private val PageJumpMaxPreviewHeight = 340.dp
  * strip would decode several of those bitmaps at source size while snapping between cards.
  */
 private const val PageJumpThumbnailSize = 480
+private const val PageJumpThumbnailHoverDelayMillis = 500L
 
 /**
  * Go to Page (mirrors the original PageJumpSheetView: horizontally snapping large thumbnail cards + slider + jump button):
@@ -653,9 +656,29 @@ fun ReaderPageJumpSheet(
     isRtl: Boolean = false,
     /** Preview model per 1-based page: a remote URL or a local rasterized-page file. */
     pageThumbnailModel: (Int) -> Any? = { null },
+    /** Already-materialized local preview; called during dragging because it has no loading side effects. */
+    cachedPageThumbnailModel: (Int) -> Any? = { null },
     onShare: ((Int) -> Unit)? = null,
 ) {
     var target by remember { mutableIntStateOf(currentPage) }
+    var sliderPosition by remember { mutableFloatStateOf(currentPage.toFloat()) }
+    var sliderDragging by remember { mutableStateOf(false) }
+    var thumbnailLoadingEnabled by remember { mutableStateOf(true) }
+    // A short dwell starts loading without waiting for touch-up. Moving to another rounded page
+    // restarts the delay; releasing the slider always enables loading immediately.
+    LaunchedEffect(sliderDragging, target) {
+        if (sliderDragging) {
+            thumbnailLoadingEnabled = false
+            delay(PageJumpThumbnailHoverDelayMillis)
+            thumbnailLoadingEnabled = true
+        } else {
+            thumbnailLoadingEnabled = true
+        }
+    }
+    // The slider owns the selection from touch-down until its one preview scroll has settled. The
+    // centered-card callback must not feed an intermediate card back into the slider during that time.
+    var sliderSyncing by remember { mutableStateOf(false) }
+    var previewScrollGeneration by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     AppModalDialog(onDismissRequest = onDismiss) {
@@ -684,9 +707,36 @@ fun ReaderPageJumpSheet(
                     }
                 }
             }
-            LaunchedEffect(centeredPage) {
-                if (centeredPage != target) target = centeredPage
+            LaunchedEffect(centeredPage, sliderSyncing) {
+                if (!sliderSyncing) {
+                    target = centeredPage
+                    sliderPosition = centeredPage.toFloat()
+                }
             }
+
+            fun scrollPreviewTo(page: Int, animate: Boolean) {
+                target = page
+                sliderPosition = page.toFloat()
+                sliderSyncing = true
+                val generation = ++previewScrollGeneration
+                scope.launch {
+                    try {
+                        if (animate) {
+                            listState.animateScrollToItem(page - 1)
+                        } else {
+                            // A slider can cross the whole book in one gesture. Animating through
+                            // every intermediate card would decode their thumbnails and take time
+                            // proportional to the jump; landing directly composes only the target.
+                            listState.scrollToItem(page - 1)
+                        }
+                    } finally {
+                        // A newer drag/card click owns the list now; the cancelled scroll must not
+                        // release that newer owner's lock on the centered-page callback.
+                        if (generation == previewScrollGeneration) sliderSyncing = false
+                    }
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
@@ -710,10 +760,10 @@ fun ReaderPageJumpSheet(
                             items(pageCount) { index ->
                                 val pageNumber = index + 1
                                 val selected = pageNumber == target
-                                val scale by animateFloatAsState(
-                                    targetValue = if (selected) 1f else 0.9f,
-                                    label = "jumpCardScale",
-                                )
+                                // Direct selection only: tweening scale while the slider jumps between
+                                // pages stacked a second animation on top of the scroll and looked like
+                                // the card was oscillating instead of following the finger.
+                                val scale = if (selected) 1f else 0.9f
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
@@ -722,10 +772,7 @@ fun ReaderPageJumpSheet(
                                             scaleX = scale
                                             scaleY = scale
                                         }
-                                        .clickable {
-                                            target = pageNumber
-                                            scope.launch { listState.animateScrollToItem(index) }
-                                        },
+                                        .clickable { scrollPreviewTo(pageNumber, animate = true) },
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -753,12 +800,22 @@ fun ReaderPageJumpSheet(
                                             ),
                                         contentAlignment = Alignment.Center,
                                     ) {
-                                        val thumb = pageThumbnailModel(pageNumber)
-                                        if (thumb != null && imageLoader != null) {
-                                            AsyncImage(
-                                                model = remember(thumb) {
+                                        // Keep the last presented model while moving: crossing a page
+                                        // must not immediately fetch a server thumbnail or derive a
+                                        // local one. The dwell gate above enables the visible cards.
+                                        // Already-materialized local files are safe to show immediately.
+                                        var thumb by remember(pageNumber) { mutableStateOf<Any?>(null) }
+                                        LaunchedEffect(pageNumber, thumbnailLoadingEnabled) {
+                                            if (thumbnailLoadingEnabled) {
+                                                thumb = pageThumbnailModel(pageNumber)
+                                            }
+                                        }
+                                        val displayedThumb = cachedPageThumbnailModel(pageNumber) ?: thumb
+                                        if (displayedThumb != null && imageLoader != null) {
+                                            SubcomposeAsyncImage(
+                                                model = remember(displayedThumb) {
                                                     ImageRequest.Builder(context)
-                                                        .data(thumb)
+                                                        .data(displayedThumb)
                                                         .size(PageJumpThumbnailSize, PageJumpThumbnailSize)
                                                         .scale(Scale.FIT)
                                                         .build()
@@ -767,6 +824,26 @@ fun ReaderPageJumpSheet(
                                                 imageLoader = imageLoader,
                                                 contentScale = ContentScale.Fit,
                                                 modifier = Modifier.fillMaxSize(),
+                                                loading = {
+                                                    // Coil gives the loading slot the image's fixed constraints;
+                                                    // center a loosely-constrained child so its 28.dp size is honored.
+                                                    Box(
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(28.dp),
+                                                            strokeWidth = 2.dp,
+                                                        )
+                                                    }
+                                                },
+                                                error = {
+                                                    Text(
+                                                        "$pageNumber",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                },
                                             )
                                         } else {
                                             Text(
@@ -790,15 +867,39 @@ fun ReaderPageJumpSheet(
                                 }
                             }
                         }
-                        // Slider (iOS sliderBinding: snaps to whole pages with rounding)
+                        // Keep the raw float while dragging so the thumb stays under the finger. The
+                        // preview follows each rounded page with a direct (non-animated) scroll, while
+                        // centeredPage is locked out so it cannot write intermediate cards back into
+                        // the slider. Thumbnail loading waits for a short dwell or release, not the preview.
                         AppSlider(
-                            value = target.toFloat(),
+                            value = sliderPosition,
                             onValueChange = {
+                                if (!sliderDragging) thumbnailLoadingEnabled = false
+                                sliderDragging = true
+                                sliderSyncing = true
+                                val generation = ++previewScrollGeneration
+                                sliderPosition = it
                                 val next = it.roundToInt().coerceIn(1, pageCount)
                                 if (next != target) {
+                                    // Close the dwell gate synchronously before the new cards compose.
+                                    thumbnailLoadingEnabled = false
                                     target = next
-                                    scope.launch { listState.animateScrollToItem(next - 1) }
+                                    scope.launch {
+                                        // Follow every rounded page immediately, but without an
+                                        // animated scroll (and without fetching its thumbnail).
+                                        if (generation == previewScrollGeneration) {
+                                            listState.scrollToItem(next - 1)
+                                        }
+                                    }
                                 }
+                            },
+                            onValueChangeFinished = {
+                                sliderDragging = false
+                                thumbnailLoadingEnabled = true
+                                scrollPreviewTo(
+                                    sliderPosition.roundToInt().coerceIn(1, pageCount),
+                                    animate = false,
+                                )
                             },
                             valueRange = 1f..pageCount.coerceAtLeast(2).toFloat(),
                             enabled = pageCount > 1,

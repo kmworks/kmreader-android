@@ -80,3 +80,38 @@ object EpubPositionHistory {
         }
     }
 }
+
+/** The exact outgoing locator a progression report owns, after page-position snapping. */
+internal data class EpubProgressCheckpoint(
+    val href: String,
+    val chapterFraction: Float,
+    val completed: Boolean,
+)
+
+/**
+ * Claims each distinct progression report once. The exit flush runs on the application scope and can
+ * overlap the last throttled report, so a Boolean "already reported" check would still allow two PUTs.
+ * A failed claim is released only if it is still current, allowing a later retry without letting an
+ * older failure clear a newer position's claim.
+ */
+internal class EpubProgressReportDeduplicator {
+    private var last: EpubProgressCheckpoint? = null
+
+    @Synchronized
+    fun claim(href: String, chapterFraction: Float, completed: Boolean): EpubProgressCheckpoint? {
+        val candidate = EpubProgressCheckpoint(href, chapterFraction, completed)
+        if (candidate == last) return null
+        last = candidate
+        return candidate
+    }
+
+    @Synchronized
+    fun releaseIfCurrent(checkpoint: EpubProgressCheckpoint) {
+        if (last == checkpoint) last = null
+    }
+
+    @Synchronized
+    fun reset() {
+        last = null
+    }
+}

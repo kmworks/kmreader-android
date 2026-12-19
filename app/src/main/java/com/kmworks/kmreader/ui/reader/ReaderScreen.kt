@@ -2354,6 +2354,7 @@ fun ReaderScreen(
             imageLoader = imageLoader,
             isRtl = directionNow == ReadingDirection.Rtl,
             pageThumbnailModel = viewModel::pageThumbnailModel,
+            cachedPageThumbnailModel = viewModel::cachedPageThumbnailModel,
             onJump = {
                 jumpToPage(it)
                 showPageJump = false

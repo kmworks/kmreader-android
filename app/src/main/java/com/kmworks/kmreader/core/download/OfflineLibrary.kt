@@ -51,6 +51,13 @@ class OfflineLibrary @Inject constructor(
 
     fun kind(bookDtoId: String): DownloadKind? = meta(bookDtoId)?.kind
 
+    /** Owning instance recorded at enqueue time, or blank for a legacy unowned download. */
+    fun ownerNamespace(bookDtoId: String): String = meta(bookDtoId)?.cacheNamespace.orEmpty()
+
+    /** Whether server requests for this download may use [cacheNamespace]'s client. */
+    fun isUsableWith(bookDtoId: String, cacheNamespace: String): Boolean =
+        meta(bookDtoId)?.isUsableWith(cacheNamespace) != false
+
     fun isDownloaded(bookDtoId: String): Boolean {
         val dir = bookDir(bookDtoId)
         return DownloadMeta.read(dir)?.isComplete(dir) == true
