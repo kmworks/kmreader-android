@@ -1,19 +1,17 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-
 /**
  * Pure-Kotlin helpers for the manga-ocr TFLite recognizer: vocabulary parsing, token decoding,
  * pixel normalization and greedy argmax. Kept free of Android/LiteRT types so the JVM unit tests can
  * verify the exact contracts of the converted model (mirrors iOS `MangaTokenizer` / `nextToken`).
  *
- * Model constants are pinned to `bluolightning/manga-ocr-tflite` (mocr_2025 tier) and the decoding
- * loop is byte-for-byte compatible with the verified LiteRT implementation published by yomihon.
+ * Model constants and the decoding contract are pinned to `bluolightning/manga-ocr-tflite`
+ * (mocr_2025 tier), verified by parsing the deployed .tflite flatbuffer signatures: the decoder takes
+ * integer `input_ids` (int64) + `encoder_hidden_states` and embeds ids internally — NOT the
+ * inputs_embeds/attention_mask contract of other conversions (e.g. yomihon's legacy/fast models).
  */
 object MangaOcrCodec {
     const val IMAGE_SIZE = 224
-    const val HIDDEN_SIZE = 768
     const val VOCAB_SIZE = 6144
     const val MAX_SEQUENCE_LENGTH = 300
 
@@ -77,17 +75,6 @@ object MangaOcrCodec {
         return out
     }
 
-    /** Load `embeddings.bin`: little-endian float32, [VOCAB_SIZE][HIDDEN_SIZE]. */
-    fun parseEmbeddings(bytes: ByteArray, expectedBytes: Int = VOCAB_SIZE * HIDDEN_SIZE * 4): FloatArray {
-        require(bytes.size == expectedBytes) {
-            "embeddings.bin size mismatch: ${bytes.size} != $expectedBytes"
-        }
-        val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-        val values = FloatArray(VOCAB_SIZE * HIDDEN_SIZE)
-        buffer.get(values)
-        return values
-    }
-
     /**
      * Normalize packed ARGB pixels into the encoder's NHWC float input: value = v/255*2 - 1 per RGB.
      * 0xFF000000 (opaque black) -> -1; white -> +1. Alpha is ignored.
@@ -126,11 +113,11 @@ object MangaOcrCodec {
         return bestIndex
     }
 
-    /** Join generated token ids into text, dropping BOS/EOS/PAD and unknown ids. */
-    fun decodeTokens(tokenIds: IntArray, count: Int, vocab: Map<Int, String>): String {
+    /** Join generated token ids into text, dropping BOS/EOS/PAD and unknown ids. Ids are int64 (model input_ids). */
+    fun decodeTokens(tokenIds: LongArray, count: Int, vocab: Map<Int, String>): String {
         val text = StringBuilder()
         for (i in 0 until count) {
-            val id = tokenIds[i]
+            val id = tokenIds[i].toInt()
             if (id < SPECIAL_TOKEN_THRESHOLD) continue
             val token = vocab[id] ?: continue
             text.append(token)

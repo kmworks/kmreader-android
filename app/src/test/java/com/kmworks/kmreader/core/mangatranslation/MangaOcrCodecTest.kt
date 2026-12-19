@@ -34,8 +34,9 @@ class MangaOcrCodecTest {
     @Test
     fun `decode tokens drops control ids and maps characters`() {
         val vocab = mapOf(15 to "A", 16 to "B", 17 to "C")
-        val tokens = intArrayOf(
-            MangaOcrCodec.START_TOKEN_ID, 15, 16, 17, MangaOcrCodec.END_TOKEN_ID, 999
+        // input_ids are int64 on the mocr_2025 decoder.
+        val tokens = longArrayOf(
+            MangaOcrCodec.START_TOKEN_ID.toLong(), 15, 16, 17, MangaOcrCodec.END_TOKEN_ID.toLong(), 999
         )
         assertEquals("ABC", MangaOcrCodec.decodeTokens(tokens, tokens.size, vocab))
     }
@@ -73,17 +74,10 @@ class MangaOcrCodecTest {
     }
 
     @Test
-    fun `embeddings size is pinned to vocab times hidden`() {
-        val expectedBytes = MangaOcrCodec.VOCAB_SIZE * MangaOcrCodec.HIDDEN_SIZE * 4
-        assertEquals(18_874_368, expectedBytes)
-        val bytes = ByteArray(expectedBytes)
-        assertEquals(MangaOcrCodec.VOCAB_SIZE * MangaOcrCodec.HIDDEN_SIZE, MangaOcrCodec.parseEmbeddings(bytes).size)
-    }
-
-    @Test
     fun `constants match the converted mocr 2025 model`() {
+        // Verified by parsing the deployed .tflite flatbuffers: encoder pixel_values [1,224,224,3],
+        // decoder input_ids int64 [1,300] + encoder_hidden_states [1,197,192], logits [1,300,6144].
         assertEquals(224, MangaOcrCodec.IMAGE_SIZE)
-        assertEquals(768, MangaOcrCodec.HIDDEN_SIZE)
         assertEquals(6144, MangaOcrCodec.VOCAB_SIZE)
         assertEquals(300, MangaOcrCodec.MAX_SEQUENCE_LENGTH)
         assertEquals(2, MangaOcrCodec.START_TOKEN_ID)

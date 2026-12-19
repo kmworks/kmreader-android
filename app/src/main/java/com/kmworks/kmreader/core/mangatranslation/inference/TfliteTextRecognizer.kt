@@ -8,6 +8,7 @@ import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.Environment
 import com.google.ai.edge.litert.JniHandle
 import com.google.ai.edge.litert.TensorBuffer
+import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.model.TextOrientation
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.runBlocking
@@ -54,11 +55,12 @@ class TfliteTextRecognizer @Inject constructor(
 
         val encoderPath = fileOf("mocr_2025_encoder_float16.tflite").absolutePath
         val decoderPath = fileOf("mocr_2025_decoder_float16.tflite").absolutePath
-        val embeddings = MangaOcrCodec.parseEmbeddings(fileOf("mocr_2025_embeddings_float32.bin").readBytes())
+        // mocr_2025's decoder takes integer input_ids and embeds internally, so embeddings.bin is NOT
+        // needed for inference (only the vocab for id->char). See Session for the verified signature.
         val vocab = MangaOcrCodec.parseVocab(fileOf("vocab.csv").readText(Charsets.UTF_8))
         require(vocab.isNotEmpty()) { "vocab.csv 为空或格式错误" }
 
-        session = Session(encoderPath, decoderPath, embeddings, vocab)
+        session = Session(encoderPath, decoderPath, vocab)
         return session!!
     }
 
@@ -73,11 +75,19 @@ class TfliteTextRecognizer @Inject constructor(
         runBlocking { mutex.withLock { session?.close(); session = null } }
     }
 
-    /** Owns all native handles. Not thread-safe; guarded by the outer [mutex]. */
+    /**
+     * Owns all native handles. Not thread-safe; guarded by the outer [mutex].
+     *
+     * Verified signature of the deployed `mocr_2025` models (parsed from the .tflite flatbuffers):
+     *  - encoder: input `pixel_values` float32 [1,224,224,3] NHWC; output float32 [1,197,192].
+     *  - decoder: input[0] `input_ids` int64 [1,300]; input[1] `encoder_hidden_states` float32
+     *    [1,197,192]; output logits float32 [1,300,6144].
+     * There is NO attention_mask and NO inputs_embeds input — the decoder embeds integer ids itself,
+     * which is why the earlier embeddings/mask buffers crashed with "Index: 2, Size: 2".
+     */
     private class Session(
         encoderPath: String,
         decoderPath: String,
-        private val embeddings: FloatArray,
         private val vocab: Map<Int, String>,
     ) : AutoCloseable {
         private val handles = mutableListOf<JniHandle>()
@@ -89,16 +99,19 @@ class TfliteTextRecognizer @Inject constructor(
 
         private val encoderInput: TensorBuffer = encoder.createInputBuffers()[0].also { handles.add(it) }
         private val encoderHidden: TensorBuffer = encoder.createOutputBuffers()[0].also { handles.add(it) }
-        private val decoderHiddenIn: TensorBuffer = decoder.createInputBuffers()[0].also { handles.add(it) }
-        private val decoderMaskIn: TensorBuffer = decoder.createInputBuffers()[1].also { handles.add(it) }
-        private val decoderEmbeddingsIn: TensorBuffer = decoder.createInputBuffers()[2].also { handles.add(it) }
+        // Log the real signature once so any future model swap is diagnosable from the field log.
+        private val decoderInputs: List<TensorBuffer> = decoder.createInputBuffers().also { list ->
+            AppLog.i(APP_TAG, "encoder inputs=${encoder.createInputBuffers().size}, decoder inputs=${list.size}")
+            list.forEachIndexed { i, b -> AppLog.i(APP_TAG, "decoder input[$i] = $b") }
+            handles.addAll(list)
+        }
+        private val decoderInputIds: TensorBuffer = decoderInputs[0] // input_ids, int64 [1,300]
+        private val decoderHiddenIn: TensorBuffer = decoderInputs[1] // encoder_hidden_states [1,197,192]
         private val decoderLogits: TensorBuffer = decoder.createOutputBuffers()[0].also { handles.add(it) }
 
         private val pixels = IntArray(MangaOcrCodec.IMAGE_SIZE * MangaOcrCodec.IMAGE_SIZE)
         private val normalized = FloatArray(pixels.size * 3)
-        private val embeddingsBuffer = FloatArray(MangaOcrCodec.MAX_SEQUENCE_LENGTH * MangaOcrCodec.HIDDEN_SIZE)
-        private val attentionMask = FloatArray(MangaOcrCodec.MAX_SEQUENCE_LENGTH)
-        private val tokenIds = IntArray(MangaOcrCodec.MAX_SEQUENCE_LENGTH)
+        private val inputIds = LongArray(MangaOcrCodec.MAX_SEQUENCE_LENGTH)
 
         fun recognize(image: Bitmap): String {
             val scaled = image.scale(MangaOcrCodec.IMAGE_SIZE, MangaOcrCodec.IMAGE_SIZE, filter = true)
@@ -115,38 +128,21 @@ class TfliteTextRecognizer @Inject constructor(
             encoder.run(listOf(encoderInput), listOf(encoderHidden))
             val hidden = encoderHidden.readFloat()
 
-            tokenIds[0] = MangaOcrCodec.START_TOKEN_ID
-            embeddingsBuffer.fill(0f)
-            attentionMask.fill(0f)
-            copyEmbedding(MangaOcrCodec.START_TOKEN_ID, 0)
-            attentionMask[0] = 1f
+            // Greedy autoregressive decode over integer input_ids (BOS=2, EOS=3, PAD=0). Each step feeds
+            // the whole padded sequence; the next token is the argmax at the last real position.
+            inputIds.fill(MangaOcrCodec.PAD_TOKEN_ID.toLong())
+            inputIds[0] = MangaOcrCodec.START_TOKEN_ID.toLong()
             var count = 1
-
             for (step in 0 until MangaOcrCodec.MAX_SEQUENCE_LENGTH - 1) {
+                decoderInputIds.writeLong(inputIds)
                 decoderHiddenIn.writeFloat(hidden)
-                decoderEmbeddingsIn.writeFloat(embeddingsBuffer)
-                decoderMaskIn.writeFloat(attentionMask)
-                decoder.run(
-                    listOf(decoderHiddenIn, decoderMaskIn, decoderEmbeddingsIn),
-                    listOf(decoderLogits),
-                )
+                decoder.run(listOf(decoderInputIds, decoderHiddenIn), listOf(decoderLogits))
                 val next = MangaOcrCodec.nextToken(decoderLogits.readFloat(), count)
                 if (next == MangaOcrCodec.END_TOKEN_ID || next == MangaOcrCodec.PAD_TOKEN_ID) break
-                tokenIds[count] = next
-                copyEmbedding(next, count)
-                attentionMask[count] = 1f
+                inputIds[count] = next.toLong()
                 count++
             }
-            return MangaOcrCodec.decodeTokens(tokenIds, count, vocab)
-        }
-
-        private fun copyEmbedding(tokenId: Int, index: Int) {
-            if (tokenId !in 0 until MangaOcrCodec.VOCAB_SIZE) return
-            System.arraycopy(
-                embeddings, tokenId * MangaOcrCodec.HIDDEN_SIZE,
-                embeddingsBuffer, index * MangaOcrCodec.HIDDEN_SIZE,
-                MangaOcrCodec.HIDDEN_SIZE,
-            )
+            return MangaOcrCodec.decodeTokens(inputIds, count, vocab)
         }
 
         override fun close() = handles.forEach { runCatching { it.close() } }

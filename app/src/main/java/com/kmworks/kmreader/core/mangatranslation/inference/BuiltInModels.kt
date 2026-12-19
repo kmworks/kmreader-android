@@ -71,12 +71,8 @@ object BuiltInModels {
                 sha256 = "543e569c9aac6b14dd355c39a27dc4b10c9cfa467290cddcbc88b59af3603642",
                 bytes = 49_433_300L,
             ),
-            ModelFile(
-                fileName = "mocr_2025_embeddings_float32.bin",
-                url = "$OCR_BASE/mocr_2025_embeddings_float32.bin",
-                sha256 = "ef1959fd6b2ed011b782722d975a67332b859ccc717688ad06a16d170145bc6c",
-                bytes = 18_874_368L,
-            ),
+            // NOTE: mocr_2025_embeddings_float32.bin is intentionally NOT downloaded — this decoder
+            // consumes integer input_ids and embeds them internally, so the embeddings table is unused.
             ModelFile(
                 fileName = "vocab.csv",
                 url = "$OCR_BASE/vocab.csv",

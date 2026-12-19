@@ -121,9 +121,11 @@ data class PageTranslationKey(
  * and cached empty pages, which must not be served once the bug is fixed).
  * v3 = detector outputs are unwrapped from their nested [1,300]/[1,300,4] arrays (flat-array casts
  * returned null and, again, cached empty pages under the v2 signature).
+ * v4 = OCR decoder rewritten for the real mocr_2025 contract (integer input_ids, no embeddings/mask);
+ * the previous embeddings-based decode crashed before producing any text.
  */
 fun modelSignature(detectorSha256: String, recognizerSha256: String): String =
-    listOf(detectorSha256, recognizerSha256, "android-3").joinToString(":")
+    listOf(detectorSha256, recognizerSha256, "android-4").joinToString(":")
 
 /** Source/target languages plus provider identity, mirroring iOS `providerSignature`. */
 fun providerSignature(
