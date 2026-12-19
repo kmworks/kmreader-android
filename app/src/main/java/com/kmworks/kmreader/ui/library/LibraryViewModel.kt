@@ -15,6 +15,7 @@ import com.kmworks.kmreader.ui.lists.ListSelection
 import com.kmworks.kmreader.ui.lists.newCollectionEntry
 import com.kmworks.kmreader.ui.lists.newReadListEntry
 import com.kmworks.kmreader.core.data.BookRepository
+import com.kmworks.kmreader.core.data.BrowseOptionsStore
 import com.kmworks.kmreader.core.data.CatalogCache
 import com.kmworks.kmreader.core.data.ContentChange
 import com.kmworks.kmreader.core.data.ContentChangeBus
@@ -34,6 +35,7 @@ import com.kmworks.kmreader.core.data.needsFullReload
 import com.kmworks.kmreader.core.data.observeChanges
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.network.instanceStorageKey
 import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
@@ -44,6 +46,7 @@ import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.core.data.isOutsideLibraryScope
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.BrowseOptionsScope
 import com.kmworks.kmreader.data.isSensitiveToReadingProgress
 import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.BookDetailMeta
@@ -81,6 +84,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -92,6 +97,8 @@ import kotlinx.serialization.json.JsonObject
 /** Library grid state; series/books == null means no session or load failure. */
 data class LibraryUiState(
     val hasSession: Boolean = false,
+    /** True while the active instance's standing options are being resolved; no content query is allowed yet. */
+    val restoringOptions: Boolean = true,
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
     val error: String? = null,
@@ -145,6 +152,7 @@ class LibraryViewModel @Inject constructor(
     private val detailRepository: DetailRepository,
     private val contentRowRefresher: ContentRowRefresher,
     private val appSettings: AppSettingsStore,
+    private val browseOptionsStore: BrowseOptionsStore,
     private val sessionManager: SessionManager,
     private val downloadRepository: DownloadRepository,
     private val thumbnailCache: ThumbnailCache,
@@ -173,6 +181,12 @@ class LibraryViewModel @Inject constructor(
         MutableStateFlow(defaultBrowseOptions(BrowseContentType.Series))
     private val booksBrowseOptionsFlow =
         MutableStateFlow(defaultBrowseOptions(BrowseContentType.Books))
+
+    /** Null until the screen says whether this is the standing library tab or a transient filtered route. */
+    private val standingOptionsEnabled = MutableStateFlow<Boolean?>(null)
+    /** Restored options are tagged by preference instance so a new session cannot combine with old options. */
+    private val restoredOptionsInstance = MutableStateFlow<String?>(null)
+    private val optionsRestoreTracker = LibraryOptionsRestoreTracker()
 
     /** Snapshot of the current query; paging reuses the same conditions. A query change bumps
      *  generation so late results are discarded. */
@@ -293,6 +307,57 @@ class LibraryViewModel @Inject constructor(
                 _state.update { it.copy(isAdmin = isAdmin, komfAvailable = komfAvailable) }
             }
         }
+        viewModelScope.launch {
+            combine(
+                sessionManager.persistedSession,
+                standingOptionsEnabled.filterNotNull(),
+            ) { session, standing -> session to standing }
+                .collectLatest { (session, standing) ->
+                    val instance = session.instanceStorageKey()
+                    val token = optionsRestoreTracker.begin(instance)
+                    restoredOptionsInstance.value = null
+                    _state.update { it.copy(restoringOptions = true) }
+                    if (standing) {
+                        val restored = try {
+                            if (session.isSignedIn) {
+                                coroutineScope {
+                                    val series = async {
+                                        browseOptionsStore.options(BrowseOptionsScope.LibrarySeries).first()
+                                    }
+                                    val books = async {
+                                        browseOptionsStore.options(BrowseOptionsScope.LibraryBooks).first()
+                                    }
+                                    series.await() to books.await()
+                                }
+                            } else {
+                                defaultBrowseOptions(BrowseContentType.Series) to
+                                    defaultBrowseOptions(BrowseContentType.Books)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            AppLog.w("Library", "Failed to restore browse options: ${e.message}")
+                            defaultBrowseOptions(BrowseContentType.Series) to
+                                defaultBrowseOptions(BrowseContentType.Books)
+                        }
+                        if (!optionsRestoreTracker.complete(token)) return@collectLatest
+                        seriesBrowseOptionsFlow.value = restored.first
+                        booksBrowseOptionsFlow.value = restored.second
+                    } else {
+                        // A metadata-chip route owns a transient query. Its LaunchedEffect may already
+                        // have installed the route; never overwrite it with the library's saved options.
+                        if (!optionsRestoreTracker.complete(token)) return@collectLatest
+                    }
+                    _state.update {
+                        it.copy(
+                            seriesBrowseOptions = seriesBrowseOptionsFlow.value,
+                            booksBrowseOptions = booksBrowseOptionsFlow.value,
+                            restoringOptions = false,
+                        )
+                    }
+                    restoredOptionsInstance.value = instance
+                }
+        }
         // Re-query whenever session × scope × pins × filters change (mirrors the original where
         // scope/filters drive the query directly)
         viewModelScope.launch {
@@ -310,6 +375,7 @@ class LibraryViewModel @Inject constructor(
             ) { session, scope, pinned, seriesOptions, booksOptions ->
                 ScopeQuery(
                     session.cacheNamespace,
+                    session.instanceStorageKey(),
                     session.isSignedIn,
                     scope,
                     pinned,
@@ -317,25 +383,21 @@ class LibraryViewModel @Inject constructor(
                     booksOptions,
                 )
             }
+                .combine(restoredOptionsInstance) { snapshot, restoredInstance ->
+                    // StateFlow combine would otherwise pair the new session with the previous
+                    // instance's last options before flatMapLatest has delivered the new ones.
+                    snapshot.takeIf { it.optionsInstanceKey == restoredInstance }
+                }
+                .filterNotNull()
                 .collectLatest { snapshot ->
-                    // The scope and the pins are stored per server, but the filter is session state: drop it on a
-                    // server switch. Its conditions (authors, tags, library ids) belong to the previous server, so
-                    // carrying it over would silently narrow the new server's list to rows it cannot match.
+                    // Scope, pins and standing options are all restored per instance. Do not briefly
+                    // reset options to defaults here: the restore gate has already supplied this
+                    // instance's values. Only the transient metadata route is not carried across.
                     val instanceChanged = snapshot.instanceKey != filterInstanceKey
                     if (instanceChanged) {
                         filterInstanceKey = snapshot.instanceKey
                         appliedMetadataRoute = null
-                        val seriesDefault = defaultBrowseOptions(BrowseContentType.Series)
-                        val booksDefault = defaultBrowseOptions(BrowseContentType.Books)
-                        if (seriesBrowseOptionsFlow.value != seriesDefault ||
-                            booksBrowseOptionsFlow.value != booksDefault
-                        ) {
-                            // Clearing re-emits this query; let that pass do the work instead of loading filters
-                            // of the server we just left. Both tabs are cleared: each carries its own panel state.
-                            seriesBrowseOptionsFlow.value = seriesDefault
-                            booksBrowseOptionsFlow.value = booksDefault
-                            return@collectLatest
-                        }
+                        appliedMetadataContentType = null
                     }
                     if (!snapshot.hasSession) {
                         generation++
@@ -697,6 +759,11 @@ class LibraryViewModel @Inject constructor(
     /** Replace the pinned set (saved from the pin-editing sheet). */
     fun setPinnedLibraries(ids: Set<String>) {
         viewModelScope.launch { appSettings.setPinnedLibraryIds(ids) }
+    }
+
+    /** The standing tab restores saved options; a pushed metadata-filter route deliberately does not. */
+    fun setStandingOptionsEnabled(enabled: Boolean) {
+        standingOptionsEnabled.value = enabled
     }
 
     /** Update one tab's filter/sort options (the panel for [contentType] applies to the real query). */
@@ -1486,6 +1553,8 @@ class LibraryViewModel @Inject constructor(
     private data class ScopeQuery(
         /** Instance key of the session the snapshot was built for (null while signed out). */
         val instanceKey: String?,
+        /** Preference key used by the restore gate; unlike cacheNamespace this is never null. */
+        val optionsInstanceKey: String,
         val hasSession: Boolean,
         val scope: String,
         val pinned: Set<String>,
