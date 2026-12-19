@@ -111,6 +111,33 @@ class OfflineProgressResolverTest {
     }
 
     @Test
+    fun `acknowledged page intent gives its mirror an ordering timestamp`() {
+        val queuedAt = Instant.parse("2026-12-12T11:00:00Z").toEpochMilli()
+
+        val mirror = OfflineProgressResolver.mirrorFromAcknowledgement(
+            PendingProgress(intent = ProgressIntent.PAGE, page = 80, createdAtMs = queuedAt),
+        )
+
+        assertEquals(80, mirror.page)
+        assertEquals(Instant.ofEpochMilli(queuedAt).toString(), mirror.lastModifiedIso)
+    }
+
+    @Test
+    fun `reader resumes the mirror instead of an older downloaded snapshot`() {
+        val cached = server(page = 20, modified = "2026-12-12T09:00:00Z")
+        val mirror = ProgressMirror(page = 80, lastModifiedIso = "2026-12-12T11:00:00Z")
+
+        val resolved = OfflineProgressResolver.resolve(
+            server = OfflineProgressResolver.newerServerSample(cached, mirror),
+            mirror = mirror,
+            pending = null,
+        )
+
+        assertEquals(80, resolved.page)
+        assertEquals(ResolvedReadingProgress.Source.MIRROR, resolved.source)
+    }
+
+    @Test
     fun `read button fraction comes from the resume point of the resolved progress`() {
         val middle = OfflineProgressResolver.resolve(server(page = 71), mirror = null, pending = null)
         val finished = OfflineProgressResolver.resolve(server(page = 142, completed = true), null, null)

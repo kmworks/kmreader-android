@@ -148,6 +148,9 @@ import com.kmworks.kmreader.core.epub.EpubPageCountStore
 import com.kmworks.kmreader.core.epub.EpubPageInsets
 import com.kmworks.kmreader.core.epub.EpubPositionIndex
 import com.kmworks.kmreader.core.epub.EpubPositionIndexStore
+import com.kmworks.kmreader.core.epub.EpubProgressionDto
+import com.kmworks.kmreader.core.epub.EpubRemoteProgressAction
+import com.kmworks.kmreader.core.epub.EpubRemoteProgressionResult
 import com.kmworks.kmreader.core.epub.EpubRepository
 import com.kmworks.kmreader.core.epub.EpubResource
 import com.kmworks.kmreader.core.epub.EpubSearchResult
@@ -164,8 +167,10 @@ import com.kmworks.kmreader.core.epub.createEpubWebView
 import com.kmworks.kmreader.core.epub.epubBandMask
 import com.kmworks.kmreader.core.epub.epubPageCountKey
 import com.kmworks.kmreader.core.epub.epubPositionIndexKey
+import com.kmworks.kmreader.core.epub.modifiedInstantMillisOrNull
 import com.kmworks.kmreader.core.epub.resolveEpubBookPages
 import com.kmworks.kmreader.core.epub.resolveEpubChapterTitles
+import com.kmworks.kmreader.core.epub.resolveEpubRemoteProgressAction
 import com.kmworks.kmreader.core.epub.snapEpubChapterFraction
 import com.kmworks.kmreader.core.reader.EpubBookmark
 import com.kmworks.kmreader.core.reader.EpubBookmarkRepository
@@ -177,6 +182,7 @@ import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.reading.ProgressSyncService
 import com.kmworks.kmreader.core.reading.ReadListReadingService
 import com.kmworks.kmreader.core.sse.SseService
 import com.kmworks.kmreader.data.Book
@@ -190,9 +196,12 @@ import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CancellationException
@@ -227,6 +236,18 @@ data class EpubSearchCacheUiState(
     val task: DownloadTaskUi? = null,
 )
 
+/** A newer, restorable server locator waiting for the reader's explicit choice. */
+data class EpubRemoteProgressOffer(
+    val progression: EpubProgressionDto,
+    val chapterIndex: Int,
+    val chapterTitle: String,
+    val deviceName: String?,
+    val modifiedAtMs: Long,
+    val totalProgression: Float?,
+)
+
+private enum class EpubResumeSyncState { Ready, Checking, Offered }
+
 /** EPUB reader UI state. */
 data class EpubUiState(
     val hasSession: Boolean = false,
@@ -253,18 +274,23 @@ data class EpubUiState(
     val readingProgression: String? = null,
     /** Read list this session continues in (names the end page's relation row instead of the series). */
     val readListName: String? = null,
+    /** Newer remote progress offered once per open; null while checking, ready or ignored. */
+    val remoteProgressOffer: EpubRemoteProgressOffer? = null,
+    /** Prevents duplicate accept/ignore actions while the chosen baseline is being persisted. */
+    val remoteProgressActionPending: Boolean = false,
 )
 
 /**
  * EPUB reader state (mirrors the WebPub manifest route of EpubReaderView):
  * manifest → chapters; positions → chapter weights (cached, fetched off the first-render path);
- * progression GET restores / PUT reports throttled.
+ * device progression restores immediately, one remote GET offers a newer position, and PUTs are throttled.
  */
 @HiltViewModel
 class EpubReaderViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val reachability: ServerReachability,
     private val epubRepository: EpubRepository,
+    private val progressSyncService: ProgressSyncService,
     private val positionIndexStore: EpubPositionIndexStore,
     private val pageCountStore: EpubPageCountStore,
     private val offlineLibrary: OfflineLibrary,
@@ -293,6 +319,14 @@ class EpubReaderViewModel @Inject constructor(
         EpubUiState(hasSession = true, loading = true),
     )
     val uiState: StateFlow<EpubUiState> = _uiState.asStateFlow()
+
+    private val _messages = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    val messages: SharedFlow<Int> = _messages.asSharedFlow()
+
+    // Local positions keep being saved while a remote check/offer holds only their upload.
+    private var resumeSyncState = EpubResumeSyncState.Ready
+    private var resumeBaseline: EpubProgressionDto? = null
+    private var progressionCheckJob: Job? = null
 
     /** Font families downloaded locally (data source for the font picker in the settings sheet). */
     private val _downloadedFamilies = MutableStateFlow<Set<String>>(emptySet())
@@ -613,9 +647,18 @@ class EpubReaderViewModel @Inject constructor(
     ) {
         if (loadedBookId == book.id) return
         loadedBookId = book.id
+        progressionCheckJob?.cancel()
+        progressionCheckJob = null
+        resumeSyncState = EpubResumeSyncState.Ready
+        resumeBaseline = null
         readingProgressNamespace = null
         sessionReadListStableId = readListStableId
-        _uiState.value = _uiState.value.copy(loading = true, error = null)
+        _uiState.value = _uiState.value.copy(
+            loading = true,
+            error = null,
+            remoteProgressOffer = null,
+            remoteProgressActionPending = false,
+        )
         viewModelScope.launch {
             // Restored route after process death: the in-memory stable-id registry is gone, so
             // claim the saved stable id (evicting any colliding DTO) and register the mapping the
@@ -724,12 +767,10 @@ class EpubReaderViewModel @Inject constructor(
             positionIndex = positionIndexStore.cached(derivedCacheBookId(dtoId), positionKey)
             estimatedTotalPages = positionIndex?.total ?: 0
 
-            // Restore saved progression (mirrors decodeRemoteWebPubProgression fallback to start)
-            val saved = epubRepository.savedProgression(
-                dtoId,
-                preferLocal = cachedManifest != null,
-                cacheNamespace = readingProgressNamespace,
-            )
+            // Paint the device position first. The server is checked separately and can never replace
+            // this baseline before its modified stamp and chapter mapping have been evaluated.
+            val saved = epubRepository.localProgression(dtoId, readingProgressNamespace)
+            resumeBaseline = saved
             wasInProgress = saved != null
             sessionStartTotalProgression = null
             hasRecorded = false
@@ -760,10 +801,13 @@ class EpubReaderViewModel @Inject constructor(
                 // The previous book's page number must not survive into this one
                 bookPageProgress = null,
                 readingProgression = manifest?.metadata?.readingProgression,
+                remoteProgressOffer = null,
+                remoteProgressActionPending = false,
             )
 
-            if (cachedManifest != null && !startAtEnd && canAttemptBackgroundRequest(dtoId)) {
-                reconcileDownloadedProgress(dtoId, chapters, startIndex, startFraction ?: 0f)
+            if (!LocalIds.isBook(dtoId) && !startAtEnd && canAttemptBackgroundRequest(dtoId)) {
+                resumeSyncState = EpubResumeSyncState.Checking
+                checkRemoteProgression(dtoId, chapters, startIndex, startFraction ?: 0f)
             }
             resolveAdjacent(dtoId, readListStableId)
             startBookmarkSync(dtoId, chapters)
@@ -777,42 +821,161 @@ class EpubReaderViewModel @Inject constructor(
         }
     }
 
-    /**
-     * A downloaded EPUB renders immediately from its mirror, then gives the owning server one chance
-     * to supply a newer initial position. The answer is applied only while the reader is still at the
-     * exact restored point: once the user moves, a late response must never pull the page back.
-     */
-    private fun reconcileDownloadedProgress(
+    /** One remote check per open, matching the post-PR-1406 iOS resume rule. */
+    private fun checkRemoteProgression(
         dtoId: String,
         chapters: List<EpubChapter>,
         initialIndex: Int,
         initialFraction: Float,
     ) {
-        viewModelScope.launch {
-            val saved = epubRepository.savedProgression(
-                dtoId,
-                cacheNamespace = readingProgressNamespace,
-            ) ?: return@launch
-            if (!canAttemptBackgroundRequest(dtoId)) return@launch
-            val index = chapters.indexOfFirst { EpubHref.matches(it.href, saved.locator.href) }
-            if (index < 0) return@launch
-            val fraction = saved.locator.locations?.progression ?: 0f
+        progressionCheckJob?.cancel()
+        progressionCheckJob = viewModelScope.launch {
+            val result = epubRepository.fetchRemoteProgression(dtoId, readingProgressNamespace)
             val state = _uiState.value
-            if (state.bookDtoId != dtoId || state.chapters != chapters ||
-                state.currentChapterIndex != initialIndex || currentChapterFraction != initialFraction
-            ) {
+            if (state.bookDtoId != dtoId || state.chapters != chapters || !canUseActiveServer(dtoId)) {
                 return@launch
             }
-            if (index == initialIndex && fraction == initialFraction) return@launch
-            currentChapterFraction = fraction
-            sessionStartTotalProgression = null
-            wasInProgress = true
-            _uiState.value = state.copy(
-                currentChapterIndex = index,
-                scrollToFraction = fraction,
-                totalProgression = totalFor(chapters, index, fraction),
-            )
+            when (result) {
+                is EpubRemoteProgressionResult.Available -> {
+                    val remote = result.progression
+                    when (resolveEpubRemoteProgressAction(resumeBaseline, remote, chapters)) {
+                        EpubRemoteProgressAction.RESTORE -> {
+                            // Automatic restoration is only safe while the reader is still at the
+                            // initial, previously empty position; a late answer never pulls a page back.
+                            if (!isAtInitialPosition(dtoId, initialIndex, initialFraction)) {
+                                finishRemoteProgressCheck(dtoId)
+                                return@launch
+                            }
+                            epubRepository.mirrorRemoteProgression(
+                                dtoId,
+                                remote,
+                                readingProgressNamespace,
+                                discardPending = false,
+                            )
+                            if (!isAtInitialPosition(dtoId, initialIndex, initialFraction)) {
+                                finishRemoteProgressCheck(dtoId)
+                                return@launch
+                            }
+                            applyRemotePosition(dtoId, remote)
+                        }
+
+                        EpubRemoteProgressAction.OFFER -> {
+                            val chapterIndex = chapters.indexOfFirst {
+                                EpubHref.matches(it.href, remote.locator.href)
+                            }
+                            val modifiedAt = remote.modifiedInstantMillisOrNull()
+                            if (chapterIndex >= 0 && modifiedAt != null) {
+                                val chapterFraction = remote.locator.locations?.progression
+                                resumeSyncState = EpubResumeSyncState.Offered
+                                _uiState.value = state.copy(
+                                    remoteProgressOffer = EpubRemoteProgressOffer(
+                                        progression = remote,
+                                        chapterIndex = chapterIndex,
+                                        chapterTitle = chapters[chapterIndex].title,
+                                        deviceName = remote.device.name.trim().ifEmpty { null },
+                                        modifiedAtMs = modifiedAt,
+                                        totalProgression = remote.locator.locations?.totalProgression
+                                            ?: if (positionIndex != null) {
+                                                totalFor(chapters, chapterIndex, chapterFraction ?: 0f)
+                                            } else {
+                                                null
+                                            },
+                                    ),
+                                    remoteProgressActionPending = false,
+                                )
+                                return@launch
+                            }
+                        }
+
+                        EpubRemoteProgressAction.IGNORE -> Unit
+                    }
+                }
+
+                EpubRemoteProgressionResult.Failed -> {
+                    // Automatic offline mode already exposes its own global indicator.
+                    if (!reachability.offline.value) {
+                        _messages.tryEmit(R.string.epub_remote_progress_check_failed)
+                    }
+                }
+
+                EpubRemoteProgressionResult.Missing -> Unit
+            }
+            finishRemoteProgressCheck(dtoId)
         }
+    }
+
+    private fun isAtInitialPosition(dtoId: String, index: Int, fraction: Float): Boolean {
+        val state = _uiState.value
+        return state.bookDtoId == dtoId && state.currentChapterIndex == index &&
+            abs(currentChapterFraction - fraction) < 0.000_001f
+    }
+
+    private suspend fun finishRemoteProgressCheck(dtoId: String) {
+        if (_uiState.value.bookDtoId != dtoId) return
+        resumeSyncState = EpubResumeSyncState.Ready
+        val namespace = readingProgressNamespace ?: return
+        progressSyncService.syncPendingBook(namespace, dtoId)
+    }
+
+    private fun applyRemotePosition(dtoId: String, progression: EpubProgressionDto) {
+        val state = _uiState.value
+        if (state.bookDtoId != dtoId) return
+        val index = state.chapters.indexOfFirst { EpubHref.matches(it.href, progression.locator.href) }
+        if (index < 0) return
+        val fraction = progression.locator.locations?.progression ?: 0f
+        resumeBaseline = progression
+        currentChapterFraction = fraction
+        currentChapterPage = 0
+        sessionStartTotalProgression = null
+        wasInProgress = true
+        hasRecorded = false
+        reportDeduplicator.reset()
+        _uiState.value = state.copy(
+            currentChapterIndex = index,
+            scrollToFraction = fraction,
+            totalProgression = totalFor(state.chapters, index, fraction),
+            bookPageProgress = null,
+            remoteProgressOffer = null,
+            remoteProgressActionPending = false,
+        )
+    }
+
+    fun acceptRemoteProgression() {
+        val offer = _uiState.value.remoteProgressOffer ?: return
+        val dtoId = bookDtoId ?: return
+        if (resumeSyncState != EpubResumeSyncState.Offered) return
+        resumeSyncState = EpubResumeSyncState.Checking
+        _uiState.value = _uiState.value.copy(remoteProgressActionPending = true)
+        viewModelScope.launch {
+            // The accepted server locator replaces any held device upload; otherwise the ignored local
+            // intent would be replayed later and undo the user's explicit choice.
+            epubRepository.mirrorRemoteProgression(
+                dtoId,
+                offer.progression,
+                readingProgressNamespace,
+                discardPending = true,
+            )
+            if (_uiState.value.bookDtoId != dtoId) return@launch
+            resumeSyncState = EpubResumeSyncState.Ready
+            applyRemotePosition(dtoId, offer.progression)
+        }
+    }
+
+    fun ignoreRemoteProgression() {
+        if (_uiState.value.remoteProgressOffer == null ||
+            resumeSyncState != EpubResumeSyncState.Offered
+        ) {
+            return
+        }
+        resumeSyncState = EpubResumeSyncState.Ready
+        _uiState.value = _uiState.value.copy(
+            remoteProgressOffer = null,
+            remoteProgressActionPending = false,
+        )
+        // Ignoring a newer server locator is an explicit choice of the current device position. Give
+        // that choice a fresh modified stamp so the server does not reject it as a stale write.
+        reportDeduplicator.reset()
+        doReport(force = true)
     }
 
     /**
@@ -1338,9 +1501,11 @@ class EpubReaderViewModel @Inject constructor(
      * Reports the current position. Every report goes through the recording gate (mirrors the original
      * flushProgress guard), so an unread or finished book only records after the reader moves the configured number
      * of pages. [flush] is the leaving-the-reader path: it survives this view model being cleared and announces the
-     * new progress so the screens showing this book do not wait for SSE.
+     * new progress so the screens showing this book do not wait for SSE. [force] is reserved for an
+     * explicit Ignore choice: even an unmoved local baseline must be re-stamped so it can beat the
+     * newer remote locator the user just rejected.
      */
-    private fun doReport(flush: Boolean = false) {
+    private fun doReport(flush: Boolean = false, force: Boolean = false) {
         // Incognito: skip progress reporting (restoring is still kept)
         if (incognito) return
         val state = _uiState.value
@@ -1355,7 +1520,7 @@ class EpubReaderViewModel @Inject constructor(
         // Completed = last chapter scrolled to its end (approximates the original reachedLastPage:
         // Android only knows the in-chapter fraction)
         val completed = state.currentChapterIndex >= state.chapters.lastIndex && fraction >= 0.99f
-        if (!admitsRecording(total, completed)) return
+        if (!force && !admitsRecording(total, completed)) return
         val checkpoint = reportDeduplicator.claim(chapter.href, snapped, completed)
         if (checkpoint == null) {
             // The throttled report already owns this exact locator (possibly still in flight). Exit
@@ -1364,6 +1529,7 @@ class EpubReaderViewModel @Inject constructor(
             return
         }
         val launchScope = if (flush) appScope else viewModelScope
+        val uploadProgress = resumeSyncState == EpubResumeSyncState.Ready
         launchScope.launch {
             val ok = epubRepository.reportProgression(
                 bookDtoId = dtoId,
@@ -1375,6 +1541,9 @@ class EpubReaderViewModel @Inject constructor(
                 completed = completed,
                 positionIndex = positionIndex,
                 cacheNamespace = readingProgressNamespace,
+                // Checking and an unresolved offer hold delivery only; reportProgression has already
+                // made this locator durable before taking the upload path.
+                upload = uploadProgress,
             )
             if (ok) {
                 hasRecorded = true
@@ -1530,6 +1699,11 @@ private fun RealEpubReader(
     val rtl = state.readingProgression?.trim()?.lowercase() == "rtl"
     val downloadedFamilies by viewModel.downloadedFamilies.collectAsStateWithLifecycle()
     val hostContext = LocalContext.current
+    LaunchedEffect(viewModel, hostContext) {
+        viewModel.messages.collect { message ->
+            Toast.makeText(hostContext, message, Toast.LENGTH_SHORT).show()
+        }
+    }
     val fontCss = remember(epubSettings.typeface, downloadedFamilies) {
         if (epubSettings.typeface in downloadedFamilies) {
             viewModel.fontCssFor(epubSettings.typeface)
@@ -2149,6 +2323,12 @@ private fun RealEpubReader(
                 captureChapterSnapshot()
                 restorePositioned = false
             }
+            // A remote-progress jump can stay in the chapter already on screen, in which case no
+            // chapter-load effect consumes pendingScroll. The JS guard keeps this a no-op before injection.
+            webView?.evaluateJavascript(
+                "window.__kmScrollToFraction && window.__kmScrollToFraction($it)",
+                null,
+            )
             viewModel.consumeScroll()
         }
     }
@@ -2409,6 +2589,21 @@ private fun RealEpubReader(
                 textColor = pageContent,
                 drawUnderCutout = readerSettings.drawUnderCutout,
             )
+        }
+
+        state.remoteProgressOffer?.let { offer ->
+            if (!showingEndPage && !showingPreviousPage) {
+                EpubRemoteProgressBanner(
+                    offer = offer,
+                    actionPending = state.remoteProgressActionPending || !restorePositioned,
+                    onJump = viewModel::acceptRemoteProgression,
+                    onIgnore = viewModel::ignoreRemoteProgression,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBarsIgnoringVisibility)
+                        .padding(start = 16.dp, end = 16.dp, bottom = 88.dp),
+                )
+            }
         }
 
         // Floating chrome (mirrors the iOS controlsOverlay): the round close button now sits

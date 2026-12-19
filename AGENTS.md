@@ -243,8 +243,14 @@ post-generation fixes in `core/api/build.gradle.kts`.
 - **Change propagation**: `ContentChangeBus` merges local writes and SSE events; an open reader
   holds list refreshes and replays them on close. New event kinds need the section-mapping
   treatment (see `SseChangeParser` / `SseContentSync`) rather than a blanket reload.
-- **EPUB progression uploads**: `EpubRepository.uploadProgression` is the single server-write boundary
-  for both live reports and `ProgressSyncService` replay. It clamps fractions and snaps the outgoing
+- **EPUB progression resume and uploads**: opening restores the device baseline first and runs one remote
+  check. Only a first load without a device position may restore automatically; a strictly newer,
+  different and chapter-mappable remote locator is offered as Jump / Ignore, while failure, older or
+  unmappable answers resume delivery without a retry loop. Checking and an unresolved offer hold only
+  uploads, never the durable device write; accepting discards the replaced pending intent, ignoring
+  re-stamps the chosen local position, and resolution replays that one book through `ProgressSyncService`.
+  `EpubRepository.uploadProgression` is the single server-write boundary for both live reports and
+  `ProgressSyncService` replay. It clamps fractions and snaps the outgoing
   chapter progression through `snapEpubProgressionForUpload`, fetching `/positions` when the reader
   cannot supply an index; the durable pending locator stays unsnapped for local resume. Replay must
   never call `reportProgressionResult`, because re-queueing changes the pending value and defeats the

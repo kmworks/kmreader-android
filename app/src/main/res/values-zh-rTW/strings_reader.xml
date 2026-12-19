@@ -283,6 +283,18 @@
     <string name="epub_image_load_failed">無法開啟這張圖片</string>
     <string name="epub_image_viewer_close">關閉</string>
 
+    <!-- EPUB 閱讀器：每次開啟最多顯示一次遠端進度選擇 -->
+    <string name="epub_remote_progress_title">閱讀進度</string>
+    <string name="epub_remote_progress_read_to_device">在 %2$s 讀到 %1$s</string>
+    <string name="epub_remote_progress_read_to_another">在其他裝置上讀到 %1$s</string>
+    <string name="epub_remote_progress_newer_device">%1$s 上有更新的閱讀進度</string>
+    <string name="epub_remote_progress_newer_another">其他裝置上有更新的閱讀進度</string>
+    <string name="epub_remote_progress_detail">%1$s · %2$s</string>
+    <string name="epub_remote_progress_ignore">忽略</string>
+    <string name="epub_remote_progress_jump">跳轉</string>
+    <string name="epub_remote_progress_dismiss">關閉</string>
+    <string name="epub_remote_progress_check_failed">無法取得伺服器上的閱讀進度</string>
+
     <!-- EPUB 閱讀器：全書搜尋只讀取已快取的完整 EPUB -->
     <string name="epub_search_title">書內搜尋</string>
     <string name="epub_search_hint">搜尋本書</string>

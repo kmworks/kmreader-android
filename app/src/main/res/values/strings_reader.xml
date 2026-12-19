@@ -291,6 +291,18 @@
     <string name="epub_image_load_failed">Couldn\'t open this image</string>
     <string name="epub_image_viewer_close">Close</string>
 
+    <!-- EPUB reader: one remote progress offer per open -->
+    <string name="epub_remote_progress_title">Reading Progress</string>
+    <string name="epub_remote_progress_read_to_device">Read to %1$s on %2$s</string>
+    <string name="epub_remote_progress_read_to_another">Read to %1$s on another device</string>
+    <string name="epub_remote_progress_newer_device">Newer progress from %1$s</string>
+    <string name="epub_remote_progress_newer_another">Newer progress from another device</string>
+    <string name="epub_remote_progress_detail">%1$s · %2$s</string>
+    <string name="epub_remote_progress_ignore">Ignore</string>
+    <string name="epub_remote_progress_jump">Jump</string>
+    <string name="epub_remote_progress_dismiss">Dismiss</string>
+    <string name="epub_remote_progress_check_failed">Couldn\'t check server progress</string>
+
     <!-- EPUB reader: full-book search is backed by the complete cached EPUB, not remote chapters. -->
     <string name="epub_search_title">Search in Book</string>
     <string name="epub_search_hint">Search in Book</string>

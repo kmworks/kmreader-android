@@ -65,6 +65,18 @@ class ProgressSyncService @Inject constructor(
         }
     }
 
+    /** Releases only the open book after its remote-progress choice settles, not the whole shelf. */
+    suspend fun syncPendingBook(cacheNamespace: String, bookDtoId: String): Int = withContext(Dispatchers.IO) {
+        if (!canSync(cacheNamespace) || reachability.offline.value) return@withContext 0
+        mutex.withLock {
+            val pending = store.state(cacheNamespace, bookDtoId).pending ?: return@withLock 0
+            when (replayOne(cacheNamespace, bookDtoId, pending)) {
+                ReplayOutcome.Replayed, ReplayOutcome.Dropped -> 1
+                ReplayOutcome.Keep -> 0
+            }
+        }
+    }
+
     /**
      * An SSE progress event carries only an id. Reading the book back is what makes a change made
      * on another device visible to the next offline session: the mirror is updated only while no
