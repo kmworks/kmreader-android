@@ -25,6 +25,7 @@ import com.kmworks.kmreader.core.mangatranslation.TranslationState
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
 import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslationKey
+import com.kmworks.kmreader.core.mangatranslation.model.MangaTranslationLanguage
 import com.kmworks.kmreader.core.mangatranslation.model.modelSignature
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
@@ -92,6 +93,8 @@ data class ReaderUiState(
     val wasInProgress: Boolean = false,
     /** Series metadata direction (raw: LEFT_TO_RIGHT/RIGHT_TO_LEFT/VERTICAL/WEBTOON, mirrors SeriesDto.metadata.readingDirection). */
     val seriesDirection: String? = null,
+    /** Series' own language metadata, preferred as the OCR/translation source language (iOS parity). */
+    val seriesLanguage: String? = null,
     /** Series unread count (`SeriesDto.booksUnreadCount`) for the end-page "N unread left" line. */
     val unreadCount: Int? = null,
     /** The read list this session continues in (null when it reads in series order). */
@@ -479,6 +482,7 @@ class ReaderViewModel @Inject constructor(
                         wasInProgress = resolved.source != ResolvedReadingProgress.Source.NONE &&
                             !resolved.completed,
                         seriesDirection = seriesDirection,
+                        seriesLanguage = series?.metadata?.language,
                         unreadCount = unreadCount,
                     )
                 }
@@ -553,6 +557,7 @@ class ReaderViewModel @Inject constructor(
                 if (generation != loadGeneration || state.bookDtoId != dtoId) state
                 else state.copy(
                     seriesDirection = series?.metadata?.readingDirection ?: state.seriesDirection,
+                    seriesLanguage = series?.metadata?.language ?: state.seriesLanguage,
                     unreadCount = series?.booksUnreadCount ?: state.unreadCount,
                 )
             }
@@ -740,6 +745,8 @@ class ReaderViewModel @Inject constructor(
     private suspend fun translationKey(pageNumber: Int): PageTranslationKey? {
         val dtoId = _uiState.value.bookDtoId ?: return null
         val instanceKey = sessionManager.activeSession.value.instanceStorageKey()
+        val (source, target) = resolvedLanguages()
+        val provider = translationSettings.currentProvider()
         return PageTranslationKey(
             instanceKey = instanceKey,
             bookId = dtoId,
@@ -748,7 +755,14 @@ class ReaderViewModel @Inject constructor(
                 detectorSha256 = BuiltInModels.detector.files.first().sha256,
                 recognizerSha256 = BuiltInModels.recognizer.files.first().sha256,
             ),
-            providerSignature = translationSettings.providerSignature(),
+            // Sign with the RESOLVED languages (series metadata included) so a series whose language
+            // differs from the global default gets its own cache entries, not the default's.
+            providerSignature = com.kmworks.kmreader.core.mangatranslation.model.providerSignature(
+                providerId = provider?.id ?: "none",
+                model = provider?.model ?: "none",
+                sourceLanguage = source,
+                targetLanguage = target,
+            ),
         )
     }
 
@@ -776,12 +790,27 @@ class ReaderViewModel @Inject constructor(
      * Called by the reader when the visible page changes, so reading forward never needs a manual tap
      * per page. Only the page being viewed reports errors; prefetch stays silent.
      */
+    /**
+     * Resolve source/target languages with series metadata priority (iOS resolvedLanguages): the series'
+     * own language wins for source, else the user default; target falls back to the device locale.
+     */
+    private suspend fun resolvedLanguages(): Pair<String, String> {
+        val prefs = translationSettings.currentPreferences()
+        return MangaTranslationLanguage.resolveSource(_uiState.value.seriesLanguage, prefs.sourceLanguage) to
+            MangaTranslationLanguage.resolveTarget(prefs.targetLanguage)
+    }
+
+    /** True when source == target including variants (zh/zh-CN/zh-TW), so translation must not run. */
+    private suspend fun languagesMatch(): Boolean {
+        val (source, target) = resolvedLanguages()
+        return MangaTranslationLanguage.isSameLanguage(source, target)
+    }
+
     fun syncTranslation(pageNumber: Int) {
         if (!translationEnabled.value) return
         viewModelScope.launch {
-            val prefs = translationSettings.currentPreferences()
-            // Same source/target language means nothing to translate (iOS disables the action too).
-            if (prefs.sourceLanguage.equals(prefs.targetLanguage, ignoreCase = true)) return@launch
+            // Same source/target language (incl. variants) means nothing to translate; skip detection/OCR.
+            if (languagesMatch()) return@launch
             maybeAutoTranslate(pageNumber)
             maybeAutoTranslate(pageNumber + 1) // prefetch the next page silently
         }
@@ -821,6 +850,8 @@ class ReaderViewModel @Inject constructor(
                 AppLog.w("MTReader", "translatePage($pageNumber): no cache key, aborting")
                 return@launch
             }
+            // Source == target (incl. variants): skip detection/OCR entirely, as iOS does.
+            if (languagesMatch()) return@launch
             _translations.update { it + (pageNumber to TranslationState.Loading) }
             val url = pageImageUrl(pageNumber)
             if (url == null) {
@@ -828,7 +859,8 @@ class ReaderViewModel @Inject constructor(
                 _translations.update { it + (pageNumber to TranslationState.Error("页面图像不可用")) }
                 return@launch
             }
-            val state = mangaTranslationService.ensure(key) {
+            val (source, target) = resolvedLanguages()
+            val state = mangaTranslationService.ensure(key, source, target) {
                 loadPageBitmap(url) ?: error("无法解码页面图像")
             }
             _translations.update { it + (pageNumber to state) }

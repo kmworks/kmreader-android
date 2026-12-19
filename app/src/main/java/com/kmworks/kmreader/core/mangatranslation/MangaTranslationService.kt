@@ -64,6 +64,8 @@ class MangaTranslationService @Inject constructor(
      */
     suspend fun ensure(
         key: PageTranslationKey,
+        sourceLanguage: String? = null,
+        targetLanguage: String? = null,
         loadBitmap: suspend () -> Bitmap,
     ): TranslationState = withContext(Dispatchers.IO) {
         val cacheKey = key.cacheKey()
@@ -97,16 +99,19 @@ class MangaTranslationService @Inject constructor(
             val blocks = recognizer.recognizePage(bitmap, ordered)
             AppLog.i(APP_TAG, "page ${key.pageNumber}: recognized ${blocks.size} blocks, translating with ${provider.model}")
             val segments = blocks.map { it.id to it.text }
+            // Resolved languages (series metadata included) drive both the prompt and the cache entry.
+            val source = sourceLanguage ?: prefs.sourceLanguage
+            val target = targetLanguage ?: prefs.targetLanguage
             val prompt = MangaTranslationPrompt.systemPrompt(
-                sourceLanguage = prefs.sourceLanguage,
-                targetLanguage = prefs.targetLanguage,
+                sourceLanguage = source,
+                targetLanguage = target,
             )
             val translated = providerClient.translate(provider, segments, prompt)
             val result = PageTranslation(
                 blocks = blocks,
                 translations = translated,
-                sourceLanguage = prefs.sourceLanguage,
-                targetLanguage = prefs.targetLanguage,
+                sourceLanguage = source,
+                targetLanguage = target,
                 modelSignature = key.modelSignature,
                 providerSignature = key.providerSignature,
                 createdAtMs = System.currentTimeMillis(),

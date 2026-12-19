@@ -33,7 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import com.kmworks.kmreader.ui.components.languageDisplayName
+import java.util.Locale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -419,8 +422,12 @@ private val TARGET_LANGUAGES = listOf(
     "ko" to "Korean",
 )
 
-private fun languageLabel(code: String): String =
-    (SOURCE_LANGUAGES + TARGET_LANGUAGES).firstOrNull { it.first == code }?.second ?: code
+@Composable
+private fun languageLabel(code: String): String {
+    // Localized language names (i18n), reusing the detail page's LanguageCodeHelper.
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    return languageDisplayName(code, locale)
+}
 
 private fun formatLabel(format: ApiFormat): String = when (format) {
     ApiFormat.OpenAICompatible -> "OpenAI (Chat)"

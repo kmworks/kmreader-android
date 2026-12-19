@@ -1,0 +1,60 @@
+package com.kmworks.kmreader.core.mangatranslation
+
+import com.kmworks.kmreader.core.mangatranslation.model.MangaTranslationLanguage
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** JVM tests for language resolution/matching (iOS MangaTranslationLanguage). */
+class MangaTranslationLanguageTest {
+
+    @Test
+    fun `same language matches including variants`() {
+        assertTrue(MangaTranslationLanguage.isSameLanguage("zh", "zh-CN"))
+        assertTrue(MangaTranslationLanguage.isSameLanguage("zh-CN", "zh-TW"))
+        assertTrue(MangaTranslationLanguage.isSameLanguage("ja", "ja"))
+        assertTrue(MangaTranslationLanguage.isSameLanguage("en_US", "en-GB")) // underscore + region
+        assertFalse(MangaTranslationLanguage.isSameLanguage("ja", "zh"))
+        assertFalse(MangaTranslationLanguage.isSameLanguage("ja", null))
+    }
+
+    @Test
+    fun `source prefers series metadata then default then japanese`() {
+        // Series language wins over the user's default.
+        assertEquals("zh-CN", MangaTranslationLanguage.resolveSource("zh-CN", "ja"))
+        // No series language -> the user's default.
+        assertEquals("ja", MangaTranslationLanguage.resolveSource(null, "ja"))
+        assertEquals("ko", MangaTranslationLanguage.resolveSource("  ", "ko"))
+        // Neither -> Japanese.
+        assertEquals("ja", MangaTranslationLanguage.resolveSource(null, null))
+    }
+
+    @Test
+    fun `target falls back to device locale`() {
+        assertEquals("zh", MangaTranslationLanguage.resolveTarget("zh", Locale.JAPAN))
+        // No preference -> device locale's language.
+        assertEquals("ja", MangaTranslationLanguage.resolveTarget(null, Locale.JAPAN))
+        assertEquals("en", MangaTranslationLanguage.resolveTarget(null, Locale.US))
+    }
+
+    @Test
+    fun `normalized and primary code`() {
+        assertEquals("zh-CN", MangaTranslationLanguage.normalized(" zh_CN "))
+        assertNull(MangaTranslationLanguage.normalized("  "))
+        assertNull(MangaTranslationLanguage.normalized(null))
+        assertEquals("zh", MangaTranslationLanguage.primaryCode("zh-CN"))
+        assertEquals("ja", MangaTranslationLanguage.primaryCode("ja"))
+    }
+
+    @Test
+    fun `vertical layout only for chinese and japanese`() {
+        assertTrue(MangaTranslationLanguage.supportsVerticalLayout("ja"))
+        assertTrue(MangaTranslationLanguage.supportsVerticalLayout("zh-CN"))
+        assertTrue(MangaTranslationLanguage.supportsVerticalLayout("zh"))
+        assertFalse(MangaTranslationLanguage.supportsVerticalLayout("en"))
+        assertFalse(MangaTranslationLanguage.supportsVerticalLayout("ko"))
+    }
+}
