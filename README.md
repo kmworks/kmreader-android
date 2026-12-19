@@ -31,6 +31,12 @@ navigation model, translated to Android containers only.
   automatic trigger based on how much the screen enlarges a page, denoise levels, FP16/FP32
   precision, configurable preload-ahead, and an enhancement cache; available from reader defaults
   and the reader settings sheet.
+- **AI manga translation** (Japanese → 40 target languages): on-device RT-DETR bubble detection and
+  manga-ocr recognition run fully offline; only the recognized text goes to your own BYOK large
+  model (OpenAI Chat/Responses or Gemini), never the page images. Translations render back into the
+  original bubbles with sampled bubble colors, feathered covers and horizontal/vertical typesetting,
+  with per-page and per-book controls, automatic translate-on-turn with next-page prefetch, and a
+  Room cache keyed by book, model and language signatures.
 - **EPUB reader** on the WebView + ReadiumCSS path: theme presets, typography (font size, weight,
   line height, margins, columns), publisher styles, flow style, page-turn animation, nested table of
   contents, importable custom fonts, and bookmarks that sync with kmrs v0.27.6+ while Komga and
@@ -256,7 +262,9 @@ app/
 
 KMReader for Android is built on Jetpack Compose and Material 3, Coil, OkHttp, Retrofit,
 kotlinx.serialization/coroutines, Room, DataStore, WorkManager, Hilt, libarchive (RAR/CBR
-decoding) and ncnn (waifu2x page upscaling). EPUB rendering follows the Readium CSS approach;
+decoding) and ncnn (waifu2x page upscaling). Manga translation runs ONNX Runtime (RT-DETR bubble
+detection) and TensorFlow Lite (manga-ocr) on device, using the ogkalu/comic-text-and-bubble-detector
+and kha-white/manga-ocr models. EPUB rendering follows the Readium CSS approach;
 PDFs are read page-by-page through the DIVINA comic reader, with downloaded PDFs rasterized on
 demand using the platform `PdfRenderer`.
 The in-app licenses screen shows the license of each bundled component.

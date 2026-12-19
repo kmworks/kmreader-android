@@ -370,6 +370,38 @@ internal val openSourceLicenses: List<OpenSourceLicense> = listOf(
         notice = apache("Copyright 2018 Zhang Hai"),
     ),
 
+    // Manga translation: on-device bubble detection (ONNX Runtime) and OCR (TensorFlow Lite),
+    // plus the model weights downloaded at runtime from HuggingFace.
+    OpenSourceLicense(
+        id = "onnxruntime",
+        name = "ONNX Runtime",
+        license = "MIT License",
+        sourceUrl = "https://github.com/microsoft/onnxruntime",
+        notice = mit("Copyright (c) Microsoft Corporation. All rights reserved."),
+    ),
+    OpenSourceLicense(
+        id = "tensorflow-lite",
+        name = "TensorFlow Lite",
+        license = "Apache License 2.0",
+        sourceUrl = "https://github.com/tensorflow/tensorflow",
+        notice = apache("Copyright 2019 The TensorFlow Authors. All rights reserved."),
+    ),
+    OpenSourceLicense(
+        id = "manga-ocr",
+        name = "manga-ocr (Japanese OCR model)",
+        license = "Apache License 2.0",
+        sourceUrl = "https://github.com/kha-white/manga-ocr",
+        notice = apache("Copyright Maciej Budyś (kha-white) and the manga-ocr contributors.\n\n" +
+            "Weights are the TFLite conversion from bluolightning/manga-ocr-tflite, of kha-white/manga-ocr-base."),
+    ),
+    OpenSourceLicense(
+        id = "comic-text-bubble-detector",
+        name = "Comic Text and Bubble Detector (RT-DETR)",
+        license = "Apache License 2.0",
+        sourceUrl = "https://huggingface.co/ogkalu/comic-text-and-bubble-detector",
+        notice = apache("Copyright ogkalu and the comic-text-and-bubble-detector contributors."),
+    ),
+
     // EPUB metadata parsing, networking, dependency injection and image loading.
     OpenSourceLicense(
         id = "jsoup",
