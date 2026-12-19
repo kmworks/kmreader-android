@@ -58,4 +58,31 @@ object MangaTranslationLanguage {
     /** Vertical typesetting reads naturally only for Chinese and Japanese (iOS supportsVerticalLayout). */
     fun supportsVerticalLayout(language: String): Boolean =
         language.startsWith("ja") || language.startsWith("zh")
+
+    /** iOS LanguageCodeHelper.commonLanguageCodes (40 languages), the full picker catalogue. */
+    val COMMON_LANGUAGE_CODES = listOf(
+        "en", "zh", "ja", "ko", "fr", "de", "es", "it", "pt", "ru",
+        "ar", "th", "vi", "hi", "tr", "pl", "nl", "sv", "da", "fi",
+        "no", "cs", "hu", "ro", "el", "he", "id", "ms", "uk", "bg",
+        "hr", "sk", "sl", "et", "lv", "lt", "mt", "ga", "cy", "is",
+    )
+
+    /** Localized display name for a language tag (iOS displayName), JVM-friendly. */
+    fun displayName(code: String, locale: Locale = Locale.getDefault()): String {
+        if (code.isBlank()) return code
+        val localeForCode = Locale.forLanguageTag(code.replace('_', '-'))
+        if (localeForCode.language.isEmpty()) return code
+        return localeForCode.getDisplayName(locale).ifBlank { code }
+    }
+
+    /**
+     * Picker catalogue (iOS pickerCodes): the common languages plus the device target plus the currently
+     * selected language, de-duplicated and sorted by localized display name.
+     */
+    fun pickerCodes(currentLanguage: String? = null, locale: Locale = Locale.getDefault()): List<String> {
+        val codes = COMMON_LANGUAGE_CODES.toMutableSet()
+        codes.add(systemTarget(locale))
+        normalized(currentLanguage)?.let { codes.add(it) }
+        return codes.sortedBy { displayName(it, locale).lowercase() }
+    }
 }

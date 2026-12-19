@@ -57,4 +57,22 @@ class MangaTranslationLanguageTest {
         assertFalse(MangaTranslationLanguage.supportsVerticalLayout("en"))
         assertFalse(MangaTranslationLanguage.supportsVerticalLayout("ko"))
     }
+
+    @Test
+    fun `picker codes include full catalogue plus system and current`() {
+        val codes = MangaTranslationLanguage.pickerCodes("zh-TW", Locale.JAPAN)
+        assertTrue(codes.containsAll(listOf("en", "zh", "ja", "ko", "fr", "de", "vi", "is")))
+        assertTrue(codes.size >= 40) // full catalogue, not just five
+        assertTrue(codes.contains("zh-TW")) // current selection kept
+        assertTrue(codes.contains("ja")) // system target (Japan)
+        assertEquals(codes.distinct().size, codes.size) // de-duplicated
+    }
+
+    @Test
+    fun `display name is localized`() {
+        assertEquals("中文", MangaTranslationLanguage.displayName("zh", Locale.SIMPLIFIED_CHINESE))
+        assertEquals("日语", MangaTranslationLanguage.displayName("ja", Locale.SIMPLIFIED_CHINESE))
+        assertEquals("Japanese", MangaTranslationLanguage.displayName("ja", Locale.ENGLISH))
+        assertEquals("", MangaTranslationLanguage.displayName("", Locale.ENGLISH))
+    }
 }

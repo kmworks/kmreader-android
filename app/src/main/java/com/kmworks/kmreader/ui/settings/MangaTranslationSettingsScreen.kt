@@ -35,7 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
-import com.kmworks.kmreader.ui.components.languageDisplayName
+import com.kmworks.kmreader.core.mangatranslation.model.MangaTranslationLanguage
 import java.util.Locale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -141,14 +141,21 @@ fun MangaTranslationSettingsScreen(
                     SettingsPickerRow(
                         title = stringResource(R.string.manga_translation_source_language),
                         selectedLabel = languageLabel(prefs.sourceLanguage),
-                        options = SOURCE_LANGUAGES.map { it.first to it.second },
+                        options = MangaTranslationLanguage.pickerCodes(prefs.sourceLanguage).map { it to languageLabel(it) },
                         onSelect = { viewModel.setLanguages(it, prefs.targetLanguage) },
+                    )
+                    // iOS source-language footer: series metadata is preferred over the default.
+                    Text(
+                        text = stringResource(R.string.manga_translation_source_language_footer),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
                     SettingsRowDivider()
                     SettingsPickerRow(
                         title = stringResource(R.string.manga_translation_target_language),
                         selectedLabel = languageLabel(prefs.targetLanguage),
-                        options = TARGET_LANGUAGES.map { it.first to it.second },
+                        options = MangaTranslationLanguage.pickerCodes(prefs.targetLanguage).map { it to languageLabel(it) },
                         onSelect = { viewModel.setLanguages(prefs.sourceLanguage, it) },
                     )
                     SettingsRowDivider()
@@ -407,26 +414,11 @@ private fun ProviderDialog(
     )
 }
 
-private val SOURCE_LANGUAGES = listOf(
-    "ja" to "Japanese",
-    "en" to "English",
-    "ko" to "Korean",
-    "zh" to "Chinese",
-)
-
-private val TARGET_LANGUAGES = listOf(
-    "zh" to "Chinese (Simplified)",
-    "zh-TW" to "Chinese (Traditional)",
-    "en" to "English",
-    "ja" to "Japanese",
-    "ko" to "Korean",
-)
-
 @Composable
 private fun languageLabel(code: String): String {
-    // Localized language names (i18n), reusing the detail page's LanguageCodeHelper.
+    // Localized language names (i18n) for both the selected value and every menu option.
     val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
-    return languageDisplayName(code, locale)
+    return MangaTranslationLanguage.displayName(code, locale)
 }
 
 private fun formatLabel(format: ApiFormat): String = when (format) {

@@ -184,6 +184,10 @@ fun ReaderOptionsMenu(
     onOpenPreviousBook: (() -> Unit)? = null,
     /** Opens the next book; null when there is none (the entry is hidden, mirroring canOpenNextBook). */
     onOpenNextBook: (() -> Unit)? = null,
+    /** Effective translation state for THIS book (global default or per-book override), for the toggle. */
+    translationEnabled: Boolean = false,
+    /** Force-enable/disable translation for this book only (iOS menu "Translate"). */
+    onTranslationToggle: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var picker by remember { mutableStateOf<ReaderMenuPicker?>(null) }
@@ -240,6 +244,26 @@ fun ReaderOptionsMenu(
                 onDismiss()
                 picker = ReaderMenuPicker.Rotation
             }
+        }
+        // Translate this book (iOS menu "Translate"): force on/off for the current book only.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.manga_translation_reader_toggle),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                Text(
+                    text = stringResource(R.string.manga_translation_reader_toggle_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AppSwitch(checked = translationEnabled, onCheckedChange = onTranslationToggle)
         }
         HorizontalDivider()
         AppMenuItem(

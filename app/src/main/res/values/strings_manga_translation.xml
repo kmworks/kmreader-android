@@ -48,4 +48,7 @@
     <string name="manga_translation_clear_cache_subtitle">Re-run detection and translation on every page</string>
     <string name="manga_translation_fetch_models">Fetch Models</string>
     <string name="manga_translation_test_translation">Test Translation</string>
+    <string name="manga_translation_source_language_footer">Series language metadata is used first. The default source language applies only when metadata is missing.</string>
+    <string name="manga_translation_reader_toggle">Translate this book</string>
+    <string name="manga_translation_reader_toggle_hint">Applies to this book only</string>
 </resources>

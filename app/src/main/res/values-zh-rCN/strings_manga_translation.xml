@@ -48,4 +48,7 @@
     <string name="manga_translation_clear_cache_subtitle">重新检测并翻译每一页</string>
     <string name="manga_translation_fetch_models">获取模型</string>
     <string name="manga_translation_test_translation">测试翻译</string>
+    <string name="manga_translation_source_language_footer">优先使用系列的语言元数据，仅在无元数据时应用默认源语言。</string>
+    <string name="manga_translation_reader_toggle">翻译本书</string>
+    <string name="manga_translation_reader_toggle_hint">仅对当前书籍生效</string>
 </resources>

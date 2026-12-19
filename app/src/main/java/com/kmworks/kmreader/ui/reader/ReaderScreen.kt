@@ -2196,6 +2196,8 @@ fun ReaderScreen(
                         pageLayout = pageLayoutNow,
                         splitWideMode = splitWideNow,
                         rotationDegrees = rotationDegrees,
+                        translationEnabled = translationEnabled,
+                        onTranslationToggle = { viewModel.setBookTranslationEnabled(it) },
                         soloAction = soloAction,
                         soloCoverPage = soloCoverNow,
                         directionOverride = directionOverride,

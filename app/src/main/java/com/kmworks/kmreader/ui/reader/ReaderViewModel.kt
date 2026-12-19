@@ -59,6 +59,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -150,8 +151,17 @@ class ReaderViewModel @Inject constructor(
     val soloPages: StateFlow<Set<Int>> = _soloPages.asStateFlow()
 
     /** Whether manga translation is enabled for the active instance (settings gate for the reader control). */
-    val translationEnabled: StateFlow<Boolean> = translationSettings.preferences
-        .map { it.enabled }
+    /**
+     * Per-book session override (iOS menu "Translate" toggle): null follows the global preference, a
+     * set value forces translation on/off for THIS book only. Reset when the book changes.
+     */
+    private val _translationOverride = MutableStateFlow<Boolean?>(null)
+    val translationOverride: StateFlow<Boolean?> = _translationOverride.asStateFlow()
+
+    val translationEnabled: StateFlow<Boolean> = combine(
+        translationSettings.preferences.map { it.enabled },
+        _translationOverride,
+    ) { global, override -> override ?: global }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Per-page translation state, keyed by server page number. */
@@ -268,6 +278,7 @@ class ReaderViewModel @Inject constructor(
         _translations.value = emptyMap()
         _translationVisible.value = emptySet()
         _regionColors.value = emptyMap()
+        _translationOverride.value = null // per-book override applies only to the book it was set on
         readingProgressNamespace = null
         val generation = ++loadGeneration
         // Local page indexes are per book; a sibling opened through the reader must not reuse them.
@@ -764,6 +775,15 @@ class ReaderViewModel @Inject constructor(
                 targetLanguage = target,
             ),
         )
+    }
+
+    /**
+     * Force-enable or force-disable translation for the CURRENT book only (iOS reader menu "Translate").
+     * The override is session-scoped and cleared on book change, so it never affects other books. Toggling
+     * drives translationEnabled, which the reader observes to start/stop auto-translation and the overlay.
+     */
+    fun setBookTranslationEnabled(enabled: Boolean) {
+        _translationOverride.value = enabled
     }
 
     /**
