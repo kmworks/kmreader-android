@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.ui.reader
 
+import android.content.Context
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.ViewModel
@@ -18,8 +19,15 @@ import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.mangatranslation.MangaTranslationService
+import com.kmworks.kmreader.core.mangatranslation.TranslationState
+import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
+import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
+import com.kmworks.kmreader.core.mangatranslation.model.PageTranslationKey
+import com.kmworks.kmreader.core.mangatranslation.model.modelSignature
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.network.instanceStorageKey
 import com.kmworks.kmreader.core.reading.OfflineProgressResolver
 import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.core.reading.ReadListReadingService
@@ -29,7 +37,13 @@ import com.kmworks.kmreader.core.settings.DivinaSettingsStore
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.PageDimensionFallback
 import com.kmworks.kmreader.data.ReaderPage
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.toBitmap
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -41,9 +55,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -108,6 +125,9 @@ class ReaderViewModel @Inject constructor(
     private val contentChangeBus: ContentChangeBus,
     /** Page extraction for On My Device books (archive entry / rasterized PDF page). */
     private val localPageProvider: com.kmworks.kmreader.core.local.content.LocalPageProvider,
+    private val mangaTranslationService: MangaTranslationService,
+    private val translationSettings: TranslationSettingsStore,
+    @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
     init {
@@ -123,6 +143,22 @@ class ReaderViewModel @Inject constructor(
     /** Solo-page set (server page numbers, persisted per book; mirrors the original soloPagesByBookId). */
     private val _soloPages = MutableStateFlow<Set<Int>>(emptySet())
     val soloPages: StateFlow<Set<Int>> = _soloPages.asStateFlow()
+
+    /** Whether manga translation is enabled for the active instance (settings gate for the reader control). */
+    val translationEnabled: StateFlow<Boolean> = translationSettings.preferences
+        .map { it.enabled }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Per-page translation state, keyed by server page number. */
+    private val _translations = MutableStateFlow<Map<Int, TranslationState>>(emptyMap())
+    val translations: StateFlow<Map<Int, TranslationState>> = _translations.asStateFlow()
+
+    /** Pages currently showing the translated overlay (tapped through after a successful translation). */
+    private val _translationVisible = MutableStateFlow<Set<Int>>(emptySet())
+    val translationVisible: StateFlow<Set<Int>> = _translationVisible.asStateFlow()
+
+    private val translationJobs = ConcurrentHashMap<Int, Job>()
+    private val translationImageLoader: ImageLoader by lazy { SingletonImageLoader.get(appContext) }
 
     private var loadedBookId: Int? = null
     /** Instance owning the open book's progress, captured before any reading report is queued. */
@@ -218,6 +254,11 @@ class ReaderViewModel @Inject constructor(
     ) {
         if (loadedBookId == book.id) return
         loadedBookId = book.id
+        // Translation state is keyed by page number; a different book must never show this one's boxes.
+        translationJobs.values.forEach { it.cancel() }
+        translationJobs.clear()
+        _translations.value = emptyMap()
+        _translationVisible.value = emptySet()
         readingProgressNamespace = null
         val generation = ++loadGeneration
         // Local page indexes are per book; a sibling opened through the reader must not reuse them.
@@ -688,6 +729,74 @@ class ReaderViewModel @Inject constructor(
      */
     fun pageShareUrl(pageNumber: Int): String? =
         _uiState.value.bookDtoId?.let { readerRepository.pageUrl(it, pageNumber) }
+
+    /** Build the cache key for a page: instance + book + page + model/provider signatures. */
+    private suspend fun translationKey(pageNumber: Int): PageTranslationKey? {
+        val dtoId = _uiState.value.bookDtoId ?: return null
+        val instanceKey = sessionManager.activeSession.value.instanceStorageKey()
+        return PageTranslationKey(
+            instanceKey = instanceKey,
+            bookId = dtoId,
+            pageNumber = pageNumber,
+            modelSignature = modelSignature(
+                detectorSha256 = BuiltInModels.detector.files.first().sha256,
+                recognizerSha256 = BuiltInModels.recognizer.files.first().sha256,
+            ),
+            providerSignature = translationSettings.providerSignature(),
+        )
+    }
+
+    /**
+     * Translate a page on demand, or toggle the overlay off if it is already showing the translation.
+     * Mirrors the iOS per-page translate button: a translated page toggles between original and
+     * translated; an untranslated page kicks off detect -> OCR -> translate and then shows the result.
+     */
+    fun togglePageTranslation(pageNumber: Int) {
+        if (pageNumber in _translationVisible.value) {
+            _translationVisible.update { it - pageNumber }
+            return
+        }
+        val existing = _translations.value[pageNumber]
+        if (existing is TranslationState.Ready) {
+            _translationVisible.update { it + pageNumber }
+            return
+        }
+        translatePage(pageNumber)
+    }
+
+    /** Kick off (or retry) translation for a page. Cancels any in-flight job for the same page. */
+    fun translatePage(pageNumber: Int) {
+        val dtoId = _uiState.value.bookDtoId ?: return
+        translationJobs[pageNumber]?.cancel()
+        translationJobs[pageNumber] = viewModelScope.launch {
+            val key = translationKey(pageNumber) ?: return@launch
+            _translations.update { it + (pageNumber to TranslationState.Loading) }
+            val url = pageImageUrl(pageNumber)
+            if (url == null) {
+                _translations.update { it + (pageNumber to TranslationState.Error("页面图像不可用")) }
+                return@launch
+            }
+            val state = mangaTranslationService.ensure(key) {
+                loadPageBitmap(url) ?: error("无法解码页面图像")
+            }
+            _translations.update { it + (pageNumber to state) }
+            if (state is TranslationState.Ready) {
+                _translationVisible.update { it + pageNumber }
+            }
+        }.also { job ->
+            job.invokeOnCompletion { translationJobs.remove(pageNumber) }
+        }
+    }
+
+    /** Decode a page image through Coil so server / download / local / PDF sources all share one path. */
+    private suspend fun loadPageBitmap(url: String): android.graphics.Bitmap? {
+        val request = ImageRequest.Builder(appContext)
+            .data(url)
+            .allowHardware(false) // the detector reads pixels; hardware bitmaps cannot be read back
+            .build()
+        val result = translationImageLoader.execute(request)
+        return runCatching { result.image?.toBitmap() }.getOrNull()
+    }
 
     /** Local file that already stands in for this page, in the same precedence as [pageImageUrl]. */
     private fun localPageFile(pageNumber: Int): java.io.File? =

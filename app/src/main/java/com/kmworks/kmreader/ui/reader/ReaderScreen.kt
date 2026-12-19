@@ -79,6 +79,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -1744,6 +1745,15 @@ fun ReaderScreen(
         }
     }
 
+    // Manga translation: provide the reader-scoped flows to every page cell; null when the feature is
+    // off so no overlay composes and no inference is ever triggered.
+    val translationEnabled by viewModel.translationEnabled.collectAsStateWithLifecycle()
+    val translationAccess = remember(viewModel) {
+        ReaderTranslationAccess(viewModel.translations, viewModel.translationVisible)
+    }
+    CompositionLocalProvider(
+        LocalReaderTranslation provides (if (translationEnabled) translationAccess else null),
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2329,7 +2339,22 @@ fun ReaderScreen(
                         .fillMaxWidth()
                         .padding(top = 8.dp),
                     horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // Manga translation control sits beside the page capsule (iOS places a translate
+                    // affordance in the reader chrome). Only present when the feature is enabled.
+                    val translationAccess = LocalReaderTranslation.current
+                    if (translationAccess != null) {
+                        val pageTranslations by translationAccess.translations.collectAsStateWithLifecycle()
+                        val translatedVisible by translationAccess.visible.collectAsStateWithLifecycle()
+                        TranslationControlButton(
+                            state = pageTranslations[page],
+                            showingTranslation = page in translatedVisible,
+                            contentColor = chromeContent,
+                            onClick = { viewModel.togglePageTranslation(page) },
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
                     PageJumpCapsule(
                         page = page,
                         pageCount = pageCount,
@@ -2363,6 +2388,7 @@ fun ReaderScreen(
                 }
             }
         }
+    }
     }
 
     if (showSettings) {
@@ -2923,6 +2949,12 @@ private fun PageImage(
                 modifier = Modifier
                     .align(badgeAlignment)
                     .padding(10.dp),
+            )
+            // Manga translation overlay sits above the page bitmap (and above the waifu2x badge),
+            // matching iOS where the overlay is a sibling of the page image inside the cell.
+            PageTranslationOverlay(
+                pageNumber = page.number,
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }
