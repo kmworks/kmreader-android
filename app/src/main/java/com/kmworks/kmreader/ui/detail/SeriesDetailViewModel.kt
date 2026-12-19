@@ -14,6 +14,7 @@ import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.ContentRowRefresher
 import com.kmworks.kmreader.core.data.ContentChangeKind
 import com.kmworks.kmreader.core.data.PatchOutcome
+import com.kmworks.kmreader.core.data.PagedFeed
 import com.kmworks.kmreader.core.data.SearchRepository
 import com.kmworks.kmreader.core.data.leafCondition
 import com.kmworks.kmreader.core.data.observeChanges
@@ -23,7 +24,6 @@ import com.kmworks.kmreader.core.data.ListRepository
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.data.hueFor
 import com.kmworks.kmreader.core.data.toListEntry
-import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.data.toUiSeries
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.ui.lists.ListSelection
@@ -68,8 +68,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -82,7 +80,17 @@ data class SeriesDetailUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val series: Series? = null,
+    /** Loaded display window, not the series' complete membership. */
     val books: List<Book>? = null,
+    /** Resolved over the whole filtered query, including books outside the loaded window. */
+    val continueBook: Book? = null,
+    val booksLoadingMore: Boolean = false,
+    val booksHasMore: Boolean = false,
+    /** Total matches in the current filtered query; drives Select All rather than the loaded row count. */
+    val booksTotal: Int? = null,
+    val booksAppendError: Boolean = false,
+    /** Whole-series download state, independent of which book pages are currently loaded. */
+    val seriesDownloaded: Boolean = false,
     val seriesThumbnail: String? = null,
     /** Membership collections (real data; mapped by Mappers.toListEntry, a tap is bubbled up via onOpenCollection). */
     val collections: List<ListEntry> = emptyList(),
@@ -170,6 +178,14 @@ class SeriesDetailViewModel @Inject constructor(
     private var contentId: Int? = null
     private var contentJob: Job? = null
     private var loadJob: Job? = null
+    private var continueJob: Job? = null
+    private var selectAllJob: Job? = null
+    private var downloadedJob: Job? = null
+    /** Bumped for every whole-window load so a late append cannot overwrite a newer query. */
+    private var generation = 0
+    private var displayedOptions: BrowseOptions? = null
+    /** Full filtered snapshot only when Select All needs members outside the display window. */
+    private var selectionBooks: List<Book>? = null
 
     /** [SystemClock.elapsedRealtime] of the last full read, used to skip a redundant settle re-read. */
     private var lastReloadAtMs = 0L
@@ -178,6 +194,23 @@ class SeriesDetailViewModel @Inject constructor(
     private var dtoId: String? = null
     private var komfSearchJob: Job? = null
     private var trackerLinksJob: Job? = null
+
+    /** The same paged source backs the first load, infinite scroll and same-query content refreshes. */
+    private val booksFeed = PagedFeed(
+        pageSize = SERIES_BOOK_PAGE_SIZE,
+        identity = { book: Book -> book.id },
+        fetch = { page, size ->
+            dtoId?.let { seriesDtoId ->
+                searchRepository.browseBooksPage(
+                    libraryIds = null,
+                    options = _bookBrowseOptions.value,
+                    page = page,
+                    size = size,
+                    extraConditions = listOf(leafCondition("seriesId", "is", seriesDtoId)),
+                )
+            }
+        },
+    )
 
     init {
         // The admin role gates the series/book card menus and the komf entries; follow the active session so a
@@ -207,21 +240,31 @@ class SeriesDetailViewModel @Inject constructor(
                 if (capabilities.trackerSupported && !wasTrackerSupported) refreshTrackerLinks()
             }
         }
+        viewModelScope.launch {
+            downloadRepository.downloadedIndex.collect {
+                updateSeriesDownloaded()
+            }
+        }
     }
 
     fun load(stableId: Int) {
         if (loadedId == stableId) return
         loadedId = stableId
-        val clients = sessionManager.clients.value
+        val gen = ++generation
         val session = sessionManager.activeSession.value
         val signedIn = session.isSignedIn
         val isLocal = session is ActiveSession.Local
         val dtoId = detailRepository.seriesDtoId(stableId)
         this.dtoId = dtoId
+        val sameContent = contentId == stableId && displayedOptions == _bookBrowseOptions.value
+        val currentBooks = if (sameContent) _uiState.value.books.orEmpty() else emptyList()
+        val keepPages = if (sameContent) booksFeed.page else 0
+        if (!sameContent) selectionBooks = null
         // When the entry changes, clear the previous entry's content and its satellite state so stale data
         // does not flash during loading; a forced refresh of the same entry (re-entered after reloadDetail
         // cleared loadedId) keeps the content and refreshes silently.
         loadJob?.cancel()
+        continueJob?.cancel()
         if (contentId != stableId) {
             _uiState.value = SeriesDetailUiState(hasSession = signedIn, isLocal = isLocal)
             _readLists.value = null
@@ -241,7 +284,15 @@ class SeriesDetailViewModel @Inject constructor(
             return
         }
         _uiState.update {
-            it.copy(hasSession = true, isLocal = isLocal, loading = true, error = null)
+            it.copy(
+                hasSession = true,
+                isLocal = isLocal,
+                loading = true,
+                error = null,
+                booksLoadingMore = false,
+                booksAppendError = false,
+                continueBook = it.continueBook.takeIf { sameContent },
+            )
         }
         loadJob = viewModelScope.launch {
             lastReloadAtMs = SystemClock.elapsedRealtime()
@@ -249,12 +300,7 @@ class SeriesDetailViewModel @Inject constructor(
                 val (seriesDto, bookItems) = coroutineScope {
                     val s = async { detailRepository.seriesDetail(dtoId) }
                     val b = async {
-                        searchRepository.browseBooksPage(
-                            libraryIds = null,
-                            options = _bookBrowseOptions.value,
-                            extraConditions = listOf(leafCondition("seriesId", "is", dtoId)),
-                            unpaged = true,
-                        )
+                        booksFeed.reload(currentBooks, keepPages, newQuery = !sameContent)
                     }
                     s.await() to b.await()
                 }
@@ -264,15 +310,32 @@ class SeriesDetailViewModel @Inject constructor(
                 val isAdmin = sessionManager.activeSession.value is ActiveSession.Komga &&
                     configStore.config.first()?.isAdmin == true
                 val komfAvailable = serverProfileStore.hasFeature(ServerFeature.Komf) && isAdmin
+                if (gen != generation) return@launch
+                // The reading target belongs to the whole filtered query, not just the first loaded page.
+                val resolvedContinue = try {
+                    resolveContinueBook(dtoId, _bookBrowseOptions.value)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                val continueTarget = resolvedContinue ?: continueReadingBook(bookItems)
                 // Membership collections: failures yield an empty list and never block the detail body
                 val memberships = detailRepository.seriesCollections(dtoId)
                     .map { it.toListEntry() }
-                val books = bookItems?.items.orEmpty()
+                if (gen != generation) return@launch
+                val books = bookItems
+                mergeSelectionRows(books)
                 _uiState.update {
                     it.copy(
                         loading = false,
                         series = seriesDto?.toUiSeries(),
                         books = books,
+                        continueBook = continueTarget,
+                        booksLoadingMore = false,
+                        booksHasMore = booksFeed.hasMore,
+                        booksTotal = pagedBookTotal(books.size),
+                        booksAppendError = false,
                         seriesThumbnail = detailRepository.seriesThumbnailUrl(dtoId),
                         collections = memberships,
                         komfAvailable = komfAvailable,
@@ -321,6 +384,8 @@ class SeriesDetailViewModel @Inject constructor(
                     )
                 }
                 contentId = stableId
+                displayedOptions = _bookBrowseOptions.value
+                updateSeriesDownloaded()
                 refreshDownloaded()
                 autoDownloadUnreadIfEnabled()
                 refreshTrackerLinks()
@@ -328,11 +393,103 @@ class SeriesDetailViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (gen != generation) return@launch
                 _uiState.update {
                     it.copy(loading = false, error = e.message ?: context.getString(R.string.common_load_failed))
                 }
             }
         }
+    }
+
+    /** Appends the next page of the same series/filter/sort query. */
+    fun loadMoreBooks() {
+        val state = _uiState.value
+        if (dtoId == null || state.loading || state.booksLoadingMore || !state.booksHasMore) return
+        val gen = generation
+        val current = state.books.orEmpty()
+        _uiState.update { it.copy(booksLoadingMore = true, booksAppendError = false) }
+        viewModelScope.launch {
+            try {
+                val books = booksFeed.append(current)
+                if (gen != generation) return@launch
+                mergeSelectionRows(books)
+                _uiState.update {
+                    // A whole-window reload owns the rows if it started while this append was in flight.
+                    if (it.loading) {
+                        it.copy(booksLoadingMore = false)
+                    } else {
+                        it.copy(
+                            books = books,
+                            booksLoadingMore = false,
+                            booksHasMore = booksFeed.hasMore,
+                            booksTotal = pagedBookTotal(books.size),
+                        )
+                    }
+                }
+                refreshDownloaded()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (gen != generation) return@launch
+                _uiState.update { it.copy(booksLoadingMore = false, booksAppendError = true) }
+            }
+        }
+    }
+
+    /** Resolves iOS SeriesContinueReadingResolver's priority without loading the whole series. */
+    private suspend fun resolveContinueBook(seriesDtoId: String, options: BrowseOptions): Book? {
+        for (status in listOf("IN_PROGRESS", "UNREAD")) {
+            val result = searchRepository.browseBooksPage(
+                libraryIds = null,
+                options = options,
+                page = 0,
+                size = 1,
+                extraConditions = listOf(
+                    leafCondition("seriesId", "is", seriesDtoId),
+                    leafCondition("readStatus", "is", status),
+                ),
+            )
+            result?.items?.firstOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    private fun refreshContinueBook() {
+        val seriesDtoId = dtoId ?: return
+        val options = _bookBrowseOptions.value
+        val gen = generation
+        continueJob?.cancel()
+        continueJob = viewModelScope.launch {
+            val resolved = try {
+                resolveContinueBook(seriesDtoId, options)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the last known target on a transient failure; an empty high-priority result and a
+                // failed request are not equivalent when the target is beyond the loaded window.
+                return@launch
+            }
+            val target = resolved ?: continueReadingBook(_uiState.value.books.orEmpty())
+            if (gen != generation || dtoId != seriesDtoId) return@launch
+            _uiState.update { it.copy(continueBook = target) }
+        }
+    }
+
+    private fun pagedBookTotal(loaded: Int): Int? =
+        (booksFeed.total ?: loaded.toLong().takeUnless { booksFeed.hasMore })
+            ?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
+
+    private fun mergeSelectionRows(loaded: List<Book>) {
+        val rows = loaded.associateBy { it.id }
+        selectionBooks = selectionBooks?.map { rows[it.id] ?: it }
+    }
+
+    private fun updateSeriesDownloaded() {
+        val seriesDtoId = dtoId
+        val total = _uiState.value.series?.bookCount ?: 0
+        val downloaded = seriesDtoId?.let { downloadRepository.downloadedIndex.value.series[it]?.downloaded } ?: 0
+        val complete = total > 0 && downloaded >= total
+        _uiState.update { it.copy(seriesDownloaded = complete) }
     }
 
     /** Applies every book condition to the server query instead of merely changing the chip row. */
@@ -370,6 +527,7 @@ class SeriesDetailViewModel @Inject constructor(
                 actionRepository.markSeriesUnread(dtoId)
             }
             if (ok) {
+                selectionBooks = selectionBooks?.map { it.copy(progress = if (read) 1f else null) }
                 _uiState.update { state ->
                     val series = state.series
                     state.copy(
@@ -384,6 +542,7 @@ class SeriesDetailViewModel @Inject constructor(
                         books = state.books?.map { b -> b.copy(progress = if (read) 1f else null) },
                     )
                 }
+                refreshContinueBook()
             }
         }
         return true
@@ -442,6 +601,58 @@ class SeriesDetailViewModel @Inject constructor(
     }
 
     /**
+     * Select All covers the whole filtered query. The full snapshot is fetched only for this explicit action;
+     * ordinary scrolling and batch actions on hand-picked visible rows never pay for it.
+     */
+    fun selectAllBooks(onComplete: (Set<Int>?) -> Unit): Boolean {
+        val seriesDtoId = dtoId ?: return false
+        if (!_uiState.value.hasSession) return false
+        if (!_uiState.value.booksHasMore) {
+            val books = _uiState.value.books.orEmpty()
+            selectionBooks = books
+            _uiState.update { it.copy(booksTotal = books.size) }
+            onComplete(books.mapTo(mutableSetOf()) { it.id })
+            return true
+        }
+        val gen = generation
+        val options = _bookBrowseOptions.value
+        selectAllJob?.cancel()
+        selectAllJob = viewModelScope.launch {
+            val result = try {
+                searchRepository.browseBooksPage(
+                    libraryIds = null,
+                    options = options,
+                    extraConditions = listOf(leafCondition("seriesId", "is", seriesDtoId)),
+                    unpaged = true,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (gen != generation || dtoId != seriesDtoId || options != _bookBrowseOptions.value) {
+                onComplete(null)
+                return@launch
+            }
+            val books = result?.items
+            if (books == null) {
+                onComplete(null)
+            } else {
+                selectionBooks = books
+                _uiState.update { it.copy(booksTotal = books.size) }
+                onComplete(books.mapTo(mutableSetOf()) { it.id })
+            }
+        }
+        return true
+    }
+
+    private fun selectionSource(): List<Book> = selectionBooks ?: _uiState.value.books.orEmpty()
+
+    /** Selected stable ids in full query/display order, including members outside the loaded window. */
+    fun selectedBookStableIds(stableIds: Set<Int>): List<Int> =
+        selectionSource().filter { it.id in stableIds }.map { it.id }
+
+    /**
      * Batch-marks books in display order. The completion receives only failed stable ids, allowing
      * selection mode to stay open for a retry without repeating writes that already succeeded.
      */
@@ -450,7 +661,7 @@ class SeriesDetailViewModel @Inject constructor(
         read: Boolean,
         onComplete: (Set<Int>) -> Unit = {},
     ): Boolean {
-        val pairs = _uiState.value.books.orEmpty()
+        val pairs = selectionSource()
             .filter { it.id in stableIds }
             .mapNotNull { book -> detailRepository.bookDtoId(book.id)?.let { book to it } }
         if (pairs.isEmpty()) return false
@@ -472,7 +683,7 @@ class SeriesDetailViewModel @Inject constructor(
     }
 
     /** Selected DTO ids in the same book order used by list creation and sequential batch writes. */
-    fun selectedBookDtoIds(stableIds: Set<Int>): List<String> = _uiState.value.books.orEmpty()
+    fun selectedBookDtoIds(stableIds: Set<Int>): List<String> = selectionSource()
         .filter { it.id in stableIds }
         .mapNotNull { detailRepository.bookDtoId(it.id) }
 
@@ -492,7 +703,7 @@ class SeriesDetailViewModel @Inject constructor(
         onComplete: (Set<Int>) -> Unit,
     ): Boolean {
         if (!_uiState.value.isAdmin) return false
-        val pairs = _uiState.value.books.orEmpty()
+        val pairs = selectionSource()
             .filter { it.id in stableIds }
             .mapNotNull { book -> detailRepository.bookDtoId(book.id)?.let { book to it } }
         if (pairs.isEmpty()) return false
@@ -514,7 +725,8 @@ class SeriesDetailViewModel @Inject constructor(
     /** Batch-downloads the selected books; false means there is no real downloadable book. */
     fun downloadBooks(stableIds: Set<Int>): Boolean {
         if (sessionManager.clients.value == null) return false
-        val books = _uiState.value.books.orEmpty().filter { it.id in stableIds }
+        val books = selectionSource().filter { it.id in stableIds }
+        val seriesBookCount = _uiState.value.series?.bookCount ?: books.size
         var enqueued = false
         books.forEach { book ->
             val dtoId = detailRepository.bookDtoId(book.id) ?: return@forEach
@@ -525,7 +737,7 @@ class SeriesDetailViewModel @Inject constructor(
                 mediaType = book.mediaType,
                 epubDivinaCompatible = book.epubDivinaCompatible,
                 seriesDtoId = book.seriesDtoId,
-                seriesBookCount = books.size,
+                seriesBookCount = seriesBookCount,
             )
             enqueued = true
         }
@@ -542,7 +754,7 @@ class SeriesDetailViewModel @Inject constructor(
         if (!_uiState.value.isAdmin) return false
         val readListDtoId = detailRepository.readListDtoId(entry.id) ?: return false
         // Keep display/series order rather than Set iteration order when appending list members.
-        val bookDtoIds = _uiState.value.books.orEmpty()
+        val bookDtoIds = selectionSource()
             .filter { it.id in stableIds }
             .mapNotNull { detailRepository.bookDtoId(it.id) }
         if (bookDtoIds.isEmpty() || bookDtoIds.size != stableIds.size) return false
@@ -573,7 +785,7 @@ class SeriesDetailViewModel @Inject constructor(
             onComplete(stableIds)
             return
         }
-        val pairs = _uiState.value.books.orEmpty()
+        val pairs = selectionSource()
             .filter { it.id in stableIds }
             .mapNotNull { book -> detailRepository.bookDtoId(book.id)?.let { book to it } }
         if (pairs.isEmpty()) {
@@ -594,8 +806,12 @@ class SeriesDetailViewModel @Inject constructor(
             val succeededDtoIds = outcome.succeeded.toSet()
             val removedIds = pairs.filter { it.second in succeededDtoIds }.map { it.first.id }.toSet()
             if (removedIds.isNotEmpty()) {
+                selectionBooks = selectionBooks?.filterNot { it.id in removedIds }
                 _uiState.update { state ->
-                    state.copy(books = state.books?.filterNot { it.id in removedIds })
+                    state.copy(
+                        books = state.books?.filterNot { it.id in removedIds },
+                        booksTotal = state.booksTotal?.let { (it - removedIds.size).coerceAtLeast(0) },
+                    )
                 }
                 refreshDownloaded()
             }
@@ -609,50 +825,69 @@ class SeriesDetailViewModel @Inject constructor(
         pairs: List<Pair<Book, String>>,
         failedDtoIds: Set<String>,
     ): Set<Int> {
-        val visibleIds = _uiState.value.books.orEmpty().map { it.id }.toSet()
-        val retryInput = selectedIds.filter { it in visibleIds }.toSet()
+        val currentIds = selectionSource().map { it.id }.toSet()
+        val retryInput = selectedIds.filter { it in currentIds }.toSet()
         val mappedIds = pairs.map { it.first.id }.toSet()
-        val failedStableIds = pairs.filter { it.second in failedDtoIds && it.first.id in visibleIds }
+        val failedStableIds = pairs.filter { it.second in failedDtoIds && it.first.id in currentIds }
             .map { it.first.id }
         return (retryInput - mappedIds) + failedStableIds
     }
 
-    /** Downloads every book of the series; false means no session / no DTO mapping (demo data). */
+    /** Downloads every book of the series; the full membership is resolved only for this explicit action. */
     fun downloadSeries(): Boolean {
+        val seriesDtoId = dtoId ?: return false
         if (sessionManager.clients.value == null) return false
-        val books = _uiState.value.books ?: return false
-        var enqueued = false
-        books.forEach { book ->
-            val dtoId = detailRepository.bookDtoId(book.id) ?: return@forEach
-            downloadRepository.enqueueBook(
-                dtoId,
-                book.title,
-                book.pageCount,
-                mediaType = book.mediaType,
-                epubDivinaCompatible = book.epubDivinaCompatible,
-                seriesDtoId = book.seriesDtoId,
-                seriesBookCount = books.size,
-            )
-            enqueued = true
+        viewModelScope.launch {
+            val books = try {
+                detailRepository.seriesBooks(seriesDtoId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (dtoId != seriesDtoId) return@launch
+            books.forEach { book ->
+                downloadRepository.enqueueBook(
+                    book.id,
+                    book.metadata.title.ifBlank { book.name },
+                    book.media.pagesCount,
+                    mediaType = book.media.mediaType,
+                    epubDivinaCompatible = book.media.epubDivinaCompatible,
+                    seriesDtoId = seriesDtoId,
+                    seriesBookCount = books.size,
+                )
+            }
+            refreshDownloaded()
         }
-        return enqueued
+        return true
     }
 
-    /** Refreshes each book's local downloaded state (file scan). */
-    /** Auto-download unread: once the policy is on, opening the series detail queues unread books that are not downloaded yet. */
+    /** Auto-download unread covers the complete series, including books beyond the loaded display window. */
     private suspend fun autoDownloadUnreadIfEnabled() {
+        if (_uiState.value.isLocal || sessionManager.clients.value == null) return
         if (!downloadRepository.autoDownloadUnread.first()) return
-        _uiState.value.books.orEmpty().filter { (it.progress ?: 0f) < 1f }.forEach { book ->
+        val seriesDtoId = dtoId ?: return
+        val unread = searchRepository.browseBooksPage(
+            libraryIds = null,
+            options = defaultBrowseOptions(BrowseContentType.Books),
+            extraConditions = listOf(
+                leafCondition("seriesId", "is", seriesDtoId),
+                leafCondition("readStatus", "isNot", "READ"),
+            ),
+            unpaged = true,
+        ) ?: return
+        val seriesBookCount = _uiState.value.series?.bookCount ?: 0
+        unread.items.forEach { book ->
             val bookDtoId = detailRepository.bookDtoId(book.id) ?: return@forEach
-            if (_downloaded.value[book.id] != true) {
+            if (!downloadRepository.isBookDownloaded(bookDtoId)) {
                 downloadRepository.enqueueBook(
                     bookDtoId,
                     book.title,
                     book.pageCount,
                     mediaType = book.mediaType,
                     epubDivinaCompatible = book.epubDivinaCompatible,
-                    seriesDtoId = book.seriesDtoId,
-                    seriesBookCount = _uiState.value.books?.size,
+                    seriesDtoId = seriesDtoId,
+                    seriesBookCount = seriesBookCount,
                 )
             }
         }
@@ -660,11 +895,15 @@ class SeriesDetailViewModel @Inject constructor(
 
     fun refreshDownloaded() {
         val books = _uiState.value.books ?: return
-        viewModelScope.launch {
+        val ids = books.map { it.id }
+        downloadedJob?.cancel()
+        downloadedJob = viewModelScope.launch {
             val map = books.mapNotNull { book ->
                 val dtoId = detailRepository.bookDtoId(book.id) ?: return@mapNotNull null
                 book.id to downloadRepository.isBookDownloaded(dtoId)
             }.toMap()
+            // An older, smaller page must not overwrite the map after a newer page has landed.
+            if (ids != _uiState.value.books.orEmpty().map { it.id }) return@launch
             _downloaded.value = map
         }
     }
@@ -852,15 +1091,40 @@ class SeriesDetailViewModel @Inject constructor(
         }
     }
 
-    /** Reloads only the book list (the detail body is unchanged). Covers are resolved through the stableId registry. */
+    /** Re-reads the current filtered window; never replaces it with an unpaged, default-sorted series query. */
     private fun reloadBooks() {
-        val dtoId = dtoId ?: return
+        if (dtoId == null) return
+        val gen = ++generation
+        val current = _uiState.value.books.orEmpty()
+        val keepPages = booksFeed.page
         lastReloadAtMs = SystemClock.elapsedRealtime()
-        viewModelScope.launch {
-            val bookDtos = detailRepository.seriesBooks(dtoId)
-            val books = bookDtos.map { it.toUiBook() }
-            _uiState.update { it.copy(books = books) }
-            refreshDownloaded()
+        loadJob?.cancel()
+        _uiState.update {
+            it.copy(loading = true, booksLoadingMore = false, booksAppendError = false, error = null)
+        }
+        loadJob = viewModelScope.launch {
+            try {
+                val books = booksFeed.reload(current, keepPages)
+                if (gen != generation) return@launch
+                mergeSelectionRows(books)
+                _uiState.update {
+                    it.copy(
+                        loading = false,
+                        books = books,
+                        booksHasMore = booksFeed.hasMore,
+                        booksTotal = pagedBookTotal(books.size),
+                    )
+                }
+                refreshDownloaded()
+                refreshContinueBook()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (gen != generation) return@launch
+                _uiState.update {
+                    it.copy(loading = false, error = e.message ?: context.getString(R.string.common_load_failed))
+                }
+            }
         }
     }
 
@@ -894,20 +1158,29 @@ class SeriesDetailViewModel @Inject constructor(
         }
     }
 
-    /** Fetch the touched rows these pages show and swap them in; ids nothing here displays cost nothing. */
+    /** Fetch touched rows by DTO id so a relevant change is still seen when its row is beyond the loaded window. */
     private suspend fun applyTouched(change: ContentChange) {
-        val ids = detailRepository.stableIdsOf(change)
-        if (ids.isEmpty() || !touchesThisPage(change, ids)) return
         when (change) {
             is ContentChange.Books -> {
+                val currentLibrary = _uiState.value.libraryId
+                if (change.libraryId != null && currentLibrary != null && change.libraryId != currentLibrary) return
                 val rows = contentRowRefresher.books(change.dtoIds)
                 if (rows.isEmpty()) return
+                val shown = _uiState.value.books.orEmpty().map { it.id }.toSet()
+                val visibleRows = rows.filterKeys { it in shown }
+                val affectsSeries = visibleRows.isNotEmpty() || rows.values.any { it.seriesDtoId == dtoId }
+                if (!affectsSeries) return
+                selectionBooks = selectionBooks?.map { rows[it.id] ?: it }
                 _uiState.update { st -> st.copy(books = st.books?.map { row -> rows[row.id] ?: row }) }
                 reloadHeader()
                 refreshTrackerLinks()
+                if (visibleRows.isEmpty()) reloadBooks() else refreshContinueBook()
             }
 
-            is ContentChange.Series -> reloadHeader()
+            is ContentChange.Series -> {
+                val ids = detailRepository.stableIdsOf(change)
+                if (ids.isNotEmpty() && touchesThisPage(change, ids)) reloadHeader()
+            }
 
             else -> Unit
         }
@@ -915,6 +1188,12 @@ class SeriesDetailViewModel @Inject constructor(
 
     private fun patchContentChange(change: ContentChange): PatchOutcome {
         val ids = detailRepository.stableIdsOf(change)
+        val currentLibrary = _uiState.value.libraryId
+        if (change is ContentChange.Books && change.libraryId != null && currentLibrary != null &&
+            change.libraryId != currentLibrary
+        ) {
+            return PatchOutcome.Patched
+        }
         return when (change.kind) {
             // Ids without values: the reload path fetches these rows and patches them.
             ContentChangeKind.Touched -> PatchOutcome.Declined
@@ -942,7 +1221,15 @@ class SeriesDetailViewModel @Inject constructor(
                 val ownDeletion = change is ContentChange.Series &&
                     change.kind == ContentChangeKind.Deleted &&
                     touches
-                if (!touches || ownDeletion) PatchOutcome.Patched else PatchOutcome.Declined
+                // A paged-out book can still affect membership, filtering or sort order. A library-scoped
+                // book change therefore re-reads the window even when none of its ids is currently visible.
+                val possibleBookChange = change is ContentChange.Books &&
+                    (change.libraryId == null || change.libraryId == currentLibrary)
+                if ((!touches && !possibleBookChange) || ownDeletion) {
+                    PatchOutcome.Patched
+                } else {
+                    PatchOutcome.Declined
+                }
             }
         }
     }
@@ -955,6 +1242,7 @@ class SeriesDetailViewModel @Inject constructor(
      * have just landed, which already read the post-write aggregates.
      */
     private fun settleHeader() {
+        refreshContinueBook()
         if (SystemClock.elapsedRealtime() - lastReloadAtMs < SETTLE_SUPPRESS_MILLIS) return
         reloadHeader()
     }
@@ -964,15 +1252,18 @@ class SeriesDetailViewModel @Inject constructor(
         val seriesDtoId = dtoId ?: return
         viewModelScope.launch {
             val dto = runCatching { detailRepository.seriesDetail(seriesDtoId) }.getOrNull() ?: return@launch
+            if (dtoId != seriesDtoId) return@launch
             lastReloadAtMs = SystemClock.elapsedRealtime()
             _uiState.update { it.copy(series = dto.toUiSeries()) }
+            // A membership change can alter bookCount without changing the download index itself.
+            updateSeriesDownloaded()
         }
     }
 
     private fun touchesThisPage(change: ContentChange, ids: Set<Int>): Boolean = when (change) {
         is ContentChange.Series -> _uiState.value.series?.id?.let { it in ids } == true
         is ContentChange.Books -> {
-            val shown = _uiState.value.books.orEmpty().map { it.id }
+            val shown = (_uiState.value.books.orEmpty() + selectionBooks.orEmpty()).map { it.id }
             ids.any { it in shown }
         }
         else -> false
@@ -982,6 +1273,7 @@ class SeriesDetailViewModel @Inject constructor(
     private fun patchSeriesRead(ids: Set<Int>, read: Boolean): PatchOutcome {
         val series = _uiState.value.series
         if (series?.id?.let { it in ids } != true) return PatchOutcome.Patched
+        selectionBooks = selectionBooks?.map { it.copy(progress = if (read) 1f else null) }
         _uiState.update {
             it.copy(
                 series = series.copy(
@@ -992,25 +1284,35 @@ class SeriesDetailViewModel @Inject constructor(
                 books = it.books?.map { book -> book.copy(progress = if (read) 1f else null) },
             )
         }
+        refreshContinueBook()
         return PatchOutcome.Patched
     }
 
     private fun patchBooksRead(ids: Set<Int>, read: Boolean): PatchOutcome {
-        if (_uiState.value.books?.any { it.id in ids } != true) return PatchOutcome.Patched
-        _uiState.update {
-            it.copy(books = it.books?.map { book ->
-                if (book.id in ids) book.copy(progress = if (read) 1f else null) else book
-            })
+        selectionBooks = selectionBooks?.map { book ->
+            if (book.id in ids) book.copy(progress = if (read) 1f else null) else book
         }
+        if (_uiState.value.books?.any { it.id in ids } == true) {
+            _uiState.update {
+                it.copy(books = it.books?.map { book ->
+                    if (book.id in ids) book.copy(progress = if (read) 1f else null) else book
+                })
+            }
+        }
+        // An unloaded row can still be the next reading target and still changes the series aggregates.
         return PatchOutcome.PendingSettle
     }
 
     private fun patchBooksProgress(ids: Set<Int>, progress: Float): PatchOutcome {
-        if (_uiState.value.books?.any { it.id in ids } != true) return PatchOutcome.Patched
-        _uiState.update {
-            it.copy(books = it.books?.map { book ->
-                if (book.id in ids) book.copy(progress = progress) else book
-            })
+        selectionBooks = selectionBooks?.map { book ->
+            if (book.id in ids) book.copy(progress = progress) else book
+        }
+        if (_uiState.value.books?.any { it.id in ids } == true) {
+            _uiState.update {
+                it.copy(books = it.books?.map { book ->
+                    if (book.id in ids) book.copy(progress = progress) else book
+                })
+            }
         }
         return PatchOutcome.PendingSettle
     }
@@ -1097,6 +1399,13 @@ class SeriesDetailViewModel @Inject constructor(
  * debounce, and a full load may have just landed, which already read the post-write aggregates.
  */
 private const val SETTLE_SUPPRESS_MILLIS = 3_000L
+private const val SERIES_BOOK_PAGE_SIZE = 50
+
+/** Shared fallback for offline/query failures and for series whose books are all read. */
+internal fun continueReadingBook(books: List<Book>): Book? =
+    books.firstOrNull { it.progress != null && it.progress < 1f }
+        ?: books.firstOrNull { it.progress == null }
+        ?: books.firstOrNull()
 
 /** Capability flags the session/profile combine of [SeriesDetailViewModel] pushes into the UI state. */
 private data class DetailCapabilities(

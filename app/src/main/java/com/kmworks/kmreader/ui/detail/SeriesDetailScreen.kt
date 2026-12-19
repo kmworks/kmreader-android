@@ -30,6 +30,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -121,6 +124,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -129,7 +133,6 @@ import com.kmworks.kmreader.ui.components.GlassActionButton
 import com.kmworks.kmreader.ui.components.GlassTopBar
 import com.kmworks.kmreader.ui.components.glassPageContentWindowInsets
 import com.kmworks.kmreader.ui.components.glassTopBarTopPadding
-import com.kmworks.kmreader.ui.components.hasScrolled
 import com.kmworks.kmreader.ui.components.glassBackdropSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -251,10 +254,8 @@ fun SeriesDetailScreen(
     } else {
         rawBooks
     }
-    // reading target: first in-progress, else first unread, else first book (mirrors SeriesContinueReadingResolver)
-    val continueBook = books.firstOrNull { it.progress != null && it.progress < 1f }
-        ?: books.firstOrNull { it.progress == null }
-        ?: books.firstOrNull()
+    // Real sessions resolve the target across the whole filtered query; demo rows keep the local fallback.
+    val continueBook = if (state.hasSession) state.continueBook else continueReadingBook(books)
     // Mirrors seriesDetailLayout: list / medium grid / large grid, persisted per page;
     // large grid on tablets, the normal grid on phones
     val (booksLayout, setBooksLayout) = rememberPersistentBrowseLayout(
@@ -268,10 +269,7 @@ fun SeriesDetailScreen(
     // Selection state: null = selection mode off; once on, tapping a book toggles it
     // (mirrors BooksListViewForSeries selection mode)
     var selectedIds by remember { mutableStateOf<Set<Int>?>(null) }
-    LaunchedEffect(books) {
-        val visibleIds = books.map { it.id }.toSet()
-        selectedIds = selectedIds?.let { it.intersect(visibleIds) }
-    }
+    var selectingAll by remember { mutableStateOf(false) }
     var showOptionsSheet by remember { mutableStateOf(false) }
     var showEditSheet by remember { mutableStateOf(false) }
     var showKomfSheet by remember { mutableStateOf(false) }
@@ -304,6 +302,7 @@ fun SeriesDetailScreen(
     val addToReadListLabel = stringResource(R.string.book_add_to_readlist)
     val editMetadataLabel = stringResource(R.string.menu_edit_metadata)
     val batchBooksLoadFailedMessage = stringResource(R.string.batch_books_load_failed)
+    val loadFailedMsg = stringResource(R.string.common_load_failed)
     val shareFailedMsg = stringResource(R.string.detail_share_failed)
     val analyzeFailedMsg = stringResource(R.string.detail_analyze_failed)
     val refreshFailedMsg = stringResource(R.string.detail_refresh_failed)
@@ -312,10 +311,7 @@ fun SeriesDetailScreen(
     // Download state: real file scan result (stableId -> complete) + demo local feedback
     val downloadedMap by viewModel.downloaded.collectAsState()
     var demoDownloaded by remember { mutableStateOf(false) }
-    val seriesDownloaded = (
-        books.isNotEmpty() && downloadedMap.isNotEmpty() &&
-            books.all { downloadedMap[it.id] == true }
-        ) || demoDownloaded
+    val seriesDownloaded = state.seriesDownloaded || demoDownloaded
     val onDownloadSeries = {
         if (viewModel.downloadSeries()) {
             // Already queued; once finished, downloadedMap is refreshed by the file scan
@@ -326,7 +322,10 @@ fun SeriesDetailScreen(
 
     // In-page snackbar (shared by komf jobs and multi-select failure notices)
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(series.id) { selectedIds = null }
+    LaunchedEffect(series.id, browseOptions) {
+        selectedIds = null
+        selectingAll = false
+    }
     LaunchedEffect(offline) {
         if (offline && !bookBatchState.isRunning) selectedIds = null
     }
@@ -346,8 +345,28 @@ fun SeriesDetailScreen(
             ?: setOf(book.id)
     }
 
-    val toggleSelectAll: () -> Unit = {
-        selectedIds = if (selectedIds?.size == books.size) emptySet() else books.map { it.id }.toSet()
+    val toggleSelectAll: () -> Unit = toggleSelectAll@{
+        if (selectingAll) return@toggleSelectAll
+        val total = state.booksTotal ?: books.size
+        if (selectedIds?.size == total) {
+            selectedIds = emptySet()
+            return@toggleSelectAll
+        }
+        val query = browseOptions
+        selectingAll = true
+        val started = viewModel.selectAllBooks { ids ->
+            selectingAll = false
+            if (selectedIds == null || browseOptions != query) return@selectAllBooks
+            if (ids == null) {
+                scope.launch { snackbarHostState.showSnackbar(loadFailedMsg) }
+            } else {
+                selectedIds = ids
+            }
+        }
+        if (!started) {
+            selectingAll = false
+            scope.launch { snackbarHostState.showSnackbar(loadFailedMsg) }
+        }
     }
 
     // The action name only arrives with the event, so the template is formatted at event time;
@@ -420,8 +439,12 @@ fun SeriesDetailScreen(
     // scrolls underneath it and whatever passes under the row is frosted (same as the tab roots).
     val barHazeState = rememberHazeState()
     val railScrollState = rememberScrollState()
-    val narrowScrollState = rememberScrollState()
+    val narrowBooksListState = rememberLazyListState()
     val booksListState = rememberLazyListState()
+    LaunchedEffect(browseOptions) {
+        narrowBooksListState.scrollToItem(0)
+        booksListState.scrollToItem(0)
+    }
 
     // Floating read capsule (narrow layout only): it takes over from the inline continue-reading
     // capsule once that one has scrolled behind the frosted bar, so the page never shows two reading
@@ -449,7 +472,7 @@ fun SeriesDetailScreen(
             if (selection != null) {
                 BatchSelectionToolbar(
                     selectedCount = selection.size,
-                    totalCount = books.size,
+                    totalCount = state.booksTotal ?: books.size,
                     operationState = bookBatchState,
                     addToListLabel = stringResource(R.string.menu_add_to_read_list),
                     onSelectAll = toggleSelectAll,
@@ -782,17 +805,19 @@ fun SeriesDetailScreen(
                                 onEnterSelection = { selectedIds = emptySet() },
                             )
                         }
-                        item(key = "books") {
-                            BooksSection(
-                                books = books,
-                                loading = state.loading,
-                                layout = booksLayout,
-                                onReadBook = onRead,
-                                onBookLongClick = { menuBook = it },
-                                selection = selectedIds,
-                                onToggleSelect = toggleSelect,
-                            )
-                        }
+                        seriesBookItems(
+                            books = books,
+                            loading = state.loading,
+                            layout = booksLayout,
+                            columns = bookGridColumns(this@BoxWithConstraints.maxWidth - railWidth, booksLayout),
+                            loadingMore = state.booksLoadingMore,
+                            appendError = state.booksAppendError,
+                            onLoadMore = viewModel::loadMoreBooks,
+                            onReadBook = onRead,
+                            onBookLongClick = { menuBook = it },
+                            selection = selectedIds,
+                            onToggleSelect = toggleSelect,
+                        )
                     }
                 }
             } else {
@@ -800,99 +825,118 @@ fun SeriesDetailScreen(
                 // portrait); only the metadata block under the summary — notable entities / genres / tags /
                 // links / collections — starts at the content edge so it lines up with the book list below
                 // instead of floating in the middle of the page.
-                Column(
+                LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .glassBackdropSource(barHazeState)
-                        .verticalScroll(narrowScrollState)
-                        .padding(
-                            top = glassTopBarTopPadding() + 16.dp,
-                            bottom = 16.dp + systemNavigationBottom + selectionContentReserve,
-                        ),
+                        .glassBackdropSource(barHazeState),
+                    state = narrowBooksListState,
+                    contentPadding = PaddingValues(
+                        top = glassTopBarTopPadding() + 16.dp,
+                        bottom = 16.dp + systemNavigationBottom + selectionContentReserve,
+                    ),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        DetailHero(
-                            series = displaySeries,
-                            centered = true,
-                            onBrowseFilter = onBrowseFilter,
-                        )
-                        DetailActionCard(
-                            series = displaySeries,
-                            continueBook = continueBook,
-                            centered = true,
-                            downloaded = seriesDownloaded,
-                            onRead = { continueBook?.let(onRead) },
-                            onDownload = onDownloadSeries,
-                            showDownload = !state.isLocal,
-                            readButtonModifier = Modifier.onGloballyPositioned { ctaCoords ->
-                                val page = readPageCoords ?: return@onGloballyPositioned
-                                // Viewport coordinates: the page box does not scroll, so this is where
-                                // the capsule's bottom edge currently sits on screen and the rule can
-                                // compare it straight against the bar's bottom edge.
-                                readCtaAnchorPx = page.localPositionOf(
-                                    ctaCoords,
-                                    Offset(0f, ctaCoords.size.height.toFloat()),
-                                ).y
-                            },
-                        )
-                        DetailTimestamps(
-                            created = state.created,
-                            lastModified = state.lastModified,
-                            centered = false,
-                        )
-                        DetailSummary(displaySeries)
-                        // Left aligned even though the hero above is centered: this block reads as the start of
-                        // the list section and continues into the book list below.
-                        DetailChips(displaySeries, centered = false, onBrowseFilter = onBrowseFilter)
-                        if (state.hasSession && state.trackerSupported) {
-                            TrackerSection(
-                                links = state.trackerLinks,
-                                onManage = { showTrackerSheet = true },
+                    item(key = "series-header") {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            DetailHero(
+                                series = displaySeries,
+                                centered = true,
+                                onBrowseFilter = onBrowseFilter,
                             )
+                            DetailActionCard(
+                                series = displaySeries,
+                                continueBook = continueBook,
+                                centered = true,
+                                downloaded = seriesDownloaded,
+                                onRead = { continueBook?.let(onRead) },
+                                onDownload = onDownloadSeries,
+                                showDownload = !state.isLocal,
+                                readButtonModifier = Modifier.onGloballyPositioned { ctaCoords ->
+                                    val page = readPageCoords ?: return@onGloballyPositioned
+                                    // Viewport coordinates: the page box does not scroll, so this is where
+                                    // the capsule's bottom edge currently sits on screen and the rule can
+                                    // compare it straight against the bar's bottom edge.
+                                    readCtaAnchorPx = page.localPositionOf(
+                                        ctaCoords,
+                                        Offset(0f, ctaCoords.size.height.toFloat()),
+                                    ).y
+                                },
+                            )
+                            DetailTimestamps(
+                                created = state.created,
+                                lastModified = state.lastModified,
+                                centered = false,
+                            )
+                            DetailSummary(displaySeries)
+                            // Left aligned even though the hero above is centered: this block reads as the start of
+                            // the list section and continues into the book list below.
+                            DetailChips(displaySeries, centered = false, onBrowseFilter = onBrowseFilter)
+                            if (state.hasSession && state.trackerSupported) {
+                                TrackerSection(
+                                    links = state.trackerLinks,
+                                    onManage = { showTrackerSheet = true },
+                                )
+                            }
+                            DetailAlternateTitles(
+                                items = state.alternateTitles,
+                                centered = false,
+                            )
+                            DetailMembershipSection(
+                                titleRes = R.string.browse_scope_collections,
+                                icon = Icons.Outlined.CollectionsBookmark,
+                                entries = state.collections,
+                                onOpen = onOpenCollection,
+                            )
+                            Spacer(Modifier.height(16.dp))
                         }
-                        DetailAlternateTitles(
-                            items = state.alternateTitles,
-                            centered = false,
-                        )
-                        DetailMembershipSection(
-                            titleRes = R.string.browse_scope_collections,
-                            icon = Icons.Outlined.CollectionsBookmark,
-                            entries = state.collections,
-                            onOpen = onOpenCollection,
-                        )
-                        Spacer(Modifier.height(16.dp))
                     }
-                    BooksToolbar(
-                        options = browseOptions,
-                        loading = state.loading,
-                        layout = booksLayout,
-                        onOptionsChange = { viewModel.setBookBrowseOptions(it) },
-                        onOpenOptions = { showOptionsSheet = true },
-                        onCycleLayout = { setBooksLayout(booksLayout.next) },
-                        selectionMode = selectedIds != null,
-                        selectionEnabled = state.isAdmin && state.hasSession && !offline && books.isNotEmpty(),
-                        onEnterSelection = { selectedIds = emptySet() },
-                    )
-                    BooksSection(
+                    item(key = "books-toolbar") {
+                        BooksToolbar(
+                            options = browseOptions,
+                            loading = state.loading,
+                            layout = booksLayout,
+                            onOptionsChange = { viewModel.setBookBrowseOptions(it) },
+                            onOpenOptions = { showOptionsSheet = true },
+                            onCycleLayout = { setBooksLayout(booksLayout.next) },
+                            selectionMode = selectedIds != null,
+                            selectionEnabled = state.isAdmin && state.hasSession && !offline && books.isNotEmpty(),
+                            onEnterSelection = { selectedIds = emptySet() },
+                        )
+                    }
+                    seriesBookItems(
                         books = books,
                         loading = state.loading,
                         layout = booksLayout,
+                        columns = bookGridColumns(this@BoxWithConstraints.maxWidth, booksLayout),
+                        loadingMore = state.booksLoadingMore,
+                        appendError = state.booksAppendError,
+                        onLoadMore = viewModel::loadMoreBooks,
                         onReadBook = onRead,
                         onBookLongClick = { menuBook = it },
                         selection = selectedIds,
                         onToggleSelect = toggleSelect,
                     )
                     if (continueBook != null) {
-                        // Reserved for the whole time a reading target exists, not only while the
-                        // capsule is visible: toggling the reserve would shift the list under the
-                        // finger that is scrolling it.
-                        Spacer(Modifier.height(SeriesReadFabBottomReserve))
+                        item(key = "read-fab-reserve") {
+                            // Reserved for the whole time a reading target exists, not only while the
+                            // capsule is visible: toggling the reserve would shift the list under the
+                            // finger that is scrolling it.
+                            Spacer(Modifier.height(SeriesReadFabBottomReserve))
+                        }
                     }
                 }
             }
+            AutoLoadMoreBooks(
+                listState = if (isNarrowLayout) narrowBooksListState else booksListState,
+                hasMore = state.booksHasMore,
+                loading = state.loading,
+                loadingMore = state.booksLoadingMore,
+                appendError = state.booksAppendError,
+                itemCount = books.size,
+                onLoadMore = viewModel::loadMoreBooks,
+            )
 
             // Floating read capsule: narrow layouts only, where the inline capsule can scroll away.
             // Placed after the content branch so it draws above the page, below the frosted bar
@@ -1031,7 +1075,7 @@ fun SeriesDetailScreen(
     }
     if (addSelectedToReadListOpen) {
         val ids = selectedIds.orEmpty()
-        val orderedIds = books.map { it.id }.filter { it in ids }
+        val orderedIds = viewModel.selectedBookStableIds(ids)
         AddToListSheet(
             collections = emptyList(),
             readLists = readLists ?: emptyList(),
@@ -1618,114 +1662,173 @@ private fun AuthorRole.icon(): ImageVector = when (this) {
 /** Shared notable-entity icon/label definition: icon → ui/components/NotableEntityUi.kt,
  *  kindLabel → data/SampleData.kt (custom kinds are shown as-is, mirroring iOS kindDisplayName). */
 
-/** Books section: list rows or an adaptive grid (medium grid card 108 / large grid 160, mirroring LayoutConfig).
- *  Tapping reads the book (mirroring the original BookRowView/BookCardView, where tap = read);
- *  long-pressing opens the book menu (mirroring the original grid long-press gesture); in selection mode a tap toggles selection.
- *  While the first page is in flight the section is replaced by a centered spinner, mirroring
- *  SeriesBooksQueryView (ProgressView spanning the width while loading with no items yet). */
+/** Requests another page near the end, and re-evaluates after an append while the user stays parked there. */
 @Composable
-private fun BooksSection(
+private fun AutoLoadMoreBooks(
+    listState: LazyListState,
+    hasMore: Boolean,
+    loading: Boolean,
+    loadingMore: Boolean,
+    appendError: Boolean,
+    itemCount: Int,
+    onLoadMore: () -> Unit,
+) {
+    val shouldLoadMore by remember(listState) {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
+            info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - LOAD_MORE_THRESHOLD
+        }
+    }
+    LaunchedEffect(shouldLoadMore, hasMore, loading, loadingMore, appendError, itemCount) {
+        if (shouldLoadMore && hasMore && !loading && !loadingMore && !appendError) onLoadMore()
+    }
+}
+
+private const val LOAD_MORE_THRESHOLD = 6
+
+private fun bookGridColumns(width: Dp, layout: BrowseLayout): Int {
+    if (layout == BrowseLayout.List) return 1
+    val minCell = if (layout == BrowseLayout.LargeGrid) 160.dp else 108.dp
+    return maxOf(2, ((width + 12.dp) / (minCell + 12.dp)).toInt())
+}
+
+/**
+ * Real lazy book content shared by narrow and wide layouts. List rows are individual items; grid rows are
+ * items so only visible cards are composed. Keys retain row identity across appends and same-query reloads.
+ */
+private fun LazyListScope.seriesBookItems(
     books: List<Book>,
     loading: Boolean,
     layout: BrowseLayout,
+    columns: Int,
+    loadingMore: Boolean,
+    appendError: Boolean,
+    onLoadMore: () -> Unit,
     onReadBook: (Book) -> Unit,
     onBookLongClick: (Book) -> Unit,
     selection: Set<Int>?,
     onToggleSelect: (Book) -> Unit,
 ) {
     if (loading && books.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+        item(key = "books-loading", contentType = "status") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+            }
         }
-        return
-    }
-    when (layout) {
-        BrowseLayout.List -> Column {
-            books.forEach { book ->
-                if (selection == null) {
+    } else if (layout == BrowseLayout.List) {
+        items(items = books, key = { it.id }, contentType = { "book" }) { book ->
+            if (selection == null) {
+                BookListRow(
+                    book = book,
+                    onClick = { onReadBook(book) },
+                    onLongClick = { onBookLongClick(book) },
+                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     BookListRow(
                         book = book,
-                        onClick = { onReadBook(book) },
-                        onLongClick = { onBookLongClick(book) },
+                        onClick = { onToggleSelect(book) },
+                        modifier = Modifier.weight(1f),
                     )
-                } else {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        BookListRow(
-                            book = book,
-                            onClick = { onToggleSelect(book) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Checkbox(
-                            checked = book.id in selection,
-                            onCheckedChange = { onToggleSelect(book) },
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
-                    }
+                    Checkbox(
+                        checked = book.id in selection,
+                        onCheckedChange = { onToggleSelect(book) },
+                        modifier = Modifier.padding(end = 8.dp),
+                    )
                 }
             }
         }
-
-        BrowseLayout.Grid, BrowseLayout.LargeGrid -> BooksGrid(
-            books = books,
-            large = layout == BrowseLayout.LargeGrid,
-            onReadBook = onReadBook,
-            onBookLongClick = onBookLongClick,
-            selection = selection,
-            onToggleSelect = onToggleSelect,
-        )
+    } else {
+        val rows = books.chunked(columns)
+        items(
+            items = rows,
+            key = { row -> row.joinToString(separator = "-", prefix = "book-row:") { it.id.toString() } },
+            contentType = { "book-row" },
+        ) { row ->
+            BooksGridRow(
+                books = row,
+                columns = columns,
+                onReadBook = onReadBook,
+                onBookLongClick = onBookLongClick,
+                selection = selection,
+                onToggleSelect = onToggleSelect,
+            )
+        }
+    }
+    if (loadingMore) {
+        item(key = "books-loading-more", contentType = "status") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            }
+        }
+    }
+    if (appendError) {
+        item(key = "books-append-error", contentType = "status") {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.common_load_failed),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(onClick = onLoadMore) {
+                    Text(stringResource(R.string.common_retry))
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun BooksGrid(
+private fun BooksGridRow(
     books: List<Book>,
-    large: Boolean,
+    columns: Int,
     onReadBook: (Book) -> Unit,
     onBookLongClick: (Book) -> Unit,
     selection: Set<Int>?,
     onToggleSelect: (Book) -> Unit,
 ) {
-    BoxWithConstraints(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val minCell = if (large) 160.dp else 108.dp
-        val columns = maxOf(2, ((maxWidth + 12.dp) / (minCell + 12.dp)).toInt())
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            books.chunked(columns).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { book ->
-                        Box(modifier = Modifier.weight(1f)) {
-                            val inSelection = selection != null
-                            BookGridCard(
-                                book = book,
-                                onClick = { if (inSelection) onToggleSelect(book) else onReadBook(book) },
-                                onLongClick = { if (!inSelection) onBookLongClick(book) },
-                            )
-                            if (selection != null && book.id in selection) {
-                                Icon(
-                                    Icons.Filled.CheckCircle,
-                                    contentDescription = stringResource(R.string.detail_selected),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(6.dp)
-                                        .size(22.dp)
-                                        .background(MaterialTheme.colorScheme.surface, CircleShape),
-                                )
-                            }
-                        }
-                    }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+        books.forEach { book ->
+            Box(modifier = Modifier.weight(1f)) {
+                val inSelection = selection != null
+                BookGridCard(
+                    book = book,
+                    onClick = { if (inSelection) onToggleSelect(book) else onReadBook(book) },
+                    onLongClick = { if (!inSelection) onBookLongClick(book) },
+                )
+                if (selection != null && book.id in selection) {
+                    Icon(
+                        Icons.Filled.CheckCircle,
+                        contentDescription = stringResource(R.string.detail_selected),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(22.dp)
+                            .background(MaterialTheme.colorScheme.surface, CircleShape),
+                    )
                 }
             }
         }
+        repeat(columns - books.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
