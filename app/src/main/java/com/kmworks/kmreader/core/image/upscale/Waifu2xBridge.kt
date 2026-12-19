@@ -2,6 +2,7 @@ package com.kmworks.kmreader.core.image.upscale
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Build
 import android.util.Log
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.ui.reader.UpscalePrecision
@@ -40,6 +41,8 @@ object Waifu2xBridge {
 
     private const val TAG = "Waifu2xBridge"
     private const val MODEL_ASSET_DIR = "upscale-models/waifu2x-upconv7"
+    private const val FP16_PROBE_STATE_FILE = "upscale/fp16-auto-probe-v1"
+    private const val FP16_PROBE_REVISION = 1
 
     /** Public because [UpscaleConfig.MODEL_SIGNATURE] embeds it so cache entries self-invalidate. */
     const val MODEL_CACHE_VERSION = 1
@@ -109,14 +112,40 @@ object Waifu2xBridge {
             AppLog.e(EnhancementDecoder.APP_TAG, "model extraction failed: ${e.message}", e)
             return@withLock false
         }
+        val probeGuard = Fp16AutoProbeGuard(
+            File(context.filesDir, FP16_PROBE_STATE_FILE),
+            fp16ProbeFingerprint(context),
+        )
+        val autoStart = if (precision == UpscalePrecision.Auto) probeGuard.begin() else null
+        val effectivePrecision = if (autoStart != null && autoStart != Fp16AutoStart.ProbeFp16) {
+            UpscalePrecision.Fp32
+        } else {
+            precision
+        }
+        when (autoStart) {
+            Fp16AutoStart.UseFp32AfterCrash -> AppLog.w(
+                EnhancementDecoder.APP_TAG,
+                "previous Auto FP16 probe did not return (native crash); using fp32 on this app/OS build",
+            )
+            Fp16AutoStart.UseFp32AfterRejection -> AppLog.w(
+                EnhancementDecoder.APP_TAG,
+                "Auto FP16 was rejected on this app/OS build; using fp32",
+            )
+            Fp16AutoStart.UseFp32WithoutMarker -> AppLog.w(
+                EnhancementDecoder.APP_TAG,
+                "cannot persist the Auto FP16 probe marker; using fp32",
+            )
+            else -> Unit
+        }
         val h = nativeInit(
             dir.absolutePath,
             model.modelSuffix,
-            precision.ordinal,
+            effectivePrecision.ordinal,
             preprocessingMode.ordinal,
             nativeLogPath(context),
         )
         if (h == 0L) {
+            if (autoStart == Fp16AutoStart.ProbeFp16) probeGuard.complete(initialized = false, isFp16 = false)
             val reason = lastError()
             Log.e(TAG, "nativeInit failed for ${model.modelSuffix}: $reason")
             AppLog.e(EnhancementDecoder.APP_TAG, "engine init failed (${model.modelSuffix}, ${precision.name}): $reason")
@@ -129,10 +158,16 @@ object Waifu2xBridge {
         isVulkan = nativeIsVulkan(h)
         isFp16 = nativeIsFp16(h)
         isFused = nativeIsFused(h)
+        if (autoStart == Fp16AutoStart.ProbeFp16) {
+            probeGuard.complete(initialized = true, isFp16 = isFp16)
+        } else if (precision == UpscalePrecision.Fp16 && isFp16) {
+            probeGuard.recordForcedFp16Success()
+        }
         Log.i(TAG, "initialized: ${model.modelSuffix}, vulkan=$isVulkan, fp16=$isFp16, fused=$isFused")
         AppLog.i(
             EnhancementDecoder.APP_TAG,
             "engine initialized: ${model.modelSuffix}, request=${precision.name}, " +
+                (if (effectivePrecision != precision) "effectiveRequest=${effectivePrecision.name}, " else "") +
                 "preprocessing=${preprocessingMode.name}, " +
                 "vulkan=$isVulkan, precision=${if (isFp16) "fp16" else "fp32"}, " +
                 "path=${if (isFused) "fused shaders" else "staged cpu"}",
@@ -259,6 +294,17 @@ object Waifu2xBridge {
     private fun nativeLogPath(context: Context): String {
         val dir = File(context.filesDir, "logs").apply { mkdirs() }
         return File(dir, "app.log").absolutePath
+    }
+
+    /**
+     * A quarantine belongs to the software that produced it. A new app/native revision or OS/driver
+     * build gets one fresh Auto probe instead of inheriting a permanent block from an older build.
+     */
+    private fun fp16ProbeFingerprint(context: Context): String {
+        val appVersion = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "unknown" }
+        return "probe=$FP16_PROBE_REVISION;app=$appVersion;os=${Build.FINGERPRINT};model=$MODEL_CACHE_VERSION"
     }
 
     private external fun nativeInit(
