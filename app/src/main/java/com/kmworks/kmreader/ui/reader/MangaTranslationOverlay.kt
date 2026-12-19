@@ -1,12 +1,15 @@
 package com.kmworks.kmreader.ui.reader
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -20,8 +23,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +47,10 @@ import kotlinx.coroutines.flow.StateFlow
 class ReaderTranslationAccess(
     val translations: StateFlow<Map<Int, TranslationState>>,
     val visible: StateFlow<Set<Int>>,
+    /** Per-page translate/toggle action (iOS handleMangaTranslationButtonTap). */
+    val onToggle: (Int) -> Unit,
+    /** Per-page dominant edge color of each bubble (ARGB), for the overlay's sampled background. */
+    val regionColors: StateFlow<Map<Int, List<Int>>>,
 )
 
 val LocalReaderTranslation = staticCompositionLocalOf<ReaderTranslationAccess?> { null }
@@ -55,11 +64,13 @@ fun PageTranslationOverlay(pageNumber: Int, modifier: Modifier = Modifier) {
     val access = LocalReaderTranslation.current ?: return
     val translations by access.translations.collectAsStateWithLifecycle()
     val visible by access.visible.collectAsStateWithLifecycle()
+    val colors by access.regionColors.collectAsStateWithLifecycle()
     if (pageNumber !in visible) return
     val state = translations[pageNumber] as? TranslationState.Ready ?: return
     MangaTranslationOverlay(
         translation = state.translation,
         showTranslation = true,
+        regionColors = colors[pageNumber] ?: emptyList(),
         modifier = modifier,
     )
 }
@@ -78,6 +89,8 @@ fun MangaTranslationOverlay(
     translation: PageTranslation,
     /** Show translated text; false leaves the original page unobstructed (compare mode). */
     showTranslation: Boolean,
+    /** Per-block dominant edge color (ARGB) sampled from the page; empty falls back to near-white. */
+    regionColors: List<Int> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     if (!showTranslation) return
@@ -88,27 +101,32 @@ fun MangaTranslationOverlay(
         if (widthPx <= 0f || heightPx <= 0f) return@BoxWithConstraints
         val density = LocalDensity.current
 
-        translation.blocks.forEach { block ->
+        translation.blocks.forEachIndexed { index, block ->
             val text = translatedById[block.id]?.text?.takeIf { it.isNotBlank() } ?: block.text
-            if (text.isBlank()) return@forEach
+            if (text.isBlank()) return@forEachIndexed
             val region = block.region
-            val left = region.left * widthPx
-            val top = region.top * heightPx
-            val boxWidth = region.width * widthPx
-            val boxHeight = region.height * heightPx
-            if (boxWidth < 4f || boxHeight < 4f) return@forEach
+            // Pad the box by 2px like iOS so the cover fully hides the source glyphs.
+            val left = region.left * widthPx - 2f
+            val top = region.top * heightPx - 2f
+            val boxWidth = region.width * widthPx + 4f
+            val boxHeight = region.height * heightPx + 4f
+            if (boxWidth < 4f || boxHeight < 4f) return@forEachIndexed
+
+            // Sampled bubble color with a contrasting text color (iOS MangaBubbleBackground).
+            val backgroundArgb = regionColors.getOrNull(index) ?: 0xFFFDFDFD.toInt()
+            val backgroundColor = Color(backgroundArgb)
+            val textColor = Color(com.kmworks.kmreader.core.mangatranslation.model.BubbleColors.textColorOn(backgroundArgb))
 
             with(density) {
                 val plate = Modifier
                     .offset(left.toDp(), top.toDp())
                     .size(boxWidth.toDp(), boxHeight.toDp())
                     .clip(RoundedCornerShape(6.dp))
-                    // Opaque light plate covers the source glyphs; manga bubbles are near-white.
-                    .background(Color(0xFFFDFDFD))
+                    .background(backgroundColor)
                 if (block.orientation == TextOrientation.Vertical) {
-                    VerticalBubbleText(text = text, modifier = plate)
+                    VerticalBubbleText(text = text, textColor = textColor, modifier = plate)
                 } else {
-                    HorizontalBubbleText(text = text, modifier = plate)
+                    HorizontalBubbleText(text = text, textColor = textColor, modifier = plate)
                 }
             }
         }
@@ -116,12 +134,19 @@ fun MangaTranslationOverlay(
 }
 
 @Composable
-private fun HorizontalBubbleText(text: String, modifier: Modifier) {
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+private fun HorizontalBubbleText(text: String, textColor: Color, modifier: Modifier) {
+    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+        // iOS fitFont: seed near boxHeight*0.35 clamped to 12..17pt, medium weight, centered.
+        val targetSp = (maxHeight.value * 0.35f).coerceIn(12f, 17f)
         Text(
             text = text,
-            color = Color(0xFF1A1A1A),
-            style = TextStyle(fontSize = 12.sp, lineHeight = 15.sp, textAlign = TextAlign.Center),
+            color = textColor,
+            style = TextStyle(
+                fontSize = targetSp.sp,
+                lineHeight = (targetSp * 1.25f).sp,
+                textAlign = TextAlign.Center,
+                fontWeight = FontWeight.Medium,
+            ),
             maxLines = Int.MAX_VALUE,
         )
     }
@@ -129,7 +154,7 @@ private fun HorizontalBubbleText(text: String, modifier: Modifier) {
 
 /** Vertical bubble: columns of upright glyphs, advancing right-to-left like CoreText's vertical frame. */
 @Composable
-private fun VerticalBubbleText(text: String, modifier: Modifier) {
+private fun VerticalBubbleText(text: String, textColor: Color, modifier: Modifier) {
     val normalized = VerticalText.normalize(text)
     androidx.compose.foundation.Canvas(modifier = modifier) {
         val w = size.width
@@ -143,7 +168,7 @@ private fun VerticalBubbleText(text: String, modifier: Modifier) {
         val startX = (w + totalWidth) / 2f - columnAdvance / 2f // rightmost column first
 
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.rgb(0x1A, 0x1A, 0x1A)
+            color = textColor.toArgb()
             textSize = fontSize
             textAlign = android.graphics.Paint.Align.CENTER
             typeface = android.graphics.Typeface.DEFAULT
@@ -176,34 +201,45 @@ private fun VerticalBubbleText(text: String, modifier: Modifier) {
 }
 
 /**
- * Reader chrome button that translates the current page or toggles its overlay. Shows a spinner while
- * the page is being detected/recognized/translated, a filled icon while the translation is on screen,
- * and a dimmed icon otherwise (tapping a ready page flips back to the original).
+ * Per-page translate action pinned to the page image's corner (mirrors iOS MangaTranslationButton):
+ * a material circle with a translate glyph. White/translucent normally, black once the overlay shows,
+ * red glyph on failure, spinner while busy. Tapping toggles the overlay or starts a translation.
  */
 @Composable
-fun TranslationControlButton(
-    state: TranslationState?,
-    showingTranslation: Boolean,
-    contentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    IconButton(onClick = onClick, modifier = modifier) {
-        when (state) {
-            is TranslationState.Loading -> CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-                color = contentColor,
-            )
-            else -> Icon(
+fun MangaTranslationButton(pageNumber: Int, modifier: Modifier = Modifier) {
+    val access = LocalReaderTranslation.current ?: return
+    val translations by access.translations.collectAsStateWithLifecycle()
+    val visible by access.visible.collectAsStateWithLifecycle()
+    val state = translations[pageNumber]
+    val showingTranslation = pageNumber in visible
+    val isBusy = state is TranslationState.Loading
+
+    val backgroundColor = if (showingTranslation) Color.Black.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.88f)
+    val iconColor = when {
+        state is TranslationState.Error -> Color(0xFFD32F2F)
+        showingTranslation -> Color.White
+        else -> Color(0xFF1A1A1A)
+    }
+
+    Box(
+        modifier = modifier
+            .shadow(4.dp, CircleShape)
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(backgroundColor)
+            .clickable { access.onToggle(pageNumber) },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isBusy) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = iconColor)
+        } else {
+            Icon(
                 imageVector = Icons.Outlined.Translate,
                 contentDescription = null,
-                tint = when {
-                    showingTranslation -> contentColor
-                    state is TranslationState.Error -> contentColor.copy(alpha = 0.7f)
-                    else -> contentColor.copy(alpha = 0.45f)
-                },
+                tint = iconColor,
+                modifier = Modifier.size(20.dp),
             )
         }
     }
 }
+

@@ -159,6 +159,10 @@ class ReaderViewModel @Inject constructor(
     private val _translationVisible = MutableStateFlow<Set<Int>>(emptySet())
     val translationVisible: StateFlow<Set<Int>> = _translationVisible.asStateFlow()
 
+    /** Per-page dominant edge color of each bubble (ARGB), sampled from the page image (iOS overlay). */
+    private val _regionColors = MutableStateFlow<Map<Int, List<Int>>>(emptyMap())
+    val regionColors: StateFlow<Map<Int, List<Int>>> = _regionColors.asStateFlow()
+
     private val translationJobs = ConcurrentHashMap<Int, Job>()
 
     private var loadedBookId: Int? = null
@@ -260,6 +264,7 @@ class ReaderViewModel @Inject constructor(
         translationJobs.clear()
         _translations.value = emptyMap()
         _translationVisible.value = emptySet()
+        _regionColors.value = emptyMap()
         readingProgressNamespace = null
         val generation = ++loadGeneration
         // Local page indexes are per book; a sibling opened through the reader must not reuse them.
@@ -765,6 +770,32 @@ class ReaderViewModel @Inject constructor(
         translatePage(pageNumber)
     }
 
+    /**
+     * Auto-translate on a page turn (mirrors iOS `syncMangaTranslationPage` + `desiredQueueKeys`):
+     * the current page plus a one-page prefetch, skipping anything already translated or in flight.
+     * Called by the reader when the visible page changes, so reading forward never needs a manual tap
+     * per page. Only the page being viewed reports errors; prefetch stays silent.
+     */
+    fun syncTranslation(pageNumber: Int) {
+        if (!translationEnabled.value) return
+        viewModelScope.launch {
+            val prefs = translationSettings.currentPreferences()
+            // Same source/target language means nothing to translate (iOS disables the action too).
+            if (prefs.sourceLanguage.equals(prefs.targetLanguage, ignoreCase = true)) return@launch
+            maybeAutoTranslate(pageNumber)
+            maybeAutoTranslate(pageNumber + 1) // prefetch the next page silently
+        }
+    }
+
+    private fun maybeAutoTranslate(pageNumber: Int) {
+        if (pageNumber < 1 || pageImageUrl(pageNumber) == null) return
+        // Skip pages already translated or currently translating; retry only idle/failed pages.
+        when (_translations.value[pageNumber]) {
+            is TranslationState.Ready, is TranslationState.Loading -> return
+            else -> translatePage(pageNumber)
+        }
+    }
+
     /** Kick off (or retry) translation for a page. Cancels any in-flight job for the same page. */
     fun translatePage(pageNumber: Int) {
         val dtoId = _uiState.value.bookDtoId
@@ -793,10 +824,44 @@ class ReaderViewModel @Inject constructor(
             _translations.update { it + (pageNumber to state) }
             if (state is TranslationState.Ready) {
                 _translationVisible.update { it + pageNumber }
+                // Sample each bubble's dominant edge color so the overlay blends into the original
+                // bubble (iOS MangaBubbleBackground), not a flat gray plate. Coil serves the cached page.
+                loadPageBitmap(url)?.let { bitmap ->
+                    _regionColors.update { it + (pageNumber to sampleRegionColors(bitmap, state.translation)) }
+                }
             }
         }.also { job ->
             job.invokeOnCompletion { translationJobs.remove(pageNumber) }
         }
+    }
+
+    /**
+     * Sample the dominant edge color of each bubble region from the page bitmap, downscaling each crop
+     * to <=64px like iOS. Returns one ARGB color per block, defaulting to white when a region is tiny.
+     */
+    private fun sampleRegionColors(
+        bitmap: android.graphics.Bitmap,
+        translation: com.kmworks.kmreader.core.mangatranslation.model.PageTranslation,
+    ): List<Int> = translation.blocks.map { block ->
+        val left = (block.region.left * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
+        val top = (block.region.top * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
+        val right = (block.region.right * bitmap.width).toInt().coerceIn(left + 1, bitmap.width)
+        val bottom = (block.region.bottom * bitmap.height).toInt().coerceIn(top + 1, bitmap.height)
+        val w = right - left
+        val h = bottom - top
+        if (w < 8 || h < 8) return@map 0xFFFFFFFF.toInt()
+        val scale = minOf(1f, 64f / maxOf(w, h))
+        val sw = maxOf(1, (w * scale).toInt())
+        val sh = maxOf(1, (h * scale).toInt())
+        val region = android.graphics.Bitmap.createBitmap(bitmap, left, top, w, h)
+        val scaled = android.graphics.Bitmap.createScaledBitmap(region, sw, sh, true)
+        val pixels = IntArray(sw * sh)
+        scaled.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+        val color = com.kmworks.kmreader.core.mangatranslation.model.BubbleColors.dominantEdgeColor(pixels, sw, sh)
+            ?: 0xFFFFFFFF.toInt()
+        if (region !== scaled) region.recycle()
+        scaled.recycle()
+        color
     }
 
     /** Decode a page image through Coil so server / download / local / PDF sources all share one path. */

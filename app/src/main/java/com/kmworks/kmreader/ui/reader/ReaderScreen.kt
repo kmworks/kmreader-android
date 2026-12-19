@@ -1749,6 +1749,14 @@ fun ReaderScreen(
     // Manga translation: provide the reader-scoped flows to every page cell; null when the feature is
     // off so no overlay composes and no inference is ever triggered.
     val translationEnabled by viewModel.translationEnabled.collectAsStateWithLifecycle()
+    // Auto-translate on page turn (iOS syncMangaTranslationPage): current page + a one-page prefetch,
+    // so reading forward needs no per-page manual tap. Gated on initialization to avoid a spurious
+    // run before the restored page settles.
+    LaunchedEffect(page, translationEnabled, pageInitialized) {
+        if (translationEnabled && pageInitialized) {
+            viewModel.syncTranslation(page)
+        }
+    }
     // Surface translation failures as a toast: the chrome icon alone (dimmed on error) was invisible
     // to users, so a failed translate looked like the button did nothing.
     val pageTranslationStates by viewModel.translations.collectAsStateWithLifecycle()
@@ -1759,7 +1767,12 @@ fun ReaderScreen(
         }
     }
     val translationAccess = remember(viewModel) {
-        ReaderTranslationAccess(viewModel.translations, viewModel.translationVisible)
+        ReaderTranslationAccess(
+            viewModel.translations,
+            viewModel.translationVisible,
+            viewModel::togglePageTranslation,
+            viewModel.regionColors,
+        )
     }
     CompositionLocalProvider(
         LocalReaderTranslation provides (if (translationEnabled) translationAccess else null),
@@ -2351,20 +2364,6 @@ fun ReaderScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Manga translation control sits beside the page capsule (iOS places a translate
-                    // affordance in the reader chrome). Only present when the feature is enabled.
-                    val translationAccess = LocalReaderTranslation.current
-                    if (translationAccess != null) {
-                        val pageTranslations by translationAccess.translations.collectAsStateWithLifecycle()
-                        val translatedVisible by translationAccess.visible.collectAsStateWithLifecycle()
-                        TranslationControlButton(
-                            state = pageTranslations[page],
-                            showingTranslation = page in translatedVisible,
-                            contentColor = chromeContent,
-                            onClick = { viewModel.togglePageTranslation(page) },
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
                     PageJumpCapsule(
                         page = page,
                         pageCount = pageCount,
@@ -2965,6 +2964,13 @@ private fun PageImage(
             PageTranslationOverlay(
                 pageNumber = page.number,
                 modifier = Modifier.fillMaxSize(),
+            )
+            // Per-page translate action in the corner (iOS pins it bottom-right of the page image).
+            MangaTranslationButton(
+                pageNumber = page.number,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp),
             )
         }
     }
