@@ -134,6 +134,7 @@ import com.kmworks.kmreader.ui.settings.CacheSettingsScreen
 import com.kmworks.kmreader.ui.settings.LogsScreen
 import com.kmworks.kmreader.ui.settings.LocalLibrariesScreen
 import com.kmworks.kmreader.ui.settings.LocalSettingsPane
+import com.kmworks.kmreader.ui.settings.MangaTranslationSettingsScreen
 import com.kmworks.kmreader.ui.settings.NetworkSettingsScreen
 import com.kmworks.kmreader.ui.settings.OpenSourceLicensesScreen
 import com.kmworks.kmreader.ui.settings.ReaderDefaultsScreen
@@ -1142,6 +1143,7 @@ private fun SettingsPageContent(
             onBack = onBack,
             onOpenCustomFonts = { onNavigate(SettingsPage.CustomFonts) },
         )
+        SettingsPage.MangaTranslation -> MangaTranslationSettingsScreen(onBack = onBack)
         SettingsPage.Trackers -> TrackerSettingsScreen(onBack = onBack)
         SettingsPage.Stats -> ReadingStatsScreen(onBack = onBack)
         SettingsPage.CustomFonts -> CustomFontsScreen(onBack = onBack)

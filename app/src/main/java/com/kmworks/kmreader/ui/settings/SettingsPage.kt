@@ -14,6 +14,7 @@ enum class SettingsPage {
     Browse,
     Dashboard,
     ReaderDefaults,
+    MangaTranslation,
     Trackers,
     Stats,
     CustomFonts,

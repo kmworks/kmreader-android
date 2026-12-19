@@ -1,0 +1,337 @@
+package com.kmworks.kmreader.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
+import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
+import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
+import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
+import java.util.UUID
+
+/**
+ * Manga translation settings (mirrors the iOS MangaTranslation settings page): an enable switch, the
+ * BYOK service list, on-device model management and the source/target languages. Everything is
+ * persisted through the view model; provider secrets stay on-device.
+ */
+@Composable
+fun MangaTranslationSettingsScreen(
+    onBack: () -> Unit,
+    viewModel: MangaTranslationSettingsViewModel = hiltViewModel(),
+) {
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val providers by viewModel.providers.collectAsStateWithLifecycle()
+    val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
+    val modelError by viewModel.modelError.collectAsStateWithLifecycle()
+
+    var editing by remember { mutableStateOf<TranslationProvider?>(null) }
+    var adding by remember { mutableStateOf(false) }
+
+    SettingsScaffold(
+        title = stringResource(R.string.manga_translation_title),
+        onBack = onBack,
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            item {
+                SettingsSection {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.manga_translation_enable_title),
+                        subtitle = stringResource(R.string.manga_translation_enable_subtitle),
+                        checked = prefs.enabled,
+                        onCheckedChange = viewModel::setEnabled,
+                    )
+                }
+            }
+
+            item {
+                SettingsSection(
+                    title = stringResource(R.string.manga_translation_section_service),
+                    footer = stringResource(R.string.manga_translation_service_footer),
+                ) {
+                    if (providers.isEmpty()) {
+                        SettingsValueRow(
+                            title = stringResource(R.string.manga_translation_no_provider),
+                            value = "",
+                        )
+                    }
+                    providers.forEachIndexed { index, provider ->
+                        if (index > 0) SettingsRowDivider()
+                        SettingsMenuRow(
+                            title = provider.displayName.ifBlank { provider.baseUrl },
+                            subtitle = provider.model,
+                            value = if (prefs.providerId == provider.id) {
+                                stringResource(R.string.manga_translation_selected)
+                            } else {
+                                null
+                            },
+                            onClick = { editing = provider },
+                        )
+                    }
+                    if (providers.isNotEmpty()) SettingsRowDivider()
+                    SettingsMenuRow(
+                        title = stringResource(R.string.manga_translation_add_provider),
+                        onClick = { adding = true },
+                    )
+                }
+            }
+
+            item {
+                SettingsSection(
+                    title = stringResource(R.string.manga_translation_section_models),
+                    footer = modelError ?: stringResource(R.string.manga_translation_models_footer),
+                ) {
+                    viewModel.models.forEachIndexed { index, info ->
+                        if (index > 0) SettingsRowDivider()
+                        ModelRow(
+                            info = info,
+                            status = modelStatus[info.id] ?: ModelStatus.NotDownloaded,
+                            onDownload = { viewModel.downloadModel(info) },
+                            onDelete = { viewModel.deleteModel(info) },
+                        )
+                    }
+                }
+            }
+
+            item {
+                SettingsSection(title = stringResource(R.string.manga_translation_section_language)) {
+                    SettingsPickerRow(
+                        title = stringResource(R.string.manga_translation_source_language),
+                        selectedLabel = languageLabel(prefs.sourceLanguage),
+                        options = SOURCE_LANGUAGES.map { it.first to it.second },
+                        onSelect = { viewModel.setLanguages(it, prefs.targetLanguage) },
+                    )
+                    SettingsRowDivider()
+                    SettingsPickerRow(
+                        title = stringResource(R.string.manga_translation_target_language),
+                        selectedLabel = languageLabel(prefs.targetLanguage),
+                        options = TARGET_LANGUAGES.map { it.first to it.second },
+                        onSelect = { viewModel.setLanguages(prefs.sourceLanguage, it) },
+                    )
+                    SettingsRowDivider()
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.manga_translation_include_metadata_title),
+                        subtitle = stringResource(R.string.manga_translation_include_metadata_subtitle),
+                        checked = prefs.includeMetadata,
+                        onCheckedChange = viewModel::setIncludeMetadata,
+                    )
+                }
+            }
+        }
+    }
+
+    if (adding) {
+        ProviderDialog(
+            initial = null,
+            onDismiss = { adding = false },
+            onSave = {
+                viewModel.saveProvider(it)
+                adding = false
+            },
+            onDelete = null,
+        )
+    }
+    editing?.let { provider ->
+        ProviderDialog(
+            initial = provider,
+            onDismiss = { editing = null },
+            onSave = {
+                viewModel.saveProvider(it)
+                editing = null
+            },
+            onDelete = {
+                viewModel.deleteProvider(provider.id)
+                editing = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun ModelRow(
+    info: MangaModelInfo,
+    status: ModelStatus,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val title = stringResource(
+        if (info.role == "detector") R.string.manga_translation_detector else R.string.manga_translation_recognizer
+    )
+    val statusLabel = stringResource(
+        when (status) {
+            ModelStatus.Ready -> R.string.manga_translation_model_ready
+            ModelStatus.Downloading -> R.string.manga_translation_model_downloading
+            ModelStatus.Failed -> R.string.manga_translation_model_failed
+            ModelStatus.NotDownloaded -> R.string.manga_translation_model_not_downloaded
+        }
+    )
+    when (status) {
+        ModelStatus.Ready -> SettingsMenuRow(
+            title = title,
+            value = statusLabel,
+            subtitle = "%.1f MB".format(info.files.sumOf { it.bytes } / 1_000_000.0),
+            onClick = onDelete,
+        )
+        else -> SettingsMenuRow(
+            title = title,
+            value = statusLabel,
+            subtitle = "%.1f MB".format(info.files.sumOf { it.bytes } / 1_000_000.0),
+            onClick = onDownload,
+        )
+    }
+}
+
+/** Add/edit dialog for a BYOK service. API key is masked; all fields are required to save. */
+@Composable
+private fun ProviderDialog(
+    initial: TranslationProvider?,
+    onDismiss: () -> Unit,
+    onSave: (TranslationProvider) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var name by rememberSaveable { mutableStateOf(initial?.displayName ?: "") }
+    var baseUrl by rememberSaveable { mutableStateOf(initial?.baseUrl ?: "") }
+    var apiKey by rememberSaveable { mutableStateOf(initial?.apiKey ?: "") }
+    var model by rememberSaveable { mutableStateOf(initial?.model ?: "") }
+    var format by remember { mutableStateOf(initial?.format ?: ApiFormat.OpenAICompatible) }
+    val id = remember { initial?.id ?: UUID.randomUUID().toString() }
+    val valid = name.isNotBlank() && baseUrl.isNotBlank() && model.isNotBlank() &&
+        (initial != null || apiKey.isNotBlank())
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(
+                    if (initial == null) R.string.manga_translation_add_provider
+                    else R.string.manga_translation_edit_provider
+                )
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.manga_translation_provider_name)) },
+                    placeholder = { Text(stringResource(R.string.manga_translation_provider_name_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    label = { Text(stringResource(R.string.manga_translation_provider_base_url)) },
+                    placeholder = { Text(stringResource(R.string.manga_translation_provider_base_url_hint)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = apiKey,
+                    onValueChange = { apiKey = it },
+                    label = { Text(stringResource(R.string.manga_translation_provider_api_key)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text(stringResource(R.string.manga_translation_provider_model)) },
+                    placeholder = { Text(stringResource(R.string.manga_translation_provider_model_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SettingsPickerRow(
+                    title = stringResource(R.string.manga_translation_provider_format),
+                    selectedLabel = formatLabel(format),
+                    options = ApiFormat.entries.map { it to formatLabel(it) },
+                    onSelect = { format = it },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        TranslationProvider(
+                            id = id,
+                            displayName = name.trim(),
+                            format = format,
+                            baseUrl = baseUrl.trim(),
+                            apiKey = apiKey.trim(),
+                            model = model.trim(),
+                        )
+                    )
+                },
+                enabled = valid,
+            ) { Text(stringResource(R.string.manga_translation_save)) }
+        },
+        dismissButton = {
+            androidx.compose.foundation.layout.Row {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) {
+                        Text(
+                            stringResource(R.string.manga_translation_delete_provider),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.manga_translation_cancel)) }
+            }
+        },
+    )
+}
+
+private val SOURCE_LANGUAGES = listOf(
+    "ja" to "Japanese",
+    "en" to "English",
+    "ko" to "Korean",
+    "zh" to "Chinese",
+)
+
+private val TARGET_LANGUAGES = listOf(
+    "zh" to "Chinese (Simplified)",
+    "zh-TW" to "Chinese (Traditional)",
+    "en" to "English",
+    "ja" to "Japanese",
+    "ko" to "Korean",
+)
+
+private fun languageLabel(code: String): String =
+    (SOURCE_LANGUAGES + TARGET_LANGUAGES).firstOrNull { it.first == code }?.second ?: code
+
+private fun formatLabel(format: ApiFormat): String = when (format) {
+    ApiFormat.OpenAICompatible -> "OpenAI (Chat)"
+    ApiFormat.OpenAIResponses -> "OpenAI (Responses)"
+    ApiFormat.Gemini -> "Gemini"
+}

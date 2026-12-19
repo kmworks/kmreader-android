@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Manga translation settings -->
+    <string name="manga_translation_title">Manga Translation</string>
+    <string name="manga_translation_entry_title">Manga Translation</string>
+    <string name="manga_translation_entry_subtitle">On-device OCR and translation service for the reader</string>
+
+    <string name="manga_translation_enable_title">Enable Manga Translation</string>
+    <string name="manga_translation_enable_subtitle">Show the translation control in the comic reader</string>
+
+    <string name="manga_translation_section_service">Translation Service</string>
+    <string name="manga_translation_service_footer">Only the recognized text is sent to the configured endpoint. Page images never leave the device.</string>
+    <string name="manga_translation_no_provider">No service configured</string>
+    <string name="manga_translation_add_provider">Add Service</string>
+    <string name="manga_translation_edit_provider">Edit Service</string>
+    <string name="manga_translation_delete_provider">Delete</string>
+    <string name="manga_translation_provider_name">Name</string>
+    <string name="manga_translation_provider_base_url">Base URL</string>
+    <string name="manga_translation_provider_api_key">API Key</string>
+    <string name="manga_translation_provider_model">Model</string>
+    <string name="manga_translation_provider_format">API Format</string>
+    <string name="manga_translation_provider_name_hint">e.g. OpenAI</string>
+    <string name="manga_translation_provider_base_url_hint">https://api.openai.com/v1</string>
+    <string name="manga_translation_provider_model_hint">e.g. gpt-4o-mini</string>
+    <string name="manga_translation_save">Save</string>
+    <string name="manga_translation_cancel">Cancel</string>
+    <string name="manga_translation_selected">Selected</string>
+
+    <string name="manga_translation_section_models">On-Device Models</string>
+    <string name="manga_translation_models_footer">Detection and recognition run entirely on the device. Models are downloaded once and verified by checksum.</string>
+    <string name="manga_translation_detector">Text &amp; Bubble Detector</string>
+    <string name="manga_translation_recognizer">Manga OCR Recognizer</string>
+    <string name="manga_translation_model_downloading">Downloading…</string>
+    <string name="manga_translation_model_delete">Delete</string>
+    <string name="manga_translation_model_ready">Ready</string>
+    <string name="manga_translation_model_not_downloaded">Not downloaded</string>
+    <string name="manga_translation_model_failed">Download failed</string>
+    <string name="manga_translation_model_error">Download failed. Check the connection and try again.</string>
+
+    <string name="manga_translation_section_language">Languages</string>
+    <string name="manga_translation_source_language">Source Language</string>
+    <string name="manga_translation_target_language">Target Language</string>
+    <string name="manga_translation_include_metadata_title">Include Series Metadata</string>
+    <string name="manga_translation_include_metadata_subtitle">Send the series title and author as translation context</string>
+
+</resources>
