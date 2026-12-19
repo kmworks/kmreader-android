@@ -190,6 +190,18 @@ internal class CoverDeckState(
         }
     }
 
+    /**
+     * Preserves the front cell when the previous-book seam is prepended. The caller publishes the
+     * new list in the same snapshot, only while navigation is idle; unlike scrollTo this also works
+     * when the front cell is the old End and its shifted index does not exist in the old list yet.
+     */
+    fun shiftForPrefixInsertion(count: Int = 1) {
+        if (count <= 0) return
+        frontIndex += count
+        settledIndexState += count
+        targetIndex = targetIndex?.plus(count)
+    }
+
     fun setExtent(px: Float) {
         if (px <= 0f || extentPx == px) return
         val hadExtent = extentPx > 0f

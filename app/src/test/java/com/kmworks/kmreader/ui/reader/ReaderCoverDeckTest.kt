@@ -140,6 +140,22 @@ class ReaderCoverDeckTest {
     }
 
     @Test
+    fun `prefix insertion shifts the front and settled indices without a turn`() = runTest {
+        val state = CoverDeckState(initialIndex = 4, scope = this)
+        state.itemCount = 5
+
+        state.shiftForPrefixInsertion()
+        state.updateItemCount(6)
+
+        assertEquals(5, state.frontIndex)
+        assertEquals(5, state.settledIndex)
+        assertEquals(5, state.navigationIndex)
+        assertFalse(state.animating)
+        assertFalse(state.dragging)
+        assertTrue(state.isNavigationComplete)
+    }
+
+    @Test
     fun `empty item count resets the deck to a safe state`() = runTest {
         val state = CoverDeckState(initialIndex = 3, scope = this)
         state.itemCount = 5

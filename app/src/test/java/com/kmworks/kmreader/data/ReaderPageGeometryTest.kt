@@ -206,6 +206,26 @@ class ReaderPageGeometryTest {
     }
 
     @Test
+    fun `previous end insertion preserves every existing cell key`() {
+        val before = cells(listOf(page(1), page(2), page(3))) + ReaderViewItem.End
+        val after = listOf(ReaderViewItem.PreviousEnd) + before
+
+        assertTrue(isReaderPreviousEndInsertion(before, after))
+        assertFalse(isReaderPreviousEndInsertion(after, before))
+        assertFalse(isReaderPreviousEndInsertion(before, before))
+    }
+
+    @Test
+    fun `previous end insertion does not hide a simultaneous regrouping`() {
+        val before = cells(listOf(page(1), page(2), page(3))) + ReaderViewItem.End
+        val regrouped = listOf(ReaderViewItem.PreviousEnd) +
+            cells(listOf(page(1, measuredRatio = 2f), page(2), page(3))) +
+            ReaderViewItem.End
+
+        assertFalse(isReaderPreviousEndInsertion(before, regrouped))
+    }
+
+    @Test
     fun `orientation change resolves the captured landscape pair in the portrait list`() {
         val pages = (1..8).map { page(it, measuredRatio = 2f / 3f) }
         val landscape = ReaderViewItemGenerator.generate(
