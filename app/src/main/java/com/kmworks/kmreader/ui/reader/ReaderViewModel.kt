@@ -344,7 +344,11 @@ class ReaderViewModel @Inject constructor(
             val localProgress = namespace
                 ?.takeIf { !com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId) }
                 ?.let { runCatching { progressStore.state(it, dtoId) }.getOrNull() }
-            val serverProgress = detail?.readProgress ?: cachedProgress
+            // A live answer is authoritative, but book.json is only a frozen server sample. It may
+            // outrank the mirror only while it is not older; otherwise reopening a download regresses
+            // to the download-time page even though a newer acknowledged page is stored locally.
+            val serverProgress = detail?.readProgress
+                ?: OfflineProgressResolver.newerServerSample(cachedProgress, localProgress?.mirror)
             val resolved = OfflineProgressResolver.resolve(
                 server = serverProgress,
                 mirror = localProgress?.mirror,
@@ -354,7 +358,8 @@ class ReaderViewModel @Inject constructor(
             // mirror is supposed to beat, so writing it back would move the resume point backwards.
             val liveProgress = detail?.readProgress
             if (!localBook && namespace != null && liveProgress != null &&
-                localProgress?.pending == null && isCurrent()
+                localProgress?.pending == null && isCurrent() &&
+                OfflineProgressResolver.newerServerSample(liveProgress, localProgress?.mirror) != null
             ) {
                 runCatching {
                     progressStore.updateMirror(
@@ -481,7 +486,9 @@ class ReaderViewModel @Inject constructor(
             runCatching { downloadRepository.saveCachedBook(dtoId, detail) }
             val local = runCatching { progressStore.state(namespace, dtoId) }.getOrNull()
             val liveProgress = detail.readProgress
-            if (liveProgress != null && local?.pending == null) {
+            if (liveProgress != null && local?.pending == null &&
+                OfflineProgressResolver.newerServerSample(liveProgress, local?.mirror) != null
+            ) {
                 runCatching {
                     progressStore.updateMirror(
                         namespace,

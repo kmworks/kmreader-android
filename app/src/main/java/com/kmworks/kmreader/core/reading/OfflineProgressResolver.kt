@@ -75,6 +75,15 @@ object OfflineProgressResolver {
         progressionJson = progressionJson,
     )
 
+    /** The ACK carries no server timestamp, so retain the durable intent time for cached-sample ordering. */
+    fun mirrorFromAcknowledgement(sent: PendingProgress, previousProgressionJson: String? = null) = ProgressMirror(
+        page = sent.page,
+        completed = sent.completed,
+        lastModifiedIso = if (sent.createdAtMs > 0) Instant.ofEpochMilli(sent.createdAtMs).toString() else "",
+        // A page ack carries no EPUB locator; keep the locator already mirrored.
+        progressionJson = sent.progressionJson ?: previousProgressionJson,
+    )
+
     /**
      * The `readProgress` inside a cached book snapshot is just *some* server observation, frozen when
      * the metadata was saved. The acknowledged mirror can be newer (a page read after that), and

@@ -144,11 +144,9 @@ class OfflineProgressStore @Inject constructor(
             } else {
                 val mirror = when (sent.intent) {
                     ProgressIntent.MARK_UNREAD -> null
-                    else -> ProgressMirror(
-                        page = sent.page,
-                        completed = sent.completed,
-                        // A page ack carries no EPUB locator; keep the locator already mirrored.
-                        progressionJson = sent.progressionJson ?: state.mirror?.progressionJson,
+                    else -> OfflineProgressResolver.mirrorFromAcknowledgement(
+                        sent = sent,
+                        previousProgressionJson = state.mirror?.progressionJson,
                     )
                 }
                 state.copy(pending = null, mirror = mirror) to true
