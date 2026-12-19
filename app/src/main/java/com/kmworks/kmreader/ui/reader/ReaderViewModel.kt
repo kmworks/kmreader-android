@@ -766,13 +766,23 @@ class ReaderViewModel @Inject constructor(
 
     /** Kick off (or retry) translation for a page. Cancels any in-flight job for the same page. */
     fun translatePage(pageNumber: Int) {
-        val dtoId = _uiState.value.bookDtoId ?: return
+        val dtoId = _uiState.value.bookDtoId
+        if (dtoId == null) {
+            AppLog.w("MTReader", "translatePage($pageNumber): bookDtoId is null, ignoring")
+            return
+        }
+        AppLog.i("MTReader", "translatePage($pageNumber) requested for book $dtoId")
         translationJobs[pageNumber]?.cancel()
         translationJobs[pageNumber] = viewModelScope.launch {
-            val key = translationKey(pageNumber) ?: return@launch
+            val key = translationKey(pageNumber)
+            if (key == null) {
+                AppLog.w("MTReader", "translatePage($pageNumber): no cache key, aborting")
+                return@launch
+            }
             _translations.update { it + (pageNumber to TranslationState.Loading) }
             val url = pageImageUrl(pageNumber)
             if (url == null) {
+                AppLog.w("MTReader", "translatePage($pageNumber): no page image url")
                 _translations.update { it + (pageNumber to TranslationState.Error("页面图像不可用")) }
                 return@launch
             }

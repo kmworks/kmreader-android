@@ -141,6 +141,7 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
+import com.kmworks.kmreader.core.mangatranslation.TranslationState
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.image.BorderCropTransformation
 import com.kmworks.kmreader.core.image.upscale.EnhancementCache
@@ -1748,6 +1749,15 @@ fun ReaderScreen(
     // Manga translation: provide the reader-scoped flows to every page cell; null when the feature is
     // off so no overlay composes and no inference is ever triggered.
     val translationEnabled by viewModel.translationEnabled.collectAsStateWithLifecycle()
+    // Surface translation failures as a toast: the chrome icon alone (dimmed on error) was invisible
+    // to users, so a failed translate looked like the button did nothing.
+    val pageTranslationStates by viewModel.translations.collectAsStateWithLifecycle()
+    val currentTranslationError = (pageTranslationStates[page] as? TranslationState.Error)?.reason
+    LaunchedEffect(currentTranslationError) {
+        currentTranslationError?.let { reason ->
+            android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     val translationAccess = remember(viewModel) {
         ReaderTranslationAccess(viewModel.translations, viewModel.translationVisible)
     }

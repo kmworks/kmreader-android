@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.core.mangatranslation
 
 import android.graphics.Bitmap
+import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationStore
 import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
@@ -85,12 +86,15 @@ class MangaTranslationService @Inject constructor(
                 ?: error("检测模型尚未下载")
 
             val bitmap = loadBitmap()
+            AppLog.i(APP_TAG, "translate page ${key.pageNumber}: bitmap ${bitmap.width}x${bitmap.height}, detecting…")
             val regions = OnnxTextDetector(detectorFile.absolutePath).use { detector ->
                 detector.detect(bitmap)
             }
             val ordered = ReadingOrder.order(regions, rightToLeft = true)
+            AppLog.i(APP_TAG, "page ${key.pageNumber}: ${ordered.size} regions, recognizing…")
             val recognizer = recognizerProvider.get()
             val blocks = recognizer.recognizePage(bitmap, ordered)
+            AppLog.i(APP_TAG, "page ${key.pageNumber}: recognized ${blocks.size} blocks, translating with ${provider.model}")
             val segments = blocks.map { it.id to it.text }
             val prompt = MangaTranslationPrompt.systemPrompt(
                 sourceLanguage = prefs.sourceLanguage,
@@ -114,6 +118,7 @@ class MangaTranslationService @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            AppLog.e(APP_TAG, "translate page ${key.pageNumber} failed: ${e.message}", e)
             if (generations[cacheKey] == generation) {
                 flow.value = TranslationState.Error(e.message ?: "翻译失败")
             }

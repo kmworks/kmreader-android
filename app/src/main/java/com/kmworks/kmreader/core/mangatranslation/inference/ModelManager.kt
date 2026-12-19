@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
 import android.content.Context
+import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelFile
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
@@ -56,7 +57,14 @@ class ModelManager @Inject constructor(
      */
     fun verifiedFile(info: MangaModelInfo, file: ModelFile): File? {
         val target = File(modelDir(info), file.fileName)
-        if (!target.exists() || target.length() != file.bytes) return null
+        if (!target.exists() || target.length() != file.bytes) {
+            AppLog.w(
+                APP_TAG,
+                "verifiedFile miss: ${info.id}/${file.fileName} exists=${target.exists()} " +
+                    "length=${if (target.exists()) target.length() else -1} expected=${file.bytes} dir=${target.parent}",
+            )
+            return null
+        }
         return target
     }
 
@@ -74,8 +82,11 @@ class ModelManager @Inject constructor(
 
     /** Refresh the Ready/NotDownloaded status of every built-in model (fast: hash check on disk). */
     fun refreshStatus() {
+        AppLog.i(APP_TAG, "refreshStatus: models root = ${root.absolutePath}")
         _status.value = BuiltInModels.all.associate { info ->
-            info.id to if (isReady(info)) ModelStatus.Ready else ModelStatus.NotDownloaded
+            val ready = isReady(info)
+            AppLog.i(APP_TAG, "model ${info.id}: ready=$ready")
+            info.id to if (ready) ModelStatus.Ready else ModelStatus.NotDownloaded
         }
     }
 
@@ -122,14 +133,23 @@ class ModelManager @Inject constructor(
                 val bytes = tmp.readBytes()
                 val error = ModelIntegrity.verify(bytes, file.sha256, file.bytes)
                 if (error != null) {
+                    AppLog.e(APP_TAG, "integrity failed for ${file.fileName}: $error (downloaded=${bytes.size})")
                     tmp.delete()
                     throw IOException("$error (${file.fileName})")
                 }
+                // renameTo onto an existing file fails on some devices/filesystems; remove the stale
+                // target first so a re-download after a previous attempt always lands.
+                if (target.exists() && !target.delete()) {
+                    AppLog.w(APP_TAG, "could not delete stale target before rename: ${target.absolutePath}")
+                }
                 if (!tmp.renameTo(target)) {
+                    AppLog.e(APP_TAG, "renameTo failed: ${tmp.absolutePath} -> ${target.absolutePath}")
                     tmp.delete()
                     throw IOException("无法写入模型文件: ${file.fileName}")
                 }
+                AppLog.i(APP_TAG, "downloaded ${info.id}/${file.fileName} (${bytes.size} bytes)")
             }
+            AppLog.i(APP_TAG, "model ready: ${info.id}")
             _status.value = _status.value + (info.id to ModelStatus.Ready)
             dir
         } catch (e: IOException) {
