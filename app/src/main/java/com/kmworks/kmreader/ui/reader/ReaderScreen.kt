@@ -156,8 +156,10 @@ import com.kmworks.kmreader.data.ReaderPosition
 import com.kmworks.kmreader.data.ReaderViewItem
 import com.kmworks.kmreader.data.ReaderViewItemAnchor
 import com.kmworks.kmreader.data.ReaderViewItemGenerator
+import com.kmworks.kmreader.data.cellKey
 import com.kmworks.kmreader.data.cellKeys
 import com.kmworks.kmreader.data.indexOfPosition
+import com.kmworks.kmreader.data.isReaderPreviousEndInsertion
 import com.kmworks.kmreader.data.readerPosition
 import com.kmworks.kmreader.data.resolveReaderPageTurnTarget
 import dagger.hilt.android.EntryPointAccessors
@@ -559,8 +561,8 @@ fun ReaderScreen(
     // already the cell that holds the resume page.
     //
     // The states are rebuilt only when the list becomes ready or the book changes. A previous-book
-    // seam arriving later is an item insertion, not a new reading session: its dedicated anchor below
-    // adjusts the index without destroying an active gesture or animation.
+    // seam arriving later is an item insertion, not a new reading session: stable cell keys preserve
+    // the visible item without destroying an active gesture or animation.
     val scope = rememberCoroutineScope()
     // `isWebtoon` is a key too: switching between webtoon and paged/vertical rebuilds the active
     // scroll state at the current logical page (below), instead of keeping the inactive state at the
@@ -664,7 +666,16 @@ fun ReaderScreen(
             // publish a structure using an index captured for the superseded navigation generation.
             if (waitingGeneration != navigationGeneration) continue
 
-            val needsGeometryAnchor = generatedItems.cellKeys() != items.cellKeys()
+            // A late previous-book lookup only prepends PreviousEnd. Stable cell keys make Pager
+            // and Webtoon retain the visible item across that insertion; CoverDeck shifts its own
+            // numeric indices in the same snapshot. No alpha gate or replacement ViewerPage is
+            // needed, so the already-decoded current page cannot fall back to a loading painter.
+            // An unfinished geometry/style hand-off still owns the pipeline and must not be bypassed.
+            val previousEndInsertion = !geometryAnchorPending &&
+                (!layoutAnchorInitialized || turnStateAnchorReady) &&
+                isReaderPreviousEndInsertion(items, generatedItems)
+            val needsGeometryAnchor = !previousEndInsertion &&
+                generatedItems.cellKeys() != items.cellKeys()
             if (needsGeometryAnchor) {
                 // An earlier structure publication may still be waiting for its destination to
                 // settle. Its Pager index still belongs to the pre-anchor list, while `items` is
@@ -688,11 +699,13 @@ fun ReaderScreen(
                 }
                 geometryAnchorPending = true
             }
+            if (previousEndInsertion && coverDeck) deckState.shiftForPrefixInsertion()
             renderedItems = generatedItems
             if (!needsGeometryAnchor) {
                 geometryAnchorPending = false
-                // A ratio-only update has no structural hand-off. Do not let an older source cell
-                // leak into a later structure merely because its generation happens to match.
+                // A ratio-only update or pure prefix insertion has no structural hand-off. Do not
+                // let an older source cell leak into a later structure merely because its
+                // generation happens to match.
                 geometryAnchorCell = null
             }
             return@LaunchedEffect
@@ -794,6 +807,14 @@ fun ReaderScreen(
         if (!pageInitialized || !regenerated) {
             anchorCells = items
             geometryAnchorPending = false
+            geometryAnchorCell = null
+            return@LaunchedEffect
+        }
+        // The publication effect already kept the visible cell by stable key (or shifted the
+        // CoverDeck indices). A second index-based scroll here would interpret the NEW index in
+        // the OLD list and could turn a harmless seam insertion into a real page jump.
+        if (!geometryAnchorPending && isReaderPreviousEndInsertion(before, items)) {
+            anchorCells = items
             geometryAnchorCell = null
             return@LaunchedEffect
         }
@@ -1780,6 +1801,7 @@ fun ReaderScreen(
 
                     isVertical -> VerticalPager(
                         state = pagerState,
+                        key = { index -> items[index].cellKey.toString() },
                         modifier = Modifier
                             .fillMaxSize()
                             .then(contentVisibilityModifier)
@@ -1863,6 +1885,7 @@ fun ReaderScreen(
 
                     else -> HorizontalPager(
                         state = pagerState,
+                        key = { index -> items[index].cellKey.toString() },
                         modifier = Modifier
                             .fillMaxSize()
                             .then(contentVisibilityModifier)
@@ -2444,7 +2467,10 @@ private fun WebtoonReader(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(0.dp),
         ) {
-            items(items.size) { index ->
+            items(
+                count = items.size,
+                key = { index -> items[index].cellKey.toString() },
+            ) { index ->
                 val item = items.getOrNull(index) ?: return@items
                 Box(
                     modifier = Modifier.fillMaxWidth(),

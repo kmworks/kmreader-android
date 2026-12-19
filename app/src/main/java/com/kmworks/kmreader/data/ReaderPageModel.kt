@@ -219,6 +219,20 @@ val ReaderViewItem.cellKey: ReaderCellKey
 
 fun List<ReaderViewItem>.cellKeys(): List<ReaderCellKey> = map { it.cellKey }
 
+/**
+ * True only when the asynchronous previous-book lookup prepends its seam and leaves every existing
+ * cell's identity untouched. Ratio-only page updates are allowed; a simultaneous regrouping is not.
+ */
+fun isReaderPreviousEndInsertion(
+    before: List<ReaderViewItem>,
+    after: List<ReaderViewItem>,
+): Boolean =
+    before.isNotEmpty() &&
+        before.first() != ReaderViewItem.PreviousEnd &&
+        after.firstOrNull() == ReaderViewItem.PreviousEnd &&
+        after.size == before.size + 1 &&
+        before.cellKeys() == after.drop(1).cellKeys()
+
 /** Resolve a cell to a logical position without ever inventing a page from an unrelated cell. */
 fun ReaderViewItem.readerPosition(preferredPage: Int? = null): ReaderPosition? {
     val selected = preferredPage?.takeIf { pages.contains(it) } ?: pages.lastOrNull() ?: return null
