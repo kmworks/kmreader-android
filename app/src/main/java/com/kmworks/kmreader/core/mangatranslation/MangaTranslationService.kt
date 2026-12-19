@@ -127,6 +127,9 @@ class MangaTranslationService @Inject constructor(
         }
     }
 
+    /** Drop one page's cached translation so the next ensure() re-runs detect/OCR/translate (retranslate). */
+    suspend fun invalidate(key: PageTranslationKey) = cache.delete(key)
+
     companion object {
         private const val APP_TAG = "MTService"
     }

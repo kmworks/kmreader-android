@@ -1,14 +1,14 @@
 package com.kmworks.kmreader.ui.reader
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -21,9 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +51,8 @@ class ReaderTranslationAccess(
     val visible: StateFlow<Set<Int>>,
     /** Per-page translate/toggle action (iOS handleMangaTranslationButtonTap). */
     val onToggle: (Int) -> Unit,
+    /** Long-press on the page button opens the translation panel for that page. */
+    val onLongPress: (Int) -> Unit,
     /** Per-page dominant edge color of each bubble (ARGB), for the overlay's sampled background. */
     val regionColors: StateFlow<Map<Int, List<Int>>>,
 )
@@ -105,11 +109,10 @@ fun MangaTranslationOverlay(
             val text = translatedById[block.id]?.text?.takeIf { it.isNotBlank() } ?: block.text
             if (text.isBlank()) return@forEachIndexed
             val region = block.region
-            // Pad the box by 2px like iOS so the cover fully hides the source glyphs.
-            val left = region.left * widthPx - 2f
-            val top = region.top * heightPx - 2f
-            val boxWidth = region.width * widthPx + 4f
-            val boxHeight = region.height * heightPx + 4f
+            val left = region.left * widthPx
+            val top = region.top * heightPx
+            val boxWidth = region.width * widthPx
+            val boxHeight = region.height * heightPx
             if (boxWidth < 4f || boxHeight < 4f) return@forEachIndexed
 
             // Sampled bubble color with a contrasting text color (iOS MangaBubbleBackground).
@@ -118,19 +121,60 @@ fun MangaTranslationOverlay(
             val textColor = Color(com.kmworks.kmreader.core.mangatranslation.model.BubbleColors.textColorOn(backgroundArgb))
 
             with(density) {
-                val plate = Modifier
-                    .offset(left.toDp(), top.toDp())
-                    .size(boxWidth.toDp(), boxHeight.toDp())
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(backgroundColor)
-                if (block.orientation == TextOrientation.Vertical) {
-                    VerticalBubbleText(text = text, textColor = textColor, modifier = plate)
-                } else {
-                    HorizontalBubbleText(text = text, textColor = textColor, modifier = plate)
+                // Grow the cover outward by the feather band (iOS backgroundFrame for text-tight boxes);
+                // the feathered bitmap fades that band out, so the cover never shows a hard overshoot.
+                val featherPx = minOf(14f, maxOf(6f, minOf(boxWidth, boxHeight) * 0.12f))
+                Box(
+                    Modifier
+                        .offset((left - featherPx).toDp(), (top - featherPx).toDp())
+                        .size((boxWidth + featherPx * 2).toDp(), (boxHeight + featherPx * 2).toDp()),
+                ) {
+                    FeatheredBubble(color = backgroundColor, modifier = Modifier.fillMaxSize())
+                    // Text sits back inside the detected region (inset by the feather).
+                    val textModifier = Modifier.fillMaxSize().padding(featherPx.toDp())
+                    if (block.orientation == TextOrientation.Vertical) {
+                        VerticalBubbleText(text = text, textColor = textColor, modifier = textModifier)
+                    } else {
+                        HorizontalBubbleText(text = text, textColor = textColor, modifier = textModifier)
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * Soft, feathered bubble cover (iOS MangaBubbleBackground.blobImage): a rounded rect drawn with a
+ * BlurMaskFilter into an offscreen bitmap, so the cover's edges fade out instead of a hard plate that
+ * visibly overshoots the bubble. Pre-rendered offscreen because BlurMaskFilter needs software drawing.
+ */
+@Composable
+private fun FeatheredBubble(color: Color, modifier: Modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w < 8f || h < 8f) return@Canvas
+        val feather = minOf(14f, maxOf(6f, minOf(w, h) * 0.12f))
+        val corner = minOf(32f, maxOf(12f, minOf(w, h) * 0.4f))
+        val bmp = featheredBubbleBitmap(
+            w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), corner, feather, color.toArgb(),
+        )
+        drawImage(bmp.asImageBitmap())
+    }
+}
+
+private fun featheredBubbleBitmap(width: Int, height: Int, corner: Float, feather: Float, color: Int): android.graphics.Bitmap {
+    val bmp = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        maskFilter = android.graphics.BlurMaskFilter(feather, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    canvas.drawRoundRect(
+        android.graphics.RectF(feather, feather, width - feather, height - feather),
+        corner, corner, paint,
+    )
+    return bmp
 }
 
 @Composable
@@ -227,7 +271,15 @@ fun MangaTranslationButton(pageNumber: Int, modifier: Modifier = Modifier) {
             .size(36.dp)
             .clip(CircleShape)
             .background(backgroundColor)
-            .clickable { access.onToggle(pageNumber) },
+            // detectTapGestures (not clickable) consumes the down in the Main pass BEFORE the reader's
+            // tap-to-turn detector (which uses requireUnconsumed=false) sees it, so tapping the button
+            // no longer turns the page. onLongPress opens the translation panel like the iOS button.
+            .pointerInput(pageNumber) {
+                detectTapGestures(
+                    onTap = { access.onToggle(pageNumber) },
+                    onLongPress = { access.onLongPress(pageNumber) },
+                )
+            },
         contentAlignment = Alignment.Center,
     ) {
         if (isBusy) {

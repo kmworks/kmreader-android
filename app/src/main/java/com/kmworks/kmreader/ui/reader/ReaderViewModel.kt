@@ -796,6 +796,16 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    /** Force a fresh translation of a page: drop its cached result first so ensure() re-runs the pipeline. */
+    fun retranslatePage(pageNumber: Int) {
+        viewModelScope.launch {
+            val key = translationKey(pageNumber) ?: return@launch
+            mangaTranslationService.invalidate(key)
+            _translations.update { it - pageNumber }
+            translatePage(pageNumber)
+        }
+    }
+
     /** Kick off (or retry) translation for a page. Cancels any in-flight job for the same page. */
     fun translatePage(pageNumber: Int) {
         val dtoId = _uiState.value.bookDtoId

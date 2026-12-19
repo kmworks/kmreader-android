@@ -141,6 +141,9 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import com.kmworks.kmreader.core.mangatranslation.TranslationState
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.image.BorderCropTransformation
@@ -1766,12 +1769,45 @@ fun ReaderScreen(
             android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_LONG).show()
         }
     }
+    var translationPanelPage by remember { mutableStateOf<Int?>(null) }
     val translationAccess = remember(viewModel) {
         ReaderTranslationAccess(
             viewModel.translations,
             viewModel.translationVisible,
             viewModel::togglePageTranslation,
+            { translationPanelPage = it },
             viewModel.regionColors,
+        )
+    }
+    // Long-press on the page translate button opens this panel (iOS translation tools).
+    translationPanelPage?.let { panelPage ->
+        val clipboard = LocalClipboardManager.current
+        val panelText = (pageTranslationStates[panelPage] as? TranslationState.Ready)
+            ?.translation?.translations?.joinToString("\n") { it.text }.orEmpty()
+        AlertDialog(
+            onDismissRequest = { translationPanelPage = null },
+            title = { Text("页面 $panelPage 翻译") },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        viewModel.retranslatePage(panelPage)
+                        translationPanelPage = null
+                    }) { Text("重新翻译此页") }
+                    TextButton(onClick = {
+                        viewModel.togglePageTranslation(panelPage)
+                        translationPanelPage = null
+                    }) { Text("显示 / 隐藏译文") }
+                    if (panelText.isNotBlank()) {
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(panelText))
+                            translationPanelPage = null
+                        }) { Text("复制译文") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { translationPanelPage = null }) { Text("关闭") }
+            },
         )
     }
     CompositionLocalProvider(
