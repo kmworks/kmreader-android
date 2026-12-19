@@ -42,10 +42,15 @@ enum class ReaderBackground(@StringRes val labelRes: Int) {
     }
 }
 
-/** Page transition (mirrors the original PageTransitionStyle.availableCases: scroll/cover; pageCurl is not implemented on Android, recorded in the differences list). */
+/**
+ * Page transition (mirrors the original PageTransitionStyle.availableCases: scroll/cover/refresh;
+ * pageCurl is not implemented on Android, recorded in the differences list). Refresh is the
+ * Kindle-style soft-edged sweep that reveals the incoming page from one edge (kmreader #1407/#1408).
+ */
 enum class PageTransitionStyle(@StringRes val labelRes: Int) {
     Scroll(R.string.reader_transition_scroll),
-    Cover(R.string.reader_transition_cover);
+    Cover(R.string.reader_transition_cover),
+    Refresh(R.string.reader_transition_refresh);
 
     val next: PageTransitionStyle get() = entries[(ordinal + 1) % entries.size]
 }

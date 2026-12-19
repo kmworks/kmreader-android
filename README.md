@@ -167,7 +167,8 @@ Deliberately not implemented, mirroring the scoping of the Apple app to Android:
 - Manga translation overlays — not implemented; waifu2x page upscaling is implemented in the
   DIVINA reader.
 - EPUB CoreText layout engine — EPUB always uses the WebView + ReadiumCSS path.
-- Page-curl transition — only slide/cover/scroll transitions are offered.
+- Page-curl transition — only scroll/cover/refresh transitions are offered (Refresh is the
+  Kindle-style soft-edged sweep; page-curl remains unimplemented).
 - iOS accessory bar and iOS-only integrations (widgets, Live Activities, Spotlight, Live Text).
 - Offline browsing mode — downloads and download management are kept.
 
