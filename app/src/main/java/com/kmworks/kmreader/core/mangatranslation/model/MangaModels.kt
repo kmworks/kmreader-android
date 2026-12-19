@@ -119,9 +119,11 @@ data class PageTranslationKey(
  * a code change alters recognition results (preprocessing, coordinate space, post-processing, decode).
  * v2 = detector boxes are clamped in original-page space (the 640-space clamp bug returned 0 regions
  * and cached empty pages, which must not be served once the bug is fixed).
+ * v3 = detector outputs are unwrapped from their nested [1,300]/[1,300,4] arrays (flat-array casts
+ * returned null and, again, cached empty pages under the v2 signature).
  */
 fun modelSignature(detectorSha256: String, recognizerSha256: String): String =
-    listOf(detectorSha256, recognizerSha256, "android-2").joinToString(":")
+    listOf(detectorSha256, recognizerSha256, "android-3").joinToString(":")
 
 /** Source/target languages plus provider identity, mirroring iOS `providerSignature`. */
 fun providerSignature(

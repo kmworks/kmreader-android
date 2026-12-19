@@ -80,42 +80,46 @@ class OnnxTextDetector(
                                     "output ${entry.key}: type=${t?.value?.javaClass?.simpleName} info=$info",
                                 )
                             }
-                            val labels = (result.get("labels").orElse(null) as? OnnxTensor)?.value as? LongArray
-                            if (labels == null) {
-                                AppLog.e(APP_TAG, "labels tensor is not a LongArray; aborting detection")
-                                return@withLock emptyList()
-                            }
-                            val boxes = (result.get("boxes").orElse(null) as? OnnxTensor)?.value as? FloatArray
-                            if (boxes == null) {
-                                AppLog.e(APP_TAG, "boxes tensor is not a FloatArray; aborting detection")
-                                return@withLock emptyList()
-                            }
-                            val scores = (result.get("scores").orElse(null) as? OnnxTensor)?.value as? FloatArray
-                            if (scores == null) {
-                                AppLog.e(APP_TAG, "scores tensor is not a FloatArray; aborting detection")
+                            // ONNX Runtime returns NESTED arrays for these shapes: labels [1,300] is
+                            // long[][], boxes [1,300,4] is float[][][], scores [1,300] is float[][].
+                            // Casting them to a flat LongArray/FloatArray yields null (which silently
+                            // produced 0 regions), so unwrap the batch dimension ([0]) first.
+                            val labelsValue = (result.get("labels").orElse(null) as? OnnxTensor)?.value
+                            val boxesValue = (result.get("boxes").orElse(null) as? OnnxTensor)?.value
+                            val scoresValue = (result.get("scores").orElse(null) as? OnnxTensor)?.value
+                            val labels = (labelsValue as? Array<*>)?.firstOrNull() as? LongArray
+                            val boxes = (boxesValue as? Array<*>)?.firstOrNull() as? Array<FloatArray>
+                            val scores = (scoresValue as? Array<*>)?.firstOrNull() as? FloatArray
+                            if (labels == null || boxes == null || scores == null) {
+                                AppLog.e(
+                                    APP_TAG,
+                                    "unexpected tensor structure: labels=${labelsValue?.javaClass}, " +
+                                        "boxes=${boxesValue?.javaClass}, scores=${scoresValue?.javaClass}",
+                                )
                                 return@withLock emptyList()
                             }
 
                             val raw = mutableListOf<DetectionPostprocess.RawDetection>()
-                            val count = scores.size
+                            val count = minOf(scores.size, labels.size, boxes.size)
                             // Log the score distribution and coordinate range of the strongest detections,
                             // to tell "model found nothing" apart from "coordinates in the wrong space".
                             val topScores = scores.sortedDescending().take(5)
                             AppLog.i(
                                 APP_TAG,
                                 "raw detections=$count, topScores=$topScores, " +
-                                    "labels distinct=${labels.toSet()}, boxes sample=${boxes.take(8)}",
+                                    "labels distinct=${labels.toSet()}, box0=${boxes.firstOrNull()?.toList()}",
                             )
                             for (i in 0 until count) {
-                                if (i * 4 + 3 >= boxes.size) break
+                                val box = boxes[i]
+                                if (box.size < 4) continue
                                 raw.add(
                                     DetectionPostprocess.RawDetection(
-                                        label = labels.getOrNull(i)?.toInt() ?: -1,
+                                        label = labels[i].toInt(),
                                         score = scores[i],
-                                        x0 = boxes[i * 4],
-                                        y0 = boxes[i * 4 + 1],
-                                        x1 = boxes[i * 4 + 2],
-                                        y1 = boxes[i * 4 + 3],
+                                        x0 = box[0],
+                                        y0 = box[1],
+                                        x1 = box[2],
+                                        y1 = box[3],
                                     ),
                                 )
                             }
