@@ -191,6 +191,7 @@ fun LibraryScreen(
         }
     }
     LaunchedEffect(initialFilter?.route) {
+        viewModel.setStandingOptionsEnabled(initialFilter == null)
         val request = initialFilter ?: return@LaunchedEffect
         contentType = request.contentType
         viewModel.applyMetadataRoute(request.contentType.toBrowseContentType(), request.route)
@@ -701,12 +702,13 @@ fun LibraryScreen(
                 GlassFilterButton(
                     onClick = { showOptionsSheet = true },
                     hazeState = hazeState,
-                    enabled = !batchState.isRunning,
+                    enabled = !batchState.isRunning && !state.restoringOptions,
                     activeCount = when (contentType) {
                         LibraryContentType.Series -> state.seriesBrowseOptions
                         LibraryContentType.Books -> state.booksBrowseOptions
                     }.activeFilterLabels(browseContentType).size,
-                    loading = queryLoading.isLoading(QueryLoadingAction.Filter, state.loading && !pulling),
+                    loading = state.restoringOptions ||
+                        queryLoading.isLoading(QueryLoadingAction.Filter, state.loading && !pulling),
                 )
                 Box {
                     GlassActionButton(
