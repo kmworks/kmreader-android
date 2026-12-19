@@ -9,6 +9,7 @@ import com.kmworks.kmreader.core.data.ActionRepository
 import com.kmworks.kmreader.core.data.AdjacentBooksResolver
 import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.DetailRepository
+import com.kmworks.kmreader.core.data.ImageCacheStore
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ReaderReadListContext
 import com.kmworks.kmreader.core.data.ReaderRepository
@@ -127,6 +128,7 @@ class ReaderViewModel @Inject constructor(
     private val localPageProvider: com.kmworks.kmreader.core.local.content.LocalPageProvider,
     private val mangaTranslationService: MangaTranslationService,
     private val translationSettings: TranslationSettingsStore,
+    private val imageCacheStore: ImageCacheStore,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -158,7 +160,6 @@ class ReaderViewModel @Inject constructor(
     val translationVisible: StateFlow<Set<Int>> = _translationVisible.asStateFlow()
 
     private val translationJobs = ConcurrentHashMap<Int, Job>()
-    private val translationImageLoader: ImageLoader by lazy { SingletonImageLoader.get(appContext) }
 
     private var loadedBookId: Int? = null
     /** Instance owning the open book's progress, captured before any reading report is queued. */
@@ -800,12 +801,24 @@ class ReaderViewModel @Inject constructor(
 
     /** Decode a page image through Coil so server / download / local / PDF sources all share one path. */
     private suspend fun loadPageBitmap(url: String): android.graphics.Bitmap? {
+        // Use the session-authenticated page loader — the same one the reader paints with. Komga pages
+        // need the session's OkHttpClient; a bare SingletonImageLoader has no credentials and fails.
+        // Reusing it also hits the already-decoded/cached page instead of a second download.
+        val loader = imageCacheStore.pageLoader.value ?: SingletonImageLoader.get(appContext)
         val request = ImageRequest.Builder(appContext)
             .data(url)
             .allowHardware(false) // the detector reads pixels; hardware bitmaps cannot be read back
             .build()
-        val result = translationImageLoader.execute(request)
-        return runCatching { result.image?.toBitmap() }.getOrNull()
+        val result = loader.execute(request)
+        if (result !is coil3.request.SuccessResult) {
+            val cause = (result as? coil3.request.ErrorResult)?.throwable
+            AppLog.e("MTReader", "page image load failed: $url", cause)
+            return null
+        }
+        return runCatching { result.image.toBitmap() }.getOrElse {
+            AppLog.e("MTReader", "page image toBitmap failed: $url", it)
+            null
+        }
     }
 
     /** Local file that already stands in for this page, in the same precedence as [pageImageUrl]. */
