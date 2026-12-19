@@ -2061,6 +2061,19 @@ fun ReaderScreen(
                     )
                 }
 
+                // Per-page translate action floated OVER the pager as a sibling overlay (like the
+                // page-number capsule), NOT a child inside the page. Inside the pager its hit test lost
+                // to the pager's scroll/tap gestures (tapping it turned the page); as a sibling overlay
+                // its pointer input wins, exactly like iOS where the button outranks the pager gesture.
+                if (translationEnabled && pageInitialized) {
+                    MangaTranslationButton(
+                        pageNumber = page,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(16.dp),
+                    )
+                }
+
                 // Page number (shown while the chrome is hidden, avoiding duplication with the bottom bar)
                 if (settings.showPageNumber && !chromeVisible && pageCount > 0) {
                     // Floated over arbitrary page art: put the text on a scrim capsule so it
@@ -3000,13 +3013,6 @@ private fun PageImage(
             PageTranslationOverlay(
                 pageNumber = page.number,
                 modifier = Modifier.fillMaxSize(),
-            )
-            // Per-page translate action in the corner (iOS pins it bottom-right of the page image).
-            MangaTranslationButton(
-                pageNumber = page.number,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(12.dp),
             )
         }
     }
