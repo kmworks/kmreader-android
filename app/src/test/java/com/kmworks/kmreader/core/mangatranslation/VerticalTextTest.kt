@@ -12,10 +12,22 @@ class VerticalTextTest {
     fun `halfwidth tokens and punctuation become fullwidth then vertical forms`() {
         // Full pipeline: "..." -> ellipsis -> vertical ellipsis form; "..." is not the final glyph.
         assertEquals("すごい︙", VerticalText.normalize("すごい..."))
-        assertEquals("本当！", VerticalText.normalize("本当!"))
-        assertEquals("何？", VerticalText.normalize("何?"))
+        // Android has no CoreText vertical shaping, so ！？ also map to their vertical forms (jedzqer).
+        assertEquals("本当︕", VerticalText.normalize("本当!"))
+        assertEquals("何︖", VerticalText.normalize("何?"))
         // "--" -> em dash -> vertical em dash form.
         assertEquals("あ︱い", VerticalText.normalize("あ--い"))
+    }
+
+    @Test
+    fun `cjk punctuation and brackets map to vertical forms`() {
+        assertEquals("︑", VerticalText.normalize("、"))
+        assertEquals("︒", VerticalText.normalize("。"))
+        assertEquals("︵", VerticalText.normalize("（"))
+        assertEquals("︶", VerticalText.normalize("）"))
+        assertEquals("︽", VerticalText.normalize("《"))
+        assertEquals("︾", VerticalText.normalize("》"))
+        assertEquals("︱", VerticalText.normalize("ー")) // long vowel mark becomes a vertical bar
     }
 
     @Test

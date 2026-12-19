@@ -1,7 +1,8 @@
 package com.kmworks.kmreader.ui.reader
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -40,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Reader-scoped translation access handed down through a CompositionLocal, so [PageImage] can render
@@ -180,18 +183,25 @@ private fun featheredBubbleBitmap(width: Int, height: Int, corner: Float, feathe
 @Composable
 private fun HorizontalBubbleText(text: String, textColor: Color, modifier: Modifier) {
     BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
-        // iOS fitFont: seed near boxHeight*0.35 clamped to 12..17pt, medium weight, centered.
-        val targetSp = (maxHeight.value * 0.35f).coerceIn(12f, 17f)
+        // Measure with StaticLayout and binary-search the largest fitting size (jedzqer BubbleTextScaling)
+        // instead of a fixed height fraction. fontSize converts the fitted px to sp with the SAME
+        // density/fontScale used for measuring, so the rendered glyphs match the measured fit exactly.
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.toPx() }.toInt()
+        val heightPx = with(density) { maxHeight.toPx() }.toInt()
+        val sizePx = BubbleTextFit.horizontalTextSize(text, widthPx, heightPx)
+        val sizeSp = sizePx / (density.fontScale * density.density)
         Text(
             text = text,
             color = textColor,
             style = TextStyle(
-                fontSize = targetSp.sp,
-                lineHeight = (targetSp * 1.25f).sp,
+                fontSize = sizeSp.sp,
+                lineHeight = (sizeSp * 1.25f).sp,
                 textAlign = TextAlign.Center,
                 fontWeight = FontWeight.Medium,
             ),
             maxLines = Int.MAX_VALUE,
+            softWrap = true,
         )
     }
 }
@@ -271,14 +281,34 @@ fun MangaTranslationButton(pageNumber: Int, modifier: Modifier = Modifier) {
             .size(36.dp)
             .clip(CircleShape)
             .background(backgroundColor)
-            // detectTapGestures (not clickable) consumes the down in the Main pass BEFORE the reader's
-            // tap-to-turn detector (which uses requireUnconsumed=false) sees it, so tapping the button
-            // no longer turns the page. onLongPress opens the translation panel like the iOS button.
+            // Consume the down in the INITIAL pass. The reader's tap-to-turn/long-press detector runs
+            // awaitFirstDown(requireUnconsumed=false) in the MAIN pass; consuming in Initial (which runs
+            // first) makes down.isConsumed true for it, so the pager neither turns the page on tap nor
+            // fires its own long-press menu alongside ours. Main-pass detectTapGestures was too late.
             .pointerInput(pageNumber) {
-                detectTapGestures(
-                    onTap = { access.onToggle(pageNumber) },
-                    onLongPress = { access.onLongPress(pageNumber) },
-                )
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    down.consume()
+                    val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: continue
+                            if (!change.pressed) return@withTimeoutOrNull true
+                        }
+                        @Suppress("UNREACHABLE_CODE") false
+                    }
+                    if (up == null) {
+                        // Finger still down past the long-press timeout.
+                        access.onLongPress(pageNumber)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                            if (event.changes.none { it.pressed }) break
+                        }
+                    } else {
+                        access.onToggle(pageNumber)
+                    }
+                }
             },
         contentAlignment = Alignment.Center,
     ) {
