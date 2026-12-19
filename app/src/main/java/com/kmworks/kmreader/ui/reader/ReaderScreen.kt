@@ -589,7 +589,9 @@ fun ReaderScreen(
     // Cover transition: a three-slot deck (the original NativeCoverDeckState) instead of the pager.
     // It follows the same book/ready rules as the scroll states above, and every effect below talks to
     // the shared ReaderTurnState surface so the style can change without touching them.
-    val coverDeck = isPaged && settings.pageTransition == PageTransitionStyle.Cover
+    val coverDeck = isPaged &&
+        (settings.pageTransition == PageTransitionStyle.Cover ||
+            settings.pageTransition == PageTransitionStyle.Refresh)
     val deckState = key(ready, presentedBook.id, isWebtoon) {
         val anchor = if (pageInitialized) page else (uiState.initialPage ?: 1)
         val start = if (ready) {
@@ -1847,6 +1849,7 @@ fun ReaderScreen(
                         rtl = directionNow == ReadingDirection.Rtl,
                         zoomed = zoomed,
                         backgroundColor = readerBackground,
+                        refresh = settings.pageTransition == PageTransitionStyle.Refresh,
                         modifier = Modifier
                             .fillMaxSize()
                             .then(contentVisibilityModifier)

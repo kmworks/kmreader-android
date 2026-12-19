@@ -19,7 +19,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -33,6 +38,7 @@ import androidx.compose.ui.zIndex
 import com.kmworks.kmreader.data.ReaderViewItem
 import com.kmworks.kmreader.data.cellKey
 import kotlin.math.abs
+import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -45,6 +51,11 @@ private const val BoundaryFeedbackMinimumOffset = 8f // boundaryFeedbackMinimumO
 private const val DirectionalDragBias = 4f // directionalDragBias: horizontal must win by this much
 private const val CancelThreshold = 0.5f // cancelThreshold: offsets at/below this count as "not moved"
 private const val TransitionDurationMs = 300 // gestureAnimationDuration (0.3s, curveEaseOut)
+// Refresh (kmreader #1407/#1408): a soft-edged refresh band sweeps in from the edge the incoming
+// page would slide in from, revealing it in place. Mirrors PageRefreshSweepView.
+private const val RefreshFullDragRatio = 0.9f // blendFullDragRatio: drag 90% of the page to fully reveal
+private const val RefreshBandRatio = 0.16f // bandRatio: band length as a fraction of the extent
+private const val RefreshMinBandPx = 48f // minimumBandLength, px
 
 /**
  * The page-turn surface the reader drives regardless of the transition style: the paged modes share
@@ -115,6 +126,9 @@ internal class CoverDeckState(
     var itemCount by mutableIntStateOf(0)
     var rtl by mutableStateOf(false)
     var zoomed by mutableStateOf(false)
+    /** True when the selected style is Refresh: an in-place blend driven by [blendProgress]
+     *  instead of a moving slot. Synced from composition, never read during a drag frame. */
+    var refresh by mutableStateOf(false)
 
     /** Boundary callbacks, wired by the reader: leftover drag at a seam, release, and the haptic hit. */
     var onBoundaryOverscroll: ((distancePx: Float, forward: Boolean) -> Unit)? = null
@@ -138,6 +152,11 @@ internal class CoverDeckState(
 
     /** Translation of the moving slot in px (the original dragOffset). */
     var dragOffset by mutableFloatStateOf(0f)
+        private set
+
+    /** 0..1 reveal progress of the Refresh sweep (the original blendProgress). Read only inside
+     *  draw/layout lambdas, so a drag frame never recomposes. */
+    var blendProgress by mutableFloatStateOf(0f)
         private set
 
     var animating by mutableStateOf(false)
@@ -249,17 +268,26 @@ internal class CoverDeckState(
             return
         }
         targetIndex = target
-        dragOffset = if (directionOffset == 1) {
-            translation
+        if (refresh) {
+            // Blend-in-place: the page never moves; the finger drives the reveal 0..1 instead.
+            // Mirrors the original isBlendTransition branch (dragOffset = 0, blendProgress = ...).
+            dragOffset = 0f
+            blendProgress = (abs(translation) / (extentPx * RefreshFullDragRatio).coerceAtLeast(1f))
+                .coerceIn(0f, 1f)
         } else {
-            // backwardInteractiveOffset: the previous page enters from the edge the finger came
-            // from and can never overshoot its resting place
-            val translationSign = if (translation >= 0f) 1f else -1f
-            val start = -translationSign * extentPx
-            if (start < 0f) {
-                (start + translation).coerceIn(start, 0f)
+            blendProgress = 0f
+            dragOffset = if (directionOffset == 1) {
+                translation
             } else {
-                (start + translation).coerceIn(0f, start)
+                // backwardInteractiveOffset: the previous page enters from the edge the finger came
+                // from and can never overshoot its resting place
+                val translationSign = if (translation >= 0f) 1f else -1f
+                val start = -translationSign * extentPx
+                if (start < 0f) {
+                    (start + translation).coerceIn(start, 0f)
+                } else {
+                    (start + translation).coerceIn(0f, start)
+                }
             }
         }
     }
@@ -372,12 +400,23 @@ internal class CoverDeckState(
             return
         }
         transitionJob = scope.launch {
-            animate(
-                initialValue = dragOffset,
-                targetValue = endOffset,
-                animationSpec = tween(TransitionDurationMs, easing = FastOutSlowInEasing),
-            ) { value, _ ->
-                dragOffset = value
+            if (refresh) {
+                // In-place blend: sweep from wherever the finger left it to fully revealed.
+                animate(
+                    initialValue = blendProgress,
+                    targetValue = 1f,
+                    animationSpec = tween(TransitionDurationMs, easing = FastOutSlowInEasing),
+                ) { value, _ ->
+                    blendProgress = value
+                }
+            } else {
+                animate(
+                    initialValue = dragOffset,
+                    targetValue = endOffset,
+                    animationSpec = tween(TransitionDurationMs, easing = FastOutSlowInEasing),
+                ) { value, _ ->
+                    dragOffset = value
+                }
             }
             if (token == generation) completeTransition(target)
         }
@@ -397,12 +436,23 @@ internal class CoverDeckState(
         }
         animating = true
         transitionJob = scope.launch {
-            animate(
-                initialValue = dragOffset,
-                targetValue = dest,
-                animationSpec = tween(TransitionDurationMs, easing = FastOutSlowInEasing),
-            ) { value, _ ->
-                dragOffset = value
+            if (refresh) {
+                // Blend rollback: sweep back to nothing, leaving the front page in place.
+                animate(
+                    initialValue = blendProgress,
+                    targetValue = 0f,
+                    animationSpec = tween(TransitionDurationMs, easing = FastOutSlowInEasing),
+                ) { value, _ ->
+                    blendProgress = value
+                }
+            } else {
+                animate(
+                    initialValue = dragOffset,
+                    targetValue = dest,
+                    animationSpec = tween(TransitionDurationMs, easing = FastOutSlowInEasing),
+                ) { value, _ ->
+                    dragOffset = value
+                }
             }
             if (token == generation) resetTransition()
         }
@@ -433,6 +483,7 @@ internal class CoverDeckState(
         animating = false
         dragging = false
         dragOffset = 0f
+        blendProgress = 0f
         rubberOffset = 0f
         transitionCommitsOnFinish = false
     }
@@ -481,6 +532,7 @@ internal fun CoverDeck(
     rtl: Boolean,
     zoomed: Boolean,
     backgroundColor: Color,
+    refresh: Boolean = false,
     modifier: Modifier = Modifier,
     pageContent: @Composable (ReaderViewItem, Boolean) -> Unit,
 ) {
@@ -488,6 +540,7 @@ internal fun CoverDeck(
         state.updateItemCount(items.size)
         state.rtl = rtl
         state.zoomed = zoomed
+        state.refresh = refresh
     }
     if (items.isEmpty()) return
     val lastIndex = items.lastIndex
@@ -552,14 +605,26 @@ internal fun CoverDeck(
         // - backward: the back slot (previous) slides in over the front slot (static, still active)
         val backIndex = front - 1
         val middleIndex = front + 1
+        // Refresh is an in-place blend (kmreader #1407/#1408): the incoming slot stays put and is
+        // revealed by a soft-edged sweep from the edge the page would slide in from, while the
+        // current front page stays fully visible underneath. Only the blend target slot is masked.
+        val refreshing = refresh && target != null
+        val incomingIndex = if (forward) middleIndex else backIndex
+        val backMasked = refreshing && incomingIndex == backIndex
+        val middleMasked = refreshing && incomingIndex == middleIndex
+        // The sweep enters from the edge the incoming page would slide in from:
+        // forward LTR / backward RTL enter from the right, the other two from the left.
+        val maskFromRight = forward != rtl
         val slots = buildList {
             if (backIndex in items.indices) {
                 add(
                     CoverSlotSpec(
                         index = backIndex,
-                        visible = backward,
-                        moving = backward,
-                        z = if (backward) 1f else -1f,
+                        visible = if (refreshing) backMasked else backward,
+                        moving = if (refreshing) false else backward,
+                        z = if (refreshing) (if (backMasked) 2f else 0f) else if (backward) 1f else -1f,
+                        refreshMask = backMasked,
+                        maskFromRight = maskFromRight,
                     ),
                 )
             }
@@ -567,9 +632,11 @@ internal fun CoverDeck(
                 add(
                     CoverSlotSpec(
                         index = middleIndex,
-                        visible = forward,
+                        visible = if (refreshing) middleMasked else forward,
                         moving = false,
-                        z = if (forward) 0f else -1f,
+                        z = if (refreshing) (if (middleMasked) 2f else 0f) else if (forward) 0f else -1f,
+                        refreshMask = middleMasked,
+                        maskFromRight = maskFromRight,
                     ),
                 )
             }
@@ -577,8 +644,8 @@ internal fun CoverDeck(
                 CoverSlotSpec(
                     index = front,
                     visible = true,
-                    moving = forward,
-                    z = if (forward) 1f else 0f,
+                    moving = if (refreshing) false else forward,
+                    z = if (refreshing) 0f else if (forward) 1f else 0f,
                 ),
             )
         }
@@ -613,8 +680,13 @@ internal fun CoverDeck(
                                 if (spec.moving && abs(state.dragOffset) > CancelThreshold) 6.dp.toPx() else 0f
                             shape = RectangleShape
                             clip = false
+                            // DstIn below must only mask this slot's own pixels, not the front page
+                            // showing through behind it (the port of UIView.layer.mask).
+                            compositingStrategy =
+                                if (spec.refreshMask) CompositingStrategy.Offscreen else CompositingStrategy.Auto
                         }
                         .background(backgroundColor)
+                        .then(if (spec.refreshMask) Modifier.refreshSweepMask(state, spec.maskFromRight) else Modifier)
                         .then(if (swallowTouches) ConsumeTouchesModifier else Modifier),
                 ) {
                     // Only the front slot's content reacts to input; a neighbour's actions stay
@@ -633,7 +705,53 @@ private class CoverSlotSpec(
     val visible: Boolean,
     val moving: Boolean,
     val z: Float,
+    val refreshMask: Boolean = false,
+    val maskFromRight: Boolean = false,
 )
+
+/**
+ * The Kindle-style reveal mask on the incoming slot (mirrors `PageRefreshSweepView` with
+ * `revealIncoming` polarity). The sweep is a 0..1 alpha ramp: fully opaque from the entry edge up
+ * to `front - band`, a soft band between `front - band` and `front`, transparent beyond. Drawing it
+ * with `DstIn` keeps only the already-revealed part of the page, so the front page beneath shows
+ * through the unrevealed region. `blendProgress` is read during draw, so this never recomposes.
+ */
+private fun Modifier.refreshSweepMask(
+    state: CoverDeckState,
+    fromRight: Boolean,
+): Modifier = drawWithContent {
+    drawContent()
+    val extent = size.width
+    if (extent <= 0f) return@drawWithContent
+    val band = max(extent * RefreshBandRatio, RefreshMinBandPx)
+    val front = state.blendProgress * (extent + band)
+    val solidEnd = (front - band).coerceIn(0f, extent)
+    val bandEnd = front.coerceIn(0f, extent)
+    // Color stops along the sweep direction: opaque body, soft band, transparent remainder.
+    // Handle the degenerate ends so stops stay strictly increasing (Compose requires 0..1).
+    val stops: Array<Pair<Float, Color>>
+    when {
+        bandEnd <= 0f -> stops = arrayOf(0f to Color.Transparent, 1f to Color.Transparent)
+        bandEnd >= extent -> stops = arrayOf(0f to Color.White, 1f to Color.White)
+        solidEnd <= 0f -> stops = arrayOf(
+            0f to Color.White,
+            bandEnd / extent to Color.Transparent,
+            1f to Color.Transparent,
+        )
+        else -> stops = arrayOf(
+            0f to Color.White,
+            solidEnd / extent to Color.White,
+            bandEnd / extent to Color.Transparent,
+            1f to Color.Transparent,
+        )
+    }
+    val start = Offset(if (fromRight) extent else 0f, 0f)
+    val end = Offset(if (fromRight) 0f else extent, 0f)
+    drawRect(
+        brush = Brush.linearGradient(*stops, start = start, end = end),
+        blendMode = BlendMode.DstIn,
+    )
+}
 
 private val ConsumeTouchesModifier = Modifier.pointerInput(Unit) {
     awaitEachGesture {

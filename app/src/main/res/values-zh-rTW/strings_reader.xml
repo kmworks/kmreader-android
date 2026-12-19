@@ -25,6 +25,7 @@
     <string name="reader_transition_title">翻頁動畫樣式</string>
     <string name="reader_transition_scroll">滾動</string>
     <string name="reader_transition_cover">覆蓋</string>
+    <string name="reader_transition_refresh">刷新</string>
     <string name="reader_animate_tap_turns">點按翻頁動畫</string>
     <string name="reader_volume_button_page_turn">音量鍵翻頁</string>
     <string name="reader_volume_button_page_turn_hint">音量上鍵翻到下一頁，音量下鍵翻到上一頁；閱讀時系統音量保持不變。</string>
