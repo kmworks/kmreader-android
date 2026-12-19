@@ -22,8 +22,12 @@ object BuiltInModels {
     const val DETECTOR_REVISION = "16e8a622f91fabc6b5b65c96d32d1183f8843546"
     private const val DETECTOR_BASE =
         "https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/$DETECTOR_REVISION"
+
+    // Pinned to an immutable revision (not `main`) so a later upstream edit can never silently change
+    // the bytes the sha256 pins expect. Verified identical to `main` on 2026-12-19.
+    const val RECOGNIZER_REVISION = "12bc15a682790db3de01b7fbdd44606de545e4b3"
     private const val OCR_BASE =
-        "https://huggingface.co/bluolightning/manga-ocr-tflite/resolve/main"
+        "https://huggingface.co/bluolightning/manga-ocr-tflite/resolve/$RECOGNIZER_REVISION"
 
     val detector = MangaModelInfo(
         id = DETECTOR_ID,
@@ -76,9 +80,9 @@ object BuiltInModels {
             ModelFile(
                 fileName = "vocab.csv",
                 url = "$OCR_BASE/vocab.csv",
-                // Non-LFS file: SHA-256 computed from content would be needed for strict verification.
-                // Left blank so the manager skips hash check for this tiny tokenizer file.
-                sha256 = "",
+                // Non-LFS file, so the hash is computed from the content itself (not an LFS oid).
+                // Verified against the live file on 2026-12-19.
+                sha256 = "b16c1cd27ecce8ede5fd358c706eec910cb632d5e032a8709e7703d0365b6d51",
                 bytes = 48_468L,
             ),
         ),
