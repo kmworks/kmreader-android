@@ -5,15 +5,14 @@ import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.core.api.model.LibraryDto
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import com.kmworks.kmreader.core.data.DetailIdRegistry
-import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.LibraryRepository
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.data.libraryChanges
 import com.kmworks.kmreader.core.data.toUiBook
-import com.kmworks.kmreader.core.data.toUiSeries
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.download.DownloadTaskUi
 import com.kmworks.kmreader.core.download.DownloadedBookUi
+import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.Series
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,8 +35,8 @@ sealed interface OfflineNavigation {
 @HiltViewModel
 class DownloadViewModel @Inject constructor(
     private val downloadRepository: DownloadRepository,
+    private val reachability: ServerReachability,
     private val libraryRepository: LibraryRepository,
-    private val detailRepository: DetailRepository,
     private val contentChangeBus: ContentChangeBus,
 ) : ViewModel() {
 
@@ -111,11 +110,15 @@ class DownloadViewModel @Inject constructor(
         viewModelScope.launch {
             _downloaded.value = downloadRepository.downloadedBooks()
             _storage.value = downloadRepository.usedBytes() to downloadRepository.totalBytes()
-            // Historical downloads have no saved cover yet; once the owning server is active again the
-            // backfill stores it next to the book, so later server switches keep showing it.
-            val coverSaved = downloadRepository.backfillDownloadedCovers()
-            // Same for the metadata snapshot the detail page paints offline (pre-snapshot downloads).
-            downloadRepository.backfillDownloadedSnapshots()
+            // Historical backfills are background network work, not a reason to turn an offline
+            // Downloads visit into a burst of timeouts. Local rows above are already complete.
+            val coverSaved = if (reachability.offline.value) {
+                false
+            } else {
+                downloadRepository.backfillDownloadedCovers().also {
+                    downloadRepository.backfillDownloadedSnapshots()
+                }
+            }
             if (coverSaved) {
                 _downloaded.value = downloadRepository.downloadedBooks()
                 _storage.value = downloadRepository.usedBytes() to downloadRepository.totalBytes()
@@ -163,25 +166,24 @@ class DownloadViewModel @Inject constructor(
     }
 
     /**
-     * Open a downloaded book's detail. The row only stores the DTO id, so resolve the real [Book] through the
-     * server first (it carries the metadata the detail page shows); when offline or deleted, fall back to a
-     * shell built from the download row so the page still opens.
+     * Open a downloaded book's detail from its durable snapshot. Waiting for the single-book GET here made
+     * the Downloads row appear dead for the whole network timeout even though `book.json` already had the
+     * complete body. The detail page performs its own background refresh and overwrites this cached model
+     * when the server answers.
      */
     fun openBookDetails(item: DownloadedBookUi) {
         viewModelScope.launch {
-            val dto = runCatching { detailRepository.bookDetail(item.bookDtoId) }.getOrNull()
+            val dto = runCatching { downloadRepository.cachedBook(item.bookDtoId) }.getOrNull()
             _navigation.value = OfflineNavigation.OpenBook(dto?.toUiBook() ?: offlineBook(item, dto?.seriesId))
         }
     }
 
-    /** Open the series that owns a downloaded book; ignores the request when the series cannot be resolved. */
+    /** Open the series that owns a downloaded book without making local navigation wait for the network. */
     fun openSeriesDetails(item: DownloadedBookUi) {
         viewModelScope.launch {
-            val bookDto = runCatching { detailRepository.bookDetail(item.bookDtoId) }.getOrNull()
-            val seriesDtoId = item.seriesDtoId ?: bookDto?.seriesId ?: return@launch
-            val series = runCatching { detailRepository.seriesDetail(seriesDtoId) }.getOrNull()?.toUiSeries()
-                ?: offlineSeries(seriesDtoId)
-            _navigation.value = OfflineNavigation.OpenSeries(series)
+            val cachedBook = runCatching { downloadRepository.cachedBook(item.bookDtoId) }.getOrNull()
+            val seriesDtoId = item.seriesDtoId ?: cachedBook?.seriesId ?: return@launch
+            _navigation.value = OfflineNavigation.OpenSeries(offlineSeries(seriesDtoId))
         }
     }
 

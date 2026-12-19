@@ -7,6 +7,7 @@ import com.kmworks.kmreader.core.epub.EpubChapter
 import com.kmworks.kmreader.core.epub.EpubHref
 import com.kmworks.kmreader.core.epub.EpubRepository
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
@@ -125,6 +126,7 @@ internal object EpubBookmarkMapping {
 @Singleton
 class EpubBookmarkRepository @Inject constructor(
     private val sessionManager: SessionManager,
+    private val reachability: ServerReachability,
     private val serverProfileStore: ServerProfileStore,
     private val epubRepository: EpubRepository,
     private val store: EpubBookmarkStore,
@@ -180,7 +182,7 @@ class EpubBookmarkRepository @Inject constructor(
         bookDtoId: String,
         chapters: List<EpubChapter>,
     ): Boolean {
-        if (!supportsRemote(cacheNamespace)) return false
+        if (reachability.offline.value || !supportsRemote(cacheNamespace)) return false
         return bookMutex(cacheNamespace, bookDtoId).withLock {
             var snapshot = store.snapshot(cacheNamespace, bookDtoId)
             if (!snapshot.migrated) {
@@ -216,7 +218,7 @@ class EpubBookmarkRepository @Inject constructor(
      * replay the rest; an empty queue costs one DataStore read and no request.
      */
     suspend fun replayAllPending(cacheNamespace: String): Int {
-        if (!supportsRemote(cacheNamespace)) return 0
+        if (reachability.offline.value || !supportsRemote(cacheNamespace)) return 0
         val bookIds = store.pendingSyncBookIds(cacheNamespace)
         if (bookIds.isEmpty()) return 0
         AppLog.i(TAG, "replaying queued bookmarks for ${bookIds.size} book(s)")

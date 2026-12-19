@@ -17,7 +17,7 @@ object ReaderProgressFlush {
         val page: Int,
         val completed: Boolean,
         val progress: Float,
-        /** The last report already wrote this page; only the shelf announcement is missing. */
+        /** The last checkpoint already recorded this page; exit must not duplicate its write. */
         val alreadyReported: Boolean,
     )
 

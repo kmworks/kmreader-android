@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.ui.reader
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -88,5 +89,44 @@ class EpubPositionHistoryTest {
         val (stack, pageTurns) = EpubPositionHistory.afterPageTurn(emptyList(), 2)
         assertTrue(stack.isEmpty())
         assertEquals(0, pageTurns)
+    }
+}
+
+class EpubProgressReportDeduplicatorTest {
+
+    @Test
+    fun `the same locator cannot be claimed by the exit flush twice`() {
+        val deduplicator = EpubProgressReportDeduplicator()
+        assertNotNull(deduplicator.claim("chapter.xhtml", 0.25f, completed = false))
+        assertNull(deduplicator.claim("chapter.xhtml", 0.25f, completed = false))
+    }
+
+    @Test
+    fun `moving to another locator or completing the book is a new report`() {
+        val deduplicator = EpubProgressReportDeduplicator()
+        assertNotNull(deduplicator.claim("chapter.xhtml", 0.25f, completed = false))
+        assertNotNull(deduplicator.claim("chapter.xhtml", 0.50f, completed = false))
+        assertNotNull(deduplicator.claim("chapter.xhtml", 1f, completed = true))
+    }
+
+    @Test
+    fun `a failed report can be retried without clearing a newer claim`() {
+        val deduplicator = EpubProgressReportDeduplicator()
+        val failed = deduplicator.claim("old.xhtml", 0.25f, completed = false)!!
+        assertNotNull(deduplicator.claim("new.xhtml", 0.50f, completed = false))
+
+        deduplicator.releaseIfCurrent(failed)
+        assertNull(deduplicator.claim("new.xhtml", 0.50f, completed = false))
+
+        deduplicator.releaseIfCurrent(EpubProgressCheckpoint("new.xhtml", 0.50f, false))
+        assertNotNull(deduplicator.claim("new.xhtml", 0.50f, completed = false))
+    }
+
+    @Test
+    fun `opening another book resets the claim`() {
+        val deduplicator = EpubProgressReportDeduplicator()
+        assertNotNull(deduplicator.claim("chapter.xhtml", 0.25f, completed = false))
+        deduplicator.reset()
+        assertNotNull(deduplicator.claim("chapter.xhtml", 0.25f, completed = false))
     }
 }

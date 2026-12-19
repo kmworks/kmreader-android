@@ -8,6 +8,7 @@ import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.local.importer.LocalSeriesMetadata
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.ApiClients
+import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.OfflineProgressResolver
 import com.kmworks.kmreader.core.reading.OfflineProgressStore
@@ -38,6 +39,7 @@ import kotlinx.serialization.json.jsonPrimitive
 @Singleton
 class ActionRepository @Inject constructor(
     private val sessionManager: SessionManager,
+    private val reachability: ServerReachability,
     private val contentChangeBus: ContentChangeBus,
     private val localCatalog: com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository,
     private val progressStore: OfflineProgressStore,
@@ -264,11 +266,16 @@ class ActionRepository @Inject constructor(
      * The write is durable before it is attempted: a downloaded book is still a server entity, and
      * an offline PUT used to vanish without a trace. Returning true after a queued write lets the
      * reader close without waiting for the network; the durable intent stays queued for replay.
+     *
+     * [upload] is false for the reader's per-page checkpoints: those still replace the durable pending
+     * intent, but only the exit flush performs an immediate PUT. This avoids a burst of near-simultaneous
+     * writes on a slow connection (and three incidental failures being mistaken for a dead server).
      */
     suspend fun updateBookReadProgress(
         bookDtoId: String,
         page: Int,
         completed: Boolean = false,
+        upload: Boolean = true,
         namespace: String? = null,
         onQueued: (() -> Unit)? = null,
         onDelivered: (() -> Unit)? = null,
@@ -292,12 +299,14 @@ class ActionRepository @Inject constructor(
         // latest resume point only in memory (process death would lose it), and the read/unread
         // path waiting on the same book must not delay its durable queue either.
         val generation = enqueueProgress(ownerNamespace, bookDtoId, pending, onQueued).generation
-        // Deliver asynchronously, serialized per book; superseded intents are skipped inside.
-        launchDelivery(ownerNamespace, bookDtoId, pending, generation, onDelivered) { clients ->
-            clients.books.markBookReadProgress(
-                bookDtoId,
-                ReadProgressUpdateDto(completed = if (pending.completed) true else null, page = pending.page),
-            ).awaitRemoteWrite()
+        if (upload) {
+            // Deliver asynchronously, serialized per book; superseded intents are skipped inside.
+            launchDelivery(ownerNamespace, bookDtoId, pending, generation, onDelivered) { clients ->
+                clients.books.markBookReadProgress(
+                    bookDtoId,
+                    ReadProgressUpdateDto(completed = if (pending.completed) true else null, page = pending.page),
+                ).awaitRemoteWrite()
+            }
         }
         return true
     }
@@ -388,6 +397,9 @@ class ActionRepository @Inject constructor(
     ) {
         val delivered = deliveryLocks.forBook(namespace, bookDtoId).withLock {
             if (progressStore.state(namespace, bookDtoId).pending != pending) return@withLock false
+            // The durable intent stays queued while the server is known to be down. Live writes use
+            // the same gate as replay instead of adding fresh failures to an active outage.
+            if (reachability.offline.value) return@withLock false
             val clients = sessionManager.clients.value
             if (clients == null || clients.cacheNamespace != namespace) return@withLock false
             when (val result = request(clients)) {

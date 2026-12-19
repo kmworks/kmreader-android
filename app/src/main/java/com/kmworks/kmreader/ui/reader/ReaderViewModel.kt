@@ -18,6 +18,7 @@ import com.kmworks.kmreader.core.download.OfflineLibrary
 import com.kmworks.kmreader.core.local.content.LocalBookFormat
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.reading.OfflineProgressResolver
 import com.kmworks.kmreader.core.reading.OfflineProgressStore
@@ -97,6 +98,7 @@ class ReaderViewModel @Inject constructor(
     private val settingsStore: DivinaSettingsStore,
     private val appSettings: AppSettingsStore,
     private val sessionManager: SessionManager,
+    private val reachability: ServerReachability,
     private val progressStore: OfflineProgressStore,
     private val readListReadingService: ReadListReadingService,
     private val adjacentBooksResolver: AdjacentBooksResolver,
@@ -123,6 +125,8 @@ class ReaderViewModel @Inject constructor(
     val soloPages: StateFlow<Set<Int>> = _soloPages.asStateFlow()
 
     private var loadedBookId: Int? = null
+    /** Instance owning the open book's progress, captured before any reading report is queued. */
+    private var readingProgressNamespace: String? = null
 
     /** Bumped on every load; async work from an older load checks it before touching shared state. */
     private var loadGeneration: Int = 0
@@ -214,6 +218,7 @@ class ReaderViewModel @Inject constructor(
     ) {
         if (loadedBookId == book.id) return
         loadedBookId = book.id
+        readingProgressNamespace = null
         val generation = ++loadGeneration
         // Local page indexes are per book; a sibling opened through the reader must not reuse them.
         localPageFiles.clear()
@@ -284,18 +289,58 @@ class ReaderViewModel @Inject constructor(
             runCatching { settingsStore.soloPages(dtoId).first() }
                 .onSuccess { if (isCurrent()) _soloPages.value = it }
 
-            val detail = runCatching { detailRepository.bookDetail(dtoId) }.getOrNull()
-            // A downloaded book still has a server DTO id. The server may be unreachable, so the
-            // durable local intent/mirror is folded in before deciding where to resume; the metadata
-            // saved with the download supplies the server's last sample (and whether it was started at
-            // all) when the GET itself could not answer.
-            val cachedProgress = if (detail == null) {
-                runCatching { downloadRepository.cachedBook(dtoId)?.readProgress }.getOrNull()
+            // Resolve every download-backed input before any server request. A complete download is a
+            // reading source in its own right: waiting for bookDetail/pages first left the reader on its
+            // loading screen for the full network timeout even though every page was already on disk.
+            val downloadKind = runCatching { offlineLibrary.kind(dtoId) }.getOrNull()
+            if (!isCurrent()) return@launch
+            val pageFiles = runCatching { offlineLibrary.pageFiles(dtoId) }.getOrDefault(emptyMap())
+            val archiveEntries = if (downloadKind == DownloadKind.Archive) {
+                runCatching { offlineLibrary.archiveEntries(dtoId) }.getOrDefault(emptyList())
+                    .mapIndexed { index, entry -> (index + 1) to entry }
+                    .toMap()
+            } else {
+                emptyMap()
+            }
+            if (!isCurrent()) return@launch
+            localKind = downloadKind
+            localPageFiles.putAll(pageFiles)
+            localArchiveEntries = archiveEntries
+            val downloadedPages = localPageNumbers(dtoId, downloadKind)
+            // `kind` also exists for paused/partial directories. Only a complete download may replace
+            // the server's full page list; otherwise a partial prefix would look like the whole book.
+            val useDownloadedPages = downloadKind != null &&
+                offlineLibrary.isDownloaded(dtoId) && downloadedPages.isNotEmpty()
+            val cachedDetail = if (useDownloadedPages) {
+                runCatching { downloadRepository.cachedBook(dtoId) }.getOrNull()
             } else {
                 null
             }
-            val namespace = (sessionManager.activeSession.value as? ActiveSession.Komga)
+            val detail = if (useDownloadedPages) {
+                null
+            } else {
+                runCatching { detailRepository.bookDetail(dtoId) }.getOrNull()
+            }
+            // A downloaded book still has a server DTO id. The durable local intent/mirror is folded in
+            // before deciding where to resume; book.json supplies the last server sample offline.
+            val cachedProgress = if (detail == null) {
+                cachedDetail?.readProgress
+                    ?: runCatching { downloadRepository.cachedBook(dtoId)?.readProgress }.getOrNull()
+            } else {
+                null
+            }
+            val activeNamespace = (sessionManager.activeSession.value as? ActiveSession.Komga)
                 ?.config?.cacheNamespace
+            val ownerNamespace = offlineLibrary.ownerNamespace(dtoId)
+            val namespace = if (useDownloadedPages && ownerNamespace.isNotBlank()) {
+                ownerNamespace
+            } else {
+                activeNamespace
+            }
+            readingProgressNamespace = namespace
+            // An owned download opened under another server is fully local. Its pending progress can
+            // be read and queued under the owner, but no metadata/sibling request may use this client.
+            val canQueryActiveServer = !useDownloadedPages || activeNamespace == namespace
             val localProgress = namespace
                 ?.takeIf { !com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId) }
                 ?.let { runCatching { progressStore.state(it, dtoId) }.getOrNull() }
@@ -323,34 +368,20 @@ class ReaderViewModel @Inject constructor(
                     )
                 }
             }
-            val series = runCatching {
-                detail?.seriesId?.let { detailRepository.seriesDetail(it) }
-            }.getOrNull()
+            val series = if (useDownloadedPages) {
+                null
+            } else {
+                runCatching { detail?.seriesId?.let { detailRepository.seriesDetail(it) } }.getOrNull()
+            }
             val seriesDirection = series?.metadata?.readingDirection
             val unreadCount = series?.booksUnreadCount
-            // A newer book may have been opened while metadata was loading: never write its shared
-            // page/download fields from this stale coroutine.
             if (!isCurrent()) return@launch
 
-            // Downloaded content first: the page list may be unreachable offline, in which case the
-            // local files (downloaded pages, archive entries, or rasterized PDF pages) stand in for it.
-            val downloadKind = runCatching { offlineLibrary.kind(dtoId) }.getOrNull()
-            if (!isCurrent()) return@launch
-            // Read every download-backed input before touching shared fields, then check freshness
-            // again: any of these calls may suspend long enough for another book to be opened.
-            val pageFiles = runCatching { offlineLibrary.pageFiles(dtoId) }.getOrDefault(emptyMap())
-            val archiveEntries = if (downloadKind == DownloadKind.Archive) {
-                runCatching { offlineLibrary.archiveEntries(dtoId) }.getOrDefault(emptyList())
-                    .mapIndexed { index, entry -> (index + 1) to entry }
-                    .toMap()
+            val dtos = if (useDownloadedPages) {
+                emptyList()
             } else {
-                emptyMap()
+                runCatching { readerRepository.pages(dtoId) }.getOrDefault(emptyList())
             }
-            if (!isCurrent()) return@launch
-            localKind = downloadKind
-            localPageFiles.putAll(pageFiles)
-            localArchiveEntries = archiveEntries
-            val dtos = runCatching { readerRepository.pages(dtoId) }.getOrDefault(emptyList())
             if (!isCurrent()) return@launch
             val pages = when {
                 dtos.isNotEmpty() -> dtos.map { dto ->
@@ -362,11 +393,10 @@ class ReaderViewModel @Inject constructor(
                         height = dto.height ?: 0,
                     )
                 }
-                downloadKind != null ->
-                    localPageNumbers(dtoId, downloadKind).map { number ->
-                        // Offline the dimensions are unknown; portrait is the same neutral default as above.
-                        ReaderPage(id = number, number = number, width = 0, height = 0)
-                    }
+                useDownloadedPages -> downloadedPages.map { number ->
+                    // Offline the dimensions are unknown; portrait is the same neutral default as above.
+                    ReaderPage(id = number, number = number, width = 0, height = 0)
+                }
                 else -> emptyList()
             }
             // Mirrors the original loadBook: incognito or completed → start from page 0; startAtEnd
@@ -401,9 +431,18 @@ class ReaderViewModel @Inject constructor(
                     )
                 }
             }
+            // Local pages are already visible. Refresh their metadata afterwards instead of making the
+            // first frame pay for these requests; a failure changes nothing the reader is showing.
+            if (useDownloadedPages && canQueryActiveServer && namespace != null) {
+                refreshDownloadedMetadata(dtoId, generation, namespace)
+            }
             // Deferred, like the original: neither the read list context nor the sibling lookup delays the
             // first render, and both are consumed only by the end page and the continuation.
-            if (generation == loadGeneration && _uiState.value.status == ReaderPagesStatus.Ready) {
+            if (generation == loadGeneration && _uiState.value.status == ReaderPagesStatus.Ready && !canQueryActiveServer) {
+                _uiState.update { it.copy(adjacent = ReaderAdjacentBooks(loaded = true)) }
+            } else if (generation == loadGeneration && _uiState.value.status == ReaderPagesStatus.Ready && reachability.offline.value) {
+                _uiState.update { it.copy(adjacent = ReaderAdjacentBooks(failed = true)) }
+            } else if (generation == loadGeneration && _uiState.value.status == ReaderPagesStatus.Ready) {
                 val context = resolveReadListContext(dtoId, readListStableId)
                 if (!isCurrent()) return@launch
                 if (context != null) {
@@ -420,6 +459,48 @@ class ReaderViewModel @Inject constructor(
                     readListReadingService.record(context.readListId, dtoId)
                 }
                 resolveAdjacent(dtoId, context?.readListId, generation)
+            }
+        }
+    }
+
+    /**
+     * Background counterpart of the cache-first download load. It refreshes book.json and the series
+     * fields used by the end page, but deliberately leaves pages and initialPage alone: the reader may
+     * already have moved, and a late server answer must not re-anchor it.
+     */
+    private fun refreshDownloadedMetadata(dtoId: String, generation: Int, namespace: String) {
+        viewModelScope.launch {
+            if (reachability.offline.value) return@launch
+            if (activeProgressNamespace() != namespace || !offlineLibrary.isUsableWith(dtoId, namespace)) {
+                return@launch
+            }
+            val detail = runCatching { detailRepository.bookDetail(dtoId) }.getOrNull() ?: return@launch
+            if (activeProgressNamespace() != namespace || !offlineLibrary.isUsableWith(dtoId, namespace)) {
+                return@launch
+            }
+            runCatching { downloadRepository.saveCachedBook(dtoId, detail) }
+            val local = runCatching { progressStore.state(namespace, dtoId) }.getOrNull()
+            val liveProgress = detail.readProgress
+            if (liveProgress != null && local?.pending == null) {
+                runCatching {
+                    progressStore.updateMirror(
+                        namespace,
+                        dtoId,
+                        OfflineProgressResolver.mirrorFromServer(
+                            liveProgress,
+                            progressionJson = local?.mirror?.progressionJson,
+                        ),
+                    )
+                }
+            }
+            val series = runCatching { detailRepository.seriesDetail(detail.seriesId) }.getOrNull()
+            if (generation != loadGeneration || _uiState.value.bookDtoId != dtoId) return@launch
+            _uiState.update { state ->
+                if (generation != loadGeneration || state.bookDtoId != dtoId) state
+                else state.copy(
+                    seriesDirection = series?.metadata?.readingDirection ?: state.seriesDirection,
+                    unreadCount = series?.booksUnreadCount ?: state.unreadCount,
+                )
             }
         }
     }
@@ -485,7 +566,13 @@ class ReaderViewModel @Inject constructor(
     fun refreshUnreadCount() {
         val dtoId = _uiState.value.bookDtoId ?: return
         val generation = loadGeneration
+        val namespace = readingProgressNamespace
+        if (namespace == null || activeProgressNamespace() != namespace) return
         viewModelScope.launch {
+            if (reachability.offline.value) return@launch
+            if (activeProgressNamespace() != namespace || !offlineLibrary.isUsableWith(dtoId, namespace)) {
+                return@launch
+            }
             val detail = runCatching { detailRepository.bookDetail(dtoId) }.getOrNull()
             val series = runCatching {
                 detail?.seriesId?.let { detailRepository.seriesDetail(it) }
@@ -603,6 +690,16 @@ class ReaderViewModel @Inject constructor(
             ?: localPages[pageNumber]
 
     /**
+     * Already-materialized preview for a dragging page-jump slider. Unlike [pageThumbnailModel],
+     * this never starts a network request or local derivation, so the strip can follow the gesture
+     * without generating a new thumbnail for every page it crosses.
+     */
+    fun cachedPageThumbnailModel(pageNumber: Int): Any? {
+        localPageVersion.intValue
+        return localPageFile(pageNumber)?.toURI()?.toString()
+    }
+
+    /**
      * Preview model for the page-jump strip: a 300px server thumbnail, or the extracted local page
      * file (the sheet decodes it at a bounded size). On My Device has no thumbnail endpoint, but it
      * does have the same per-page file provider as the reader itself; a page that is not derived yet
@@ -615,6 +712,16 @@ class ReaderViewModel @Inject constructor(
         localPageFile(pageNumber)?.let { return it.toURI().toString() }
         if (com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)) {
             probePage(pageNumber)
+            return null
+        }
+        // A downloaded CBZ/PDF has no server thumbnail while offline. Derive its preview through
+        // the same bounded path as the full page instead of leaving every card on a dead URL.
+        if (localArchiveEntries.containsKey(pageNumber)) {
+            requestArchivePage(dtoId, pageNumber)
+            return null
+        }
+        if (localKind == DownloadKind.Pdf && offlineLibrary.pdfFile(dtoId) != null) {
+            requestPdfPage(dtoId, pageNumber)
             return null
         }
         return readerRepository.pageThumbnailUrl(dtoId, pageNumber)
@@ -779,6 +886,9 @@ class ReaderViewModel @Inject constructor(
                 bookDtoId = submission.dtoId,
                 page = submission.page,
                 completed = submission.completed,
+                // Page turns are durable checkpoints only. The exit flush is the sole immediate upload,
+                // so leaving the reader cannot fire a backlog of PUTs into an already weak connection.
+                upload = submission.announce,
                 namespace = submission.namespace,
                 // Announce as soon as the exit flush is durable (so offline shelves update), then
                 // again once the server accepted it so aggregates refresh with the new values.
@@ -830,7 +940,7 @@ class ReaderViewModel @Inject constructor(
         enqueueProgress(
             ProgressSubmission(
                 dtoId = dtoId,
-                namespace = activeProgressNamespace(),
+                namespace = readingProgressNamespace,
                 page = page,
                 completed = completed,
                 announce = false,
@@ -860,10 +970,9 @@ class ReaderViewModel @Inject constructor(
             pageCount = pageCount,
         ) ?: return
         if (target.alreadyReported) {
-            // The write already happened on the last settled page, but On My Device has no SSE echo
-            // and per-page reports are deliberately silent: without this announcement the shelves
-            // only catch up on a manual pull-to-refresh. The bus defers it while the reader is open
-            // and folds progress changes, so this stays one event for the whole session.
+            // No movement since the last checkpoint means no new write and, importantly, no exit PUT.
+            // The local shelves still need the session's final value because per-page checkpoints are
+            // deliberately silent and On My Device has no SSE echo.
             actionRepository.announceBookProgress(dtoId, target.completed, target.progress)
             return
         }
@@ -876,7 +985,7 @@ class ReaderViewModel @Inject constructor(
         enqueueProgress(
             ProgressSubmission(
                 dtoId = dtoId,
-                namespace = activeProgressNamespace(),
+                namespace = readingProgressNamespace,
                 page = target.page,
                 completed = target.completed,
                 announce = true,

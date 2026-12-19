@@ -44,7 +44,7 @@ import retrofit2.converter.scalars.ScalarsConverterFactory
 class ApiClients(
     config: ServerConfig,
     timeoutSeconds: Int = DEFAULT_TIMEOUT_SECONDS,
-    reachability: ServerReachability? = null,
+    private val reachability: ServerReachability? = null,
     private val sessionTokens: SessionTokenStore? = null,
 ) {
 
@@ -148,6 +148,14 @@ class ApiClients(
     /** Build an authenticated SSE EventSource (endpoint supplied by the caller). */
     fun newEventSource(request: Request, listener: EventSourceListener): EventSource =
         EventSources.createFactory(sseHttpClient).newEventSource(request, listener)
+
+    /**
+     * A frame received on this client's live SSE socket is direct proof that the server is reachable.
+     * Without this, later API failures could mark the app offline while that socket kept delivering.
+     */
+    fun recordReachable() {
+        reachability?.recordSuccess(reachabilitySession)
+    }
 
     private val retrofit: Retrofit = Retrofit.Builder()
         .baseUrl(config.normalizedBaseUrl + "/")

@@ -47,6 +47,10 @@ data class DownloadMeta(
     fun coverFile(dir: File): File? =
         File(dir, COVER_FILE).takeIf { it.isFile && it.length() > 0L }
 
+    /** Legacy unowned directories retain the old best-effort behavior; owned ones never cross instances. */
+    fun isUsableWith(cacheNamespace: String): Boolean =
+        this.cacheNamespace.isBlank() || this.cacheNamespace == cacheNamespace
+
     /** A download is complete when every page is present, or the single file is present. */
     fun isComplete(dir: File): Boolean = when (kind) {
         DownloadKind.Pages -> pageCount > 0 && pageFiles(dir).size >= pageCount
