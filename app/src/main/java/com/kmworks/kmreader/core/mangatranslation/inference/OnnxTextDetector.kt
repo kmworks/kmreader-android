@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.graphics.Bitmap
 import androidx.core.graphics.scale
+import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.model.DetectedRegion
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -69,15 +70,42 @@ class OnnxTextDetector(
                     sizeTensor.use { sizes ->
                         val inputs = mapOf("images" to img, "orig_target_sizes" to sizes)
                         session.run(inputs).use { result ->
+                            // Diagnostic dump: output names/shapes/types, so a 0-region page can be traced
+                            // to a wrong tensor name, an unexpected dtype, or an unexpected coordinate space.
+                            result.forEach { entry ->
+                                val t = entry.value as? OnnxTensor
+                                val info = t?.info
+                                AppLog.i(
+                                    APP_TAG,
+                                    "output ${entry.key}: type=${t?.value?.javaClass?.simpleName} info=$info",
+                                )
+                            }
                             val labels = (result.get("labels").orElse(null) as? OnnxTensor)?.value as? LongArray
-                                ?: return@withLock emptyList()
+                            if (labels == null) {
+                                AppLog.e(APP_TAG, "labels tensor is not a LongArray; aborting detection")
+                                return@withLock emptyList()
+                            }
                             val boxes = (result.get("boxes").orElse(null) as? OnnxTensor)?.value as? FloatArray
-                                ?: return@withLock emptyList()
+                            if (boxes == null) {
+                                AppLog.e(APP_TAG, "boxes tensor is not a FloatArray; aborting detection")
+                                return@withLock emptyList()
+                            }
                             val scores = (result.get("scores").orElse(null) as? OnnxTensor)?.value as? FloatArray
-                                ?: return@withLock emptyList()
+                            if (scores == null) {
+                                AppLog.e(APP_TAG, "scores tensor is not a FloatArray; aborting detection")
+                                return@withLock emptyList()
+                            }
 
                             val raw = mutableListOf<DetectionPostprocess.RawDetection>()
                             val count = scores.size
+                            // Log the score distribution and coordinate range of the strongest detections,
+                            // to tell "model found nothing" apart from "coordinates in the wrong space".
+                            val topScores = scores.sortedDescending().take(5)
+                            AppLog.i(
+                                APP_TAG,
+                                "raw detections=$count, topScores=$topScores, " +
+                                    "labels distinct=${labels.toSet()}, boxes sample=${boxes.take(8)}",
+                            )
                             for (i in 0 until count) {
                                 if (i * 4 + 3 >= boxes.size) break
                                 raw.add(
@@ -91,10 +119,15 @@ class OnnxTextDetector(
                                     ),
                                 )
                             }
+                            // The model outputs boxes in ORIGINAL-image pixels (it receives
+                            // orig_target_sizes=[w,h]), so both the clamp and the normalization must run
+                            // in that same page space. Passing the 640 input size here clamped every
+                            // box past 640px down to a zero-width sliver, which the size filter then
+                            // dropped — that is why a real page came back with 0 regions.
                             return@withLock DetectionPostprocess.process(
                                 raw = raw,
-                                cropWidth = inputSize,
-                                cropHeight = inputSize,
+                                cropWidth = w,
+                                cropHeight = h,
                                 pageWidth = w,
                                 pageHeight = h,
                                 baseThreshold = baseThreshold,
