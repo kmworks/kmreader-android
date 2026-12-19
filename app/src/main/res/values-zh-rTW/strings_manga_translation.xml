@@ -46,4 +46,6 @@
     <string name="manga_translation_section_cache">快取</string>
     <string name="manga_translation_clear_cache">清除翻譯快取</string>
     <string name="manga_translation_clear_cache_subtitle">重新偵測並翻譯每一頁</string>
+    <string name="manga_translation_fetch_models">取得模型</string>
+    <string name="manga_translation_test_translation">測試翻譯</string>
 </resources>

@@ -46,4 +46,6 @@
     <string name="manga_translation_section_cache">Cache</string>
     <string name="manga_translation_clear_cache">Clear Translation Cache</string>
     <string name="manga_translation_clear_cache_subtitle">Re-run detection and translation on every page</string>
+    <string name="manga_translation_fetch_models">Fetch Models</string>
+    <string name="manga_translation_test_translation">Test Translation</string>
 </resources>

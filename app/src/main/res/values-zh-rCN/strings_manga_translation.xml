@@ -46,4 +46,6 @@
     <string name="manga_translation_section_cache">缓存</string>
     <string name="manga_translation_clear_cache">清除翻译缓存</string>
     <string name="manga_translation_clear_cache_subtitle">重新检测并翻译每一页</string>
+    <string name="manga_translation_fetch_models">获取模型</string>
+    <string name="manga_translation_test_translation">测试翻译</string>
 </resources>

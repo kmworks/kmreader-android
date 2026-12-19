@@ -1,10 +1,12 @@
 package com.kmworks.kmreader.core.mangatranslation.network
 
+import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
 import com.kmworks.kmreader.core.mangatranslation.model.TranslatedBlock
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -47,6 +49,11 @@ class TranslationProviderClient @Inject constructor() {
             ApiFormat.Gemini -> buildGeminiBody(provider.model, systemPrompt, segments)
         }
         val endpoint = buildEndpoint(provider)
+        AppLog.i(
+            "MTTranslate",
+            "translate POST ${endpoint.replace(Regex("key=[^&]+"), "key=***")} " +
+                "(format=${provider.format}, model=${provider.model}, segments=${segments.size})",
+        )
         val request = Request.Builder()
             .url(endpoint)
             .addHeader("Authorization", "Bearer ${provider.apiKey}")
@@ -78,17 +85,74 @@ class TranslationProviderClient @Inject constructor() {
     private fun buildEndpoint(provider: TranslationProvider): String {
         val base = provider.baseUrl.trimEnd('/')
         return when (provider.format) {
-            ApiFormat.OpenAICompatible -> {
-                if (base.endsWith("/chat/completions")) base else "$base/v1/chat/completions"
+            ApiFormat.OpenAICompatible -> when {
+                base.endsWith("/chat/completions") -> base
+                // Users often paste the API root WITH /v1 already; appending another /v1 yields
+                // /v1/v1/chat/completions and a 404. Handle all three common base shapes.
+                base.endsWith("/v1") -> "$base/chat/completions"
+                else -> "$base/v1/chat/completions"
             }
-            ApiFormat.OpenAIResponses -> {
-                if (base.endsWith("/responses")) base else "$base/v1/responses"
+            ApiFormat.OpenAIResponses -> when {
+                base.endsWith("/responses") -> base
+                base.endsWith("/v1") -> "$base/responses"
+                else -> "$base/v1/responses"
             }
             ApiFormat.Gemini -> {
                 val model = provider.model
                 "$base/v1beta/models/$model:generateContent?key=${provider.apiKey}"
             }
         }
+    }
+
+    /** Endpoint for the models list, mirroring iOS `endpoint("models")` with the same /v1 handling. */
+    private fun buildModelsEndpoint(provider: TranslationProvider): String {
+        val base = provider.baseUrl.trimEnd('/')
+        return when {
+            base.endsWith("/models") -> base
+            base.endsWith("/v1") -> "$base/models"
+            else -> "$base/v1/models"
+        }
+    }
+
+    /**
+     * Fetch the provider's model ids (GET {base}/models), mirroring iOS `MangaProviderModelService`.
+     * Also serves as the connectivity test: a successful call proves base URL + API key work.
+     * Throws [TranslationException] with a readable reason on failure.
+     */
+    fun fetchModels(provider: TranslationProvider): List<String> {
+        if (provider.apiKey.isBlank()) throw TranslationException("请先填写 API Key")
+        val endpoint = buildModelsEndpoint(provider)
+        val request = Request.Builder()
+            .url(endpoint)
+            .addHeader("Authorization", "Bearer ${provider.apiKey}")
+            .addHeader("Accept", "application/json")
+            .get()
+            .build()
+        val response = try {
+            client.newCall(request).execute()
+        } catch (e: IOException) {
+            throw TranslationException("网络请求失败：${e.message ?: "未知错误"}", e)
+        }
+        response.use { resp ->
+            val text = resp.body.string()
+            if (!resp.isSuccessful) {
+                throw TranslationException("HTTP ${resp.code}: ${text.take(200)}")
+            }
+            return parseModelIds(text)
+        }
+    }
+
+    /** Parse `{ "data": [ { "id": "..." }, ... ] }`, returning distinct sorted ids. */
+    private fun parseModelIds(text: String): List<String> {
+        val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+            ?: throw TranslationException("响应不是有效的模型列表")
+        val data = root["data"] as? kotlinx.serialization.json.JsonArray
+            ?: throw TranslationException("响应缺少 data 数组")
+        return data.mapNotNull { item ->
+            (item as? kotlinx.serialization.json.JsonObject)
+                ?.get("id")?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+                ?.content?.trim()
+        }.filter { it.isNotEmpty() }.distinct().sorted()
     }
 
     private fun buildChatBody(model: String, system: String, segments: List<Pair<Int, String>>): String {

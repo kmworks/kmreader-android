@@ -9,15 +9,20 @@ import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
+import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
+import com.kmworks.kmreader.core.mangatranslation.network.MangaTranslationPrompt
+import com.kmworks.kmreader.core.mangatranslation.network.TranslationProviderClient
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.network.instanceStorageKey
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -31,6 +36,7 @@ class MangaTranslationSettingsViewModel @Inject constructor(
     private val modelManager: ModelManager,
     private val translationStore: TranslationStore,
     private val sessionManager: SessionManager,
+    private val providerClient: TranslationProviderClient,
 ) : ViewModel() {
 
     val preferences: StateFlow<TranslationPreferences> = settings.preferences
@@ -84,6 +90,74 @@ class MangaTranslationSettingsViewModel @Inject constructor(
     /** Drop every cached page translation of the active instance (e.g. after a recognition-code fix). */
     fun clearTranslationCache() = launch {
         translationStore.clearInstance(sessionManager.activeSession.value.instanceStorageKey())
+    }
+
+    /** Models returned by the last successful Fetch Models, for the model picker dropdown. */
+    private val _availableModels = MutableStateFlow<List<String>>(emptyList())
+    val availableModels: StateFlow<List<String>> = _availableModels
+
+    private val _fetchingModels = MutableStateFlow(false)
+    val fetchingModels: StateFlow<Boolean> = _fetchingModels
+
+    /** Result of the last fetch/test: success message or a readable failure reason. */
+    private val _fetchMessage = MutableStateFlow<String?>(null)
+    val fetchMessage: StateFlow<String?> = _fetchMessage
+
+    /**
+     * Fetch the provider's model list (iOS "Fetch Models"). Doubles as the connectivity test: a
+     * successful call proves the base URL + API key work, and the message reports the outcome either way.
+     */
+    fun fetchModels(baseUrl: String, apiKey: String, format: ApiFormat) = launch {
+        _fetchingModels.value = true
+        _fetchMessage.value = null
+        val provider = TranslationProvider(
+            id = "", displayName = "", format = format,
+            baseUrl = baseUrl.trim(), apiKey = apiKey.trim(), model = "",
+        )
+        runCatching { withContext(Dispatchers.IO) { providerClient.fetchModels(provider) } }
+            .onSuccess { models ->
+                _availableModels.value = models
+                _fetchMessage.value = if (models.isEmpty()) "连接成功，但未返回模型" else "连接成功，已加载 ${models.size} 个模型"
+            }
+            .onFailure { e ->
+                _availableModels.value = emptyList()
+                _fetchMessage.value = e.message ?: "连接失败"
+            }
+        _fetchingModels.value = false
+    }
+
+    private val _testing = MutableStateFlow(false)
+    val testing: StateFlow<Boolean> = _testing
+
+    /** Result of the last translation test: the translated text on success, or the failure reason. */
+    private val _testMessage = MutableStateFlow<String?>(null)
+    val testMessage: StateFlow<String?> = _testMessage
+
+    /**
+     * Send a REAL translation request with a short probe text (iOS `testProvider`), so the test proves
+     * the provider can actually translate with the entered model — not merely that it is reachable.
+     * Shows the returned translation on success.
+     */
+    fun testTranslation(baseUrl: String, apiKey: String, format: ApiFormat, model: String) = launch {
+        _testing.value = true
+        _testMessage.value = null
+        val provider = TranslationProvider(
+            id = "", displayName = "", format = format,
+            baseUrl = baseUrl.trim(), apiKey = apiKey.trim(), model = model.trim(),
+        )
+        val prefs = settings.currentPreferences()
+        val testText = if (prefs.sourceLanguage.startsWith("ja")) "これはテストです。" else "This is a test."
+        val prompt = MangaTranslationPrompt.systemPrompt(prefs.sourceLanguage, prefs.targetLanguage)
+        runCatching {
+            withContext(Dispatchers.IO) {
+                providerClient.translate(provider, listOf(0 to testText), prompt)
+            }
+        }.onSuccess { blocks ->
+            _testMessage.value = blocks.joinToString(" / ") { it.text }.ifEmpty { "翻译成功，但返回为空" }
+        }.onFailure { e ->
+            _testMessage.value = e.message ?: "测试失败"
+        }
+        _testing.value = false
     }
 
     /** The built-in models to list (detector first, then recognizer). */

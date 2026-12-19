@@ -1,15 +1,27 @@
 package com.kmworks.kmreader.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -160,6 +172,7 @@ fun MangaTranslationSettingsScreen(
     if (adding) {
         ProviderDialog(
             initial = null,
+            viewModel = viewModel,
             onDismiss = { adding = false },
             onSave = {
                 viewModel.saveProvider(it)
@@ -171,6 +184,7 @@ fun MangaTranslationSettingsScreen(
     editing?.let { provider ->
         ProviderDialog(
             initial = provider,
+            viewModel = viewModel,
             onDismiss = { editing = null },
             onSave = {
                 viewModel.saveProvider(it)
@@ -222,6 +236,7 @@ private fun ModelRow(
 @Composable
 private fun ProviderDialog(
     initial: TranslationProvider?,
+    viewModel: MangaTranslationSettingsViewModel,
     onDismiss: () -> Unit,
     onSave: (TranslationProvider) -> Unit,
     onDelete: (() -> Unit)?,
@@ -234,6 +249,12 @@ private fun ProviderDialog(
     val id = remember { initial?.id ?: UUID.randomUUID().toString() }
     val valid = name.isNotBlank() && baseUrl.isNotBlank() && model.isNotBlank() &&
         (initial != null || apiKey.isNotBlank())
+    val availableModels by viewModel.availableModels.collectAsStateWithLifecycle()
+    val fetchingModels by viewModel.fetchingModels.collectAsStateWithLifecycle()
+    val fetchMessage by viewModel.fetchMessage.collectAsStateWithLifecycle()
+    val testing by viewModel.testing.collectAsStateWithLifecycle()
+    val testMessage by viewModel.testMessage.collectAsStateWithLifecycle()
+    var modelMenuOpen by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -272,14 +293,76 @@ private fun ProviderDialog(
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = model,
-                    onValueChange = { model = it },
-                    label = { Text(stringResource(R.string.manga_translation_provider_model)) },
-                    placeholder = { Text(stringResource(R.string.manga_translation_provider_model_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                // Model row: free text plus a dropdown once models are fetched (mirrors iOS Fetch Models).
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = model,
+                        onValueChange = { model = it },
+                        label = { Text(stringResource(R.string.manga_translation_provider_model)) },
+                        placeholder = { Text(stringResource(R.string.manga_translation_provider_model_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (availableModels.isNotEmpty()) {
+                        Box {
+                            IconButton(onClick = { modelMenuOpen = true }) {
+                                Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
+                            }
+                            DropdownMenu(
+                                expanded = modelMenuOpen,
+                                onDismissRequest = { modelMenuOpen = false },
+                            ) {
+                                availableModels.forEach { available ->
+                                    DropdownMenuItem(
+                                        text = { Text(available) },
+                                        onClick = {
+                                            model = available
+                                            modelMenuOpen = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                // Fetch models (also the connectivity test) and an explicit test button.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { viewModel.fetchModels(baseUrl, apiKey, format) },
+                        enabled = !fetchingModels && baseUrl.isNotBlank() && apiKey.isNotBlank(),
+                    ) {
+                        if (fetchingModels) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(stringResource(R.string.manga_translation_fetch_models))
+                        }
+                    }
+                    // Test translation sends a real probe translation with the entered model.
+                    TextButton(
+                        onClick = { viewModel.testTranslation(baseUrl, apiKey, format, model) },
+                        enabled = !testing && baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank(),
+                    ) {
+                        if (testing) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Text(stringResource(R.string.manga_translation_test_translation))
+                        }
+                    }
+                }
+                fetchMessage?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                testMessage?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 SettingsPickerRow(
                     title = stringResource(R.string.manga_translation_provider_format),
                     selectedLabel = formatLabel(format),
