@@ -43,4 +43,7 @@
     <string name="manga_translation_include_metadata_title">Include Series Metadata</string>
     <string name="manga_translation_include_metadata_subtitle">Send the series title and author as translation context</string>
 
+    <string name="manga_translation_section_cache">Cache</string>
+    <string name="manga_translation_clear_cache">Clear Translation Cache</string>
+    <string name="manga_translation_clear_cache_subtitle">Re-run detection and translation on every page</string>
 </resources>

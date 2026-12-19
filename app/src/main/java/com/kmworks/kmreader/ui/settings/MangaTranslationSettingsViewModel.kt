@@ -3,12 +3,15 @@ package com.kmworks.kmreader.ui.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
+import com.kmworks.kmreader.core.mangatranslation.data.TranslationStore
 import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
+import com.kmworks.kmreader.core.network.SessionManager
+import com.kmworks.kmreader.core.network.instanceStorageKey
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -26,6 +29,8 @@ import javax.inject.Inject
 class MangaTranslationSettingsViewModel @Inject constructor(
     private val settings: TranslationSettingsStore,
     private val modelManager: ModelManager,
+    private val translationStore: TranslationStore,
+    private val sessionManager: SessionManager,
 ) : ViewModel() {
 
     val preferences: StateFlow<TranslationPreferences> = settings.preferences
@@ -74,6 +79,11 @@ class MangaTranslationSettingsViewModel @Inject constructor(
     fun deleteModel(info: MangaModelInfo) = launch {
         modelManager.delete(info)
         modelManager.refreshStatus()
+    }
+
+    /** Drop every cached page translation of the active instance (e.g. after a recognition-code fix). */
+    fun clearTranslationCache() = launch {
+        translationStore.clearInstance(sessionManager.activeSession.value.instanceStorageKey())
     }
 
     /** The built-in models to list (detector first, then recognizer). */

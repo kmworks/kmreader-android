@@ -43,4 +43,7 @@
     <string name="manga_translation_include_metadata_title">包含系列元資料</string>
     <string name="manga_translation_include_metadata_subtitle">將系列標題與作者作為翻譯脈絡</string>
 
+    <string name="manga_translation_section_cache">快取</string>
+    <string name="manga_translation_clear_cache">清除翻譯快取</string>
+    <string name="manga_translation_clear_cache_subtitle">重新偵測並翻譯每一頁</string>
 </resources>

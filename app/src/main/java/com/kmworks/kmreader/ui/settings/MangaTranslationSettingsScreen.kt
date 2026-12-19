@@ -145,6 +145,15 @@ fun MangaTranslationSettingsScreen(
                     )
                 }
             }
+
+            item {
+                SettingsSection(title = stringResource(R.string.manga_translation_section_cache)) {
+                    SettingsDangerRow(
+                        text = stringResource(R.string.manga_translation_clear_cache),
+                        onClick = viewModel::clearTranslationCache,
+                    )
+                }
+            }
         }
     }
 

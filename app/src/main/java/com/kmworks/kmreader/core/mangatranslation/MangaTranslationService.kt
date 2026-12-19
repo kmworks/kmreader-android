@@ -72,6 +72,7 @@ class MangaTranslationService @Inject constructor(
         generations[cacheKey] = generation
 
         cache.get(key)?.let { cached ->
+            AppLog.i(APP_TAG, "translate page ${key.pageNumber}: cache hit (${cached.blocks.size} blocks)")
             flow.value = TranslationState.Ready(cached)
             return@withContext flow.value
         }

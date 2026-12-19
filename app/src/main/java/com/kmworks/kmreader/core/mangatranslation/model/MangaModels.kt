@@ -112,9 +112,16 @@ data class PageTranslationKey(
     }
 }
 
-/** Composite signature of the two local models; changing either invalidates every cached page. */
+/**
+ * Composite signature of the two local models; changing either invalidates every cached page.
+ *
+ * The trailing token is the INFERENCE-CODE version, not the model version: it must be bumped whenever
+ * a code change alters recognition results (preprocessing, coordinate space, post-processing, decode).
+ * v2 = detector boxes are clamped in original-page space (the 640-space clamp bug returned 0 regions
+ * and cached empty pages, which must not be served once the bug is fixed).
+ */
 fun modelSignature(detectorSha256: String, recognizerSha256: String): String =
-    listOf(detectorSha256, recognizerSha256, "android-1").joinToString(":")
+    listOf(detectorSha256, recognizerSha256, "android-2").joinToString(":")
 
 /** Source/target languages plus provider identity, mirroring iOS `providerSignature`. */
 fun providerSignature(
