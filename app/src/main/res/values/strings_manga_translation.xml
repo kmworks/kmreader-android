@@ -35,7 +35,6 @@
     <string name="manga_translation_model_ready">Ready</string>
     <string name="manga_translation_model_not_downloaded">Not downloaded</string>
     <string name="manga_translation_model_failed">Download failed</string>
-    <string name="manga_translation_model_error">Download failed. Check the connection and try again.</string>
 
     <string name="manga_translation_section_language">Languages</string>
     <string name="manga_translation_source_language">Source Language</string>

@@ -417,7 +417,8 @@ private fun ProviderDialog(
 @Composable
 private fun languageLabel(code: String): String {
     // Localized language names (i18n) for both the selected value and every menu option.
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    // LocalConfiguration is the observable locale source (Locale.getDefault() is not observable in composables).
+    val locale = LocalConfiguration.current.locales[0]
     return MangaTranslationLanguage.displayName(code, locale)
 }
 
