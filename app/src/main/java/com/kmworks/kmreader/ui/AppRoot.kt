@@ -48,6 +48,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
@@ -1076,11 +1077,26 @@ fun AppRoot(
                 }
             }
         }
-        // The offline pill floats at the top centre, above every tab page and every pushed page
-        // (reader included): the frosted top bars keep their title left and actions right, so the
-        // centre is free everywhere. Drawn before the update dialog, which still tops it.
+        // A complete download owned by this instance makes the topmost reader self-sufficient: keep
+        // the offline pill out of that reading view. Any non-reader page, an unfinished download, or
+        // another server's same-id book keeps the normal indicator and its retry action.
+        val currentReaderRoute = topEntry?.route as? ReaderRoute
+        val readerBookDtoId = currentReaderRoute?.let { route ->
+            route.bookDtoId ?: DetailIdRegistry.bookDtoId(route.book.id)
+        }
+        val readerHasOfflineContent by produceState(
+            initialValue = false,
+            readerBookDtoId,
+            downloadedIndex,
+            sessionEpoch,
+        ) {
+            value = readerBookDtoId != null &&
+                rootViewModel.isBookDownloadedForActiveInstance(readerBookDtoId)
+        }
+        // The offline pill floats at the top centre, above every tab page and every pushed page.
+        // Drawn before the update dialog, which still tops it.
         OfflineIndicator(
-            visible = serverOffline,
+            visible = serverOffline && (currentReaderRoute == null || !readerHasOfflineContent),
             probing = probingServer,
             onRetry = rootViewModel::retryConnection,
             modifier = Modifier

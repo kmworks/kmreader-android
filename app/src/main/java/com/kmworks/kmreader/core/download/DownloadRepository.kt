@@ -511,11 +511,16 @@ class DownloadRepository @Inject constructor(
         saved
     }
 
-    /** Integrity check: the directory exists and holds everything the meta kind requires. */
-    suspend fun isBookDownloaded(bookDtoId: String): Boolean = withContext(Dispatchers.IO) {
-        val dir = File(downloadsDir, bookDtoId)
-        DownloadMeta.read(dir)?.isComplete(dir) == true
-    }
+    /**
+     * Integrity check: the directory exists and holds everything the meta kind requires. When
+     * [cacheNamespace] is supplied, a download owned by another instance does not count.
+     */
+    suspend fun isBookDownloaded(bookDtoId: String, cacheNamespace: String? = null): Boolean =
+        withContext(Dispatchers.IO) {
+            val dir = File(downloadsDir, bookDtoId)
+            val meta = DownloadMeta.read(dir) ?: return@withContext false
+            meta.isComplete(dir) && (cacheNamespace == null || meta.isUsableWith(cacheNamespace))
+        }
 
     /**
      * Page count recorded with the completed download. The detail page needs it to turn a stored page

@@ -114,6 +114,12 @@ class RootViewModel @Inject constructor(
      */
     val taskQueue: StateFlow<TaskQueueStore.Snapshot> = taskQueueStore.snapshot
 
+    /** Whether this exact book can be read from a complete download owned by the active instance. */
+    suspend fun isBookDownloadedForActiveInstance(bookDtoId: String): Boolean {
+        val namespace = sessionManager.clients.value?.cacheNamespace ?: return false
+        return downloadRepository.isBookDownloaded(bookDtoId, namespace)
+    }
+
     /** True while a tap on the offline indicator has a probe request in flight. */
     val probingServer: StateFlow<Boolean> get() = _probingServer
     private val _probingServer = MutableStateFlow(false)
