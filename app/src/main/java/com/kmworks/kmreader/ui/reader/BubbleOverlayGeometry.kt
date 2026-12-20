@@ -22,7 +22,7 @@ internal fun textTightBubbleGeometry(widthDp: Float, heightDp: Float): BubbleOve
         cornerRadiusDp = minOf(32f, maxOf(12f, shortest * 0.4f)),
         // Grow only the opaque core into the feather band to hide antialiased source-glyph edges;
         // the outer fade bounds and translated-text layout remain unchanged.
-        coverBleedDp = 3f,
+        coverBleedDp = 4f,
         textInsetXDp = minOf(5f, maxOf(2f, widthDp * 0.04f)),
         textInsetYDp = minOf(4f, maxOf(1f, heightDp * 0.03f)),
     )

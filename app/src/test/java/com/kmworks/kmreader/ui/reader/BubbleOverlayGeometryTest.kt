@@ -16,7 +16,7 @@ class BubbleOverlayGeometryTest {
     @Test
     fun `opaque core grows slightly without changing text geometry`() {
         val geometry = textTightBubbleGeometry(widthDp = 100f, heightDp = 80f)
-        assertEquals(3f, geometry.coverBleedDp, 0.0001f)
+        assertEquals(4f, geometry.coverBleedDp, 0.0001f)
     }
 
     @Test
