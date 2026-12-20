@@ -20,7 +20,8 @@ object BuiltInModels {
     const val RECOGNIZER_ID = "manga-ocr-tflite-2025"
     const val KEMOLATE_ID = "kemolate-ocr-out26-int8"
 
-    // Kemolate OCR (azeranex/kemolate-ocr), the manga-ocr retrain with an 11,331-token ja/ko/zh vocab.
+    // Kemolate OCR (azeranex/kemolate-ocr): 11,331-token ja/ko/zh vocab; English is also supported
+    // and has been verified on device.
     // Pinned to the out26 tag's immutable commit (its README says to use a tag, not main).
     const val KEMOLATE_REVISION = "54c99154a7f49b3fdd80102c117414ff8d2edac3"
     private const val KEMOLATE_BASE =
@@ -93,11 +94,11 @@ object BuiltInModels {
 
     /**
      * Kemolate OCR (int8 ONNX): same cacheless encoder-decoder contract as the TFLite manga-ocr
-     * recognizer, but with the extended 11,331-token ja/ko/zh vocabulary. ~125 MB.
+     * recognizer, but with the extended 11,331-token ja/ko/zh vocabulary and verified English support. ~125 MB.
      */
     val kemolateRecognizer = MangaModelInfo(
         id = KEMOLATE_ID,
-        name = "Kemolate OCR (ja / ko / zh, ONNX int8)",
+        name = "Kemolate OCR (ja / ko / zh / en, ONNX int8)",
         version = 1,
         license = "CC-BY-SA-4.0",
         capability = "ocr",

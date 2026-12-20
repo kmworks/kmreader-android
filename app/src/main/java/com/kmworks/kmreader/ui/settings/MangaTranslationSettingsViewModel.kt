@@ -8,10 +8,13 @@ import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
+import com.kmworks.kmreader.core.mangatranslation.model.ModelThinkingCapability
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
 import com.kmworks.kmreader.core.mangatranslation.network.MangaTranslationPrompt
+import com.kmworks.kmreader.core.mangatranslation.network.ModelsDevDirectory
 import com.kmworks.kmreader.core.mangatranslation.network.TranslationProviderClient
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.network.instanceStorageKey
@@ -37,6 +40,7 @@ class MangaTranslationSettingsViewModel @Inject constructor(
     private val translationStore: TranslationStore,
     private val sessionManager: SessionManager,
     private val providerClient: TranslationProviderClient,
+    private val modelsDevDirectory: ModelsDevDirectory,
 ) : ViewModel() {
 
     val preferences: StateFlow<TranslationPreferences> = settings.preferences
@@ -69,6 +73,19 @@ class MangaTranslationSettingsViewModel @Inject constructor(
 
     fun setRecognizerModel(id: String) = launch { settings.setRecognizerModel(id) }
 
+    /** Downloaded packages can be selected independently for detector/recognizer, like iOS. */
+    fun selectModel(info: MangaModelInfo) = launch {
+        if (modelManager.isReady(info)) selectModelNow(info)
+    }
+
+    private suspend fun selectModelNow(info: MangaModelInfo) {
+        val current = settings.currentPreferences()
+        when (info.role) {
+            "detector" -> settings.setModels(info.id, current.recognizerModelId)
+            "recognizer" -> settings.setModels(current.detectorModelId, info.id)
+        }
+    }
+
     fun saveProvider(provider: TranslationProvider) = launch {
         settings.upsertProvider(provider)
         // First service added: select it so the reader can run without a second trip here.
@@ -80,12 +97,23 @@ class MangaTranslationSettingsViewModel @Inject constructor(
     fun downloadModel(info: MangaModelInfo) = launch {
         _modelError.value = null
         runCatching { modelManager.download(info) }
+            .onSuccess {
+                // iOS "Download & Use": a successful package becomes active for its role immediately.
+                selectModelNow(info)
+            }
             .onFailure { _modelError.value = it.message }
         modelManager.refreshStatus()
     }
 
     fun deleteModel(info: MangaModelInfo) = launch {
         modelManager.delete(info)
+        val current = settings.currentPreferences()
+        when (info.role) {
+            "detector" if current.detectorModelId == info.id ->
+                settings.setModels(null, current.recognizerModelId)
+            "recognizer" if current.recognizerModelId == info.id ->
+                settings.setModels(current.detectorModelId, null)
+        }
         modelManager.refreshStatus()
     }
 
@@ -93,6 +121,10 @@ class MangaTranslationSettingsViewModel @Inject constructor(
     fun clearTranslationCache() = launch {
         translationStore.clearInstance(sessionManager.activeSession.value.instanceStorageKey())
     }
+
+    /** Look up public reasoning metadata for the entered endpoint/model; never sends the API key. */
+    suspend fun lookupModelCapabilities(endpoint: String, model: String) =
+        modelsDevDirectory.lookup(endpoint, model)
 
     /** Models returned by the last successful Fetch Models, for the model picker dropdown. */
     private val _availableModels = MutableStateFlow<List<String>>(emptyList())
@@ -140,19 +172,35 @@ class MangaTranslationSettingsViewModel @Inject constructor(
      * the provider can actually translate with the entered model — not merely that it is reachable.
      * Shows the returned translation on success.
      */
-    fun testTranslation(baseUrl: String, apiKey: String, format: ApiFormat, model: String) = launch {
+    fun testTranslation(
+        baseUrl: String,
+        apiKey: String,
+        format: ApiFormat,
+        model: String,
+        enableThinking: Boolean?,
+        thinkingLength: String,
+        thinkingCapability: ModelThinkingCapability,
+    ) = launch {
         _testing.value = true
         _testMessage.value = null
         val provider = TranslationProvider(
             id = "", displayName = "", format = format,
             baseUrl = baseUrl.trim(), apiKey = apiKey.trim(), model = model.trim(),
+            enableThinking = enableThinking, thinkingLength = thinkingLength,
+            thinkingCapability = thinkingCapability,
         )
         val prefs = settings.currentPreferences()
         val testText = if (prefs.sourceLanguage.startsWith("ja")) "これはテストです。" else "This is a test."
         val prompt = MangaTranslationPrompt.systemPrompt(prefs.sourceLanguage, prefs.targetLanguage)
         runCatching {
             withContext(Dispatchers.IO) {
-                providerClient.translate(provider, listOf(0 to testText), prompt)
+                providerClient.translate(
+                    provider,
+                    listOf(0 to testText),
+                    prompt,
+                    enableThinking = provider.enableThinking,
+                    thinkingLength = ThinkingLength.fromPref(provider.thinkingLength),
+                )
             }
         }.onSuccess { blocks ->
             _testMessage.value = blocks.joinToString(" / ") { it.text }.ifEmpty { "翻译成功，但返回为空" }

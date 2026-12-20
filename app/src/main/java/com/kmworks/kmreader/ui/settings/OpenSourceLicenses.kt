@@ -407,7 +407,7 @@ internal val openSourceLicenses: List<OpenSourceLicense> = listOf(
     // data asset, used here under attribution without re-licensing the app's MIT code.
     OpenSourceLicense(
         id = "kemolate-ocr",
-        name = "Kemolate OCR (ja / ko / zh)",
+        name = "Kemolate OCR (ja / ko / zh / en)",
         license = "CC BY-SA 4.0",
         sourceUrl = "https://huggingface.co/azeranex/kemolate-ocr",
         notice = "Kemolate OCR by azeranex, licensed CC BY-SA 4.0.\n\n" +

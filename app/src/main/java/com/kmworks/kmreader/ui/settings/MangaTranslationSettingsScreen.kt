@@ -12,13 +12,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDropDown
@@ -27,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,9 +40,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.kmworks.kmreader.core.mangatranslation.model.MangaTranslationLanguage
+import com.kmworks.kmreader.core.mangatranslation.model.ModelThinkingCapability
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapability
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapabilityRegistry
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
-import java.util.Locale
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingProviderKey
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -46,10 +52,11 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
+import com.kmworks.kmreader.core.mangatranslation.inference.MangaModelLibrary
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
-import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
+import kotlinx.coroutines.delay
 import java.util.UUID
 
 /**
@@ -86,6 +93,13 @@ fun MangaTranslationSettingsContent(
 
     var editing by remember { mutableStateOf<TranslationProvider?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var managingRole by remember { mutableStateOf<String?>(null) }
+    val selectedDetector = MangaModelLibrary.selectedModel(prefs.detectorModelId, "detector") {
+        modelStatus[it.id] == ModelStatus.Ready
+    }
+    val selectedRecognizer = MangaModelLibrary.selectedModel(prefs.recognizerModelId, "recognizer") {
+        modelStatus[it.id] == ModelStatus.Ready
+    }
 
         LazyColumn(
             modifier = modifier,
@@ -140,31 +154,17 @@ fun MangaTranslationSettingsContent(
                     title = stringResource(R.string.manga_translation_section_models),
                     footer = modelError ?: stringResource(R.string.manga_translation_models_footer),
                 ) {
-                    // OCR engine selector: manga-ocr (Japanese, default) or Kemolate (ja/ko/zh).
-                    // The chosen engine's model row below is the one to download.
-                    SettingsPickerRow(
-                        title = stringResource(R.string.manga_translation_recognizer_engine),
-                        selectedLabel = if (prefs.recognizerModelId == BuiltInModels.KEMOLATE_ID) {
-                            stringResource(R.string.manga_translation_engine_kemolate)
-                        } else {
-                            stringResource(R.string.manga_translation_engine_manga_ocr)
-                        },
-                        options = listOf(
-                            BuiltInModels.RECOGNIZER_ID to stringResource(R.string.manga_translation_engine_manga_ocr),
-                            BuiltInModels.KEMOLATE_ID to stringResource(R.string.manga_translation_engine_kemolate),
-                        ),
-                        onSelect = { viewModel.setRecognizerModel(it) },
+                    SettingsMenuRow(
+                        title = stringResource(R.string.manga_translation_detector),
+                        subtitle = selectedDetector?.name ?: stringResource(R.string.manga_translation_model_not_selected),
+                        onClick = { managingRole = "detector" },
                     )
                     SettingsRowDivider()
-                    viewModel.models.forEachIndexed { index, info ->
-                        if (index > 0) SettingsRowDivider()
-                        ModelRow(
-                            info = info,
-                            status = modelStatus[info.id] ?: ModelStatus.NotDownloaded,
-                            onDownload = { viewModel.downloadModel(info) },
-                            onDelete = { viewModel.deleteModel(info) },
-                        )
-                    }
+                    SettingsMenuRow(
+                        title = stringResource(R.string.manga_translation_recognizer),
+                        subtitle = selectedRecognizer?.name ?: stringResource(R.string.manga_translation_model_not_selected),
+                        onClick = { managingRole = "recognizer" },
+                    )
                 }
             }
 
@@ -237,41 +237,126 @@ fun MangaTranslationSettingsContent(
             },
         )
     }
-}
-
-@Composable
-private fun ModelRow(
-    info: MangaModelInfo,
-    status: ModelStatus,
-    onDownload: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val title = stringResource(
-        if (info.role == "detector") R.string.manga_translation_detector else R.string.manga_translation_recognizer
-    )
-    val statusLabel = stringResource(
-        when (status) {
-            ModelStatus.Ready -> R.string.manga_translation_model_ready
-            ModelStatus.Downloading -> R.string.manga_translation_model_downloading
-            ModelStatus.Failed -> R.string.manga_translation_model_failed
-            ModelStatus.NotDownloaded -> R.string.manga_translation_model_not_downloaded
-        }
-    )
-    when (status) {
-        ModelStatus.Ready -> SettingsMenuRow(
-            title = title,
-            value = statusLabel,
-            subtitle = "%.1f MB".format(info.files.sumOf { it.bytes } / 1_000_000.0),
-            onClick = onDelete,
-        )
-        else -> SettingsMenuRow(
-            title = title,
-            value = statusLabel,
-            subtitle = "%.1f MB".format(info.files.sumOf { it.bytes } / 1_000_000.0),
-            onClick = onDownload,
+    managingRole?.let { role ->
+        ModelManagementDialog(
+            role = role,
+            viewModel = viewModel,
+            onDismiss = { managingRole = null },
         )
     }
 }
+
+@Composable
+private fun ModelManagementDialog(
+    role: String,
+    viewModel: MangaTranslationSettingsViewModel,
+    onDismiss: () -> Unit,
+) {
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+    val statuses by viewModel.modelStatus.collectAsStateWithLifecycle()
+    val roleModels = remember(role) { MangaModelLibrary.models(role) }
+    val downloaded = roleModels.filter { statuses[it.id] == ModelStatus.Ready }
+    val available = roleModels.filter { statuses[it.id] != ModelStatus.Ready }
+    val selectedId = if (role == "detector") prefs.detectorModelId else prefs.recognizerModelId
+    val selected = MangaModelLibrary.selectedModel(selectedId, role) { statuses[it.id] == ModelStatus.Ready }
+    var pendingDelete by remember { mutableStateOf<MangaModelInfo?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(stringResource(
+                if (role == "detector") R.string.manga_translation_detector
+                else R.string.manga_translation_recognizer
+            ))
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    stringResource(R.string.manga_translation_downloaded_models),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                if (downloaded.isEmpty()) {
+                    Text(
+                        stringResource(R.string.manga_translation_no_models_downloaded),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
+                downloaded.forEach { info ->
+                    SettingsMenuRow(
+                        title = info.name,
+                        value = if (selected?.id == info.id) {
+                            stringResource(R.string.manga_translation_selected)
+                        } else {
+                            null
+                        },
+                        subtitle = modelDetail(info),
+                        onClick = { viewModel.selectModel(info) },
+                    )
+                    SettingsDangerRow(
+                        text = stringResource(R.string.manga_translation_delete_model),
+                        onClick = { pendingDelete = info },
+                    )
+                    SettingsRowDivider()
+                }
+                Text(
+                    stringResource(R.string.manga_translation_available_models),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                if (available.isEmpty()) {
+                    Text(
+                        stringResource(R.string.manga_translation_no_additional_models),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
+                available.forEach { info ->
+                    val status = statuses[info.id] ?: ModelStatus.NotDownloaded
+                    SettingsMenuRow(
+                        title = info.name,
+                        value = stringResource(
+                            if (status == ModelStatus.Downloading) R.string.manga_translation_model_downloading
+                            else R.string.manga_translation_download_and_use
+                        ),
+                        subtitle = modelDetail(info),
+                        onClick = { if (status != ModelStatus.Downloading) viewModel.downloadModel(info) },
+                    )
+                    if (status == ModelStatus.Downloading) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.manga_translation_close)) }
+        },
+    )
+
+    pendingDelete?.let { info ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.manga_translation_delete_model)) },
+            text = { Text(info.name) },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteModel(info)
+                    pendingDelete = null
+                }) {
+                    Text(stringResource(R.string.manga_translation_delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) {
+                    Text(stringResource(R.string.manga_translation_cancel))
+                }
+            },
+        )
+    }
+}
+
+private fun modelDetail(info: MangaModelInfo): String =
+    "v${info.version} · ${info.license} · %.1f MB".format(info.files.sumOf { it.bytes } / 1_000_000.0)
 
 /** Add/edit dialog for a BYOK service. API key is masked; all fields are required to save. */
 @Composable
@@ -290,6 +375,9 @@ private fun ProviderDialog(
     // Reasoning-model thinking, configured per provider/model (support differs per model).
     var enableThinking by remember { mutableStateOf(initial?.enableThinking ?: false) }
     var thinkingLength by rememberSaveable { mutableStateOf(initial?.thinkingLength ?: ThinkingLength.DEFAULT.prefValue) }
+    var thinkingCapability by remember {
+        mutableStateOf(initial?.thinkingCapability ?: ModelThinkingCapability())
+    }
     val id = remember { initial?.id ?: UUID.randomUUID().toString() }
     val valid = name.isNotBlank() && baseUrl.isNotBlank() && model.isNotBlank() &&
         (initial != null || apiKey.isNotBlank())
@@ -299,6 +387,36 @@ private fun ProviderDialog(
     val testing by viewModel.testing.collectAsStateWithLifecycle()
     val testMessage by viewModel.testMessage.collectAsStateWithLifecycle()
     var modelMenuOpen by remember { mutableStateOf(false) }
+    val observedCapabilities by ThinkingCapabilityRegistry.capabilities.collectAsStateWithLifecycle()
+    val capabilityKey = remember(baseUrl, format, model) {
+        ThinkingProviderKey(baseUrl.trim(), format, model.trim())
+    }
+    val rejectedEfforts = observedCapabilities[capabilityKey]?.rejectedEfforts.orEmpty()
+    val supportedThinkingLengths = remember(format, thinkingCapability, rejectedEfforts) {
+        ThinkingCapability.supportedLengths(format, thinkingCapability, rejectedEfforts)
+    }
+    val alwaysThinks = remember(format, thinkingCapability, rejectedEfforts) {
+        ThinkingCapability.alwaysThinks(format, thinkingCapability, rejectedEfforts)
+    }
+    // models.dev is the primary source of actual model capabilities; persisted values remain usable
+    // offline. Debounce free-text model edits so every keystroke does not trigger a directory lookup.
+    LaunchedEffect(baseUrl, model) {
+        if (baseUrl.trim() != initial?.baseUrl || model.trim() != initial?.model) {
+            thinkingCapability = ModelThinkingCapability()
+        }
+        if (baseUrl.isBlank() || model.isBlank()) return@LaunchedEffect
+        delay(500)
+        viewModel.lookupModelCapabilities(baseUrl.trim(), model.trim())?.let { thinkingCapability = it }
+    }
+    LaunchedEffect(alwaysThinks, thinkingCapability.reasoning) {
+        if (alwaysThinks) enableThinking = true
+        if (thinkingCapability.reasoning == false) enableThinking = false
+    }
+    LaunchedEffect(enableThinking, supportedThinkingLengths) {
+        if (enableThinking == true && thinkingLength !in supportedThinkingLengths.map { it.prefValue }) {
+            thinkingLength = ThinkingLength.DEFAULT.prefValue
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -311,7 +429,10 @@ private fun ProviderDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -383,7 +504,12 @@ private fun ProviderDialog(
                     }
                     // Test translation sends a real probe translation with the entered model.
                     TextButton(
-                        onClick = { viewModel.testTranslation(baseUrl, apiKey, format, model) },
+                        onClick = {
+                            viewModel.testTranslation(
+                                baseUrl, apiKey, format, model, enableThinking, thinkingLength,
+                                thinkingCapability,
+                            )
+                        },
                         enabled = !testing && baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank(),
                     ) {
                         if (testing) {
@@ -413,25 +539,27 @@ private fun ProviderDialog(
                     options = ApiFormat.entries.map { it to formatLabel(it) },
                     onSelect = { format = it },
                 )
-                // Reasoning-model thinking for this provider/model, off by default for bubble translation.
-                SettingsSwitchRow(
-                    title = stringResource(R.string.manga_translation_thinking_title),
-                    subtitle = stringResource(R.string.manga_translation_thinking_subtitle),
-                    checked = enableThinking == true,
-                    onCheckedChange = { enableThinking = it },
-                )
-                if (enableThinking == true) {
-                    // Offer only the tiers this model actually supports (e.g. Responses xhigh is gpt-5.2+).
-                    val supported = ThinkingCapability.supportedLengths(format, model)
-                    if (thinkingLength !in supported.map { it.prefValue }) {
-                        thinkingLength = ThinkingLength.DEFAULT.prefValue
-                    }
-                    SettingsPickerRow(
-                        title = stringResource(R.string.manga_translation_thinking_length),
-                        selectedLabel = thinkingLengthLabel(thinkingLength),
-                        options = supported.map { it.prefValue to thinkingLengthLabel(it.prefValue) },
-                        onSelect = { thinkingLength = it },
+                // Hide reasoning controls only when the directory explicitly says the model has none.
+                if (thinkingCapability.reasoning != false) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.manga_translation_thinking_title),
+                        subtitle = stringResource(
+                            if (alwaysThinks) R.string.manga_translation_thinking_always_on
+                            else R.string.manga_translation_thinking_subtitle
+                        ),
+                        checked = enableThinking == true,
+                        onCheckedChange = { enableThinking = it },
+                        enabled = !alwaysThinks,
                     )
+                    if (enableThinking == true) {
+                        // Directory efforts are authoritative; runtime rejections remove values live.
+                        SettingsPickerRow(
+                            title = stringResource(R.string.manga_translation_thinking_length),
+                            selectedLabel = thinkingLengthLabel(thinkingLength),
+                            options = supportedThinkingLengths.map { it.prefValue to thinkingLengthLabel(it.prefValue) },
+                            onSelect = { thinkingLength = it },
+                        )
+                    }
                 }
             }
         },
@@ -448,6 +576,7 @@ private fun ProviderDialog(
                             model = model.trim(),
                             enableThinking = enableThinking,
                             thinkingLength = thinkingLength,
+                            thinkingCapability = thinkingCapability,
                         )
                     )
                 },
@@ -481,10 +610,12 @@ private fun languageLabel(code: String): String {
 @Composable
 private fun thinkingLengthLabel(prefValue: String): String = when (ThinkingLength.fromPref(prefValue)) {
     ThinkingLength.AUTO -> stringResource(R.string.thinking_length_auto)
+    ThinkingLength.MINIMAL -> stringResource(R.string.thinking_length_minimal)
     ThinkingLength.LOW -> stringResource(R.string.thinking_length_low)
     ThinkingLength.MEDIUM -> stringResource(R.string.thinking_length_medium)
     ThinkingLength.HIGH -> stringResource(R.string.thinking_length_high)
     ThinkingLength.XHIGH -> stringResource(R.string.thinking_length_xhigh)
+    ThinkingLength.MAX -> stringResource(R.string.thinking_length_max)
 }
 
 private fun formatLabel(format: ApiFormat): String = when (format) {

@@ -1,88 +1,145 @@
 package com.kmworks.kmreader.core.mangatranslation
 
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
+import com.kmworks.kmreader.core.mangatranslation.model.ModelThinkingCapability
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapability
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapabilityRegistry
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingProviderKey
 import com.kmworks.kmreader.core.mangatranslation.network.TranslationProviderClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** JVM tests for the reasoning/thinking request parameters (jedzqer PayloadBuilder parity). */
+/** JVM tests for metadata-driven thinking UI and request parameters. */
 class ThinkingRequestTest {
 
     private val client = TranslationProviderClient()
     private val segments = listOf(1 to "こんにちは")
 
     @Test
-    fun `thinking length maps to per-backend budgets`() {
+    fun `thinking length maps to per-backend budgets and named efforts`() {
         assertEquals(1024, ThinkingLength.LOW.openAiBudgetTokens())
         assertEquals(4096, ThinkingLength.MEDIUM.openAiBudgetTokens())
         assertEquals(16384, ThinkingLength.XHIGH.openAiBudgetTokens())
         assertEquals(null, ThinkingLength.AUTO.openAiBudgetTokens())
         assertEquals(-1, ThinkingLength.AUTO.geminiThinkingBudget())
         assertEquals(8192, ThinkingLength.MEDIUM.geminiThinkingBudget())
+        assertEquals("minimal", ThinkingLength.MINIMAL.openAiEffort())
         assertEquals("low", ThinkingLength.LOW.openAiEffort())
-        assertEquals("medium", ThinkingLength.MEDIUM.openAiEffort())
-        assertEquals(null, ThinkingLength.AUTO.openAiEffort())
+        assertEquals("xhigh", ThinkingLength.XHIGH.openAiEffort())
+        assertEquals("max", ThinkingLength.MAX.openAiEffort())
         assertEquals(ThinkingLength.AUTO, ThinkingLength.fromPref(null))
         assertEquals(ThinkingLength.HIGH, ThinkingLength.fromPref("high"))
     }
 
     @Test
-    fun `chat body disables thinking by default and budgets when enabled`() {
-        val off = client.buildChatBody("m", "sys", segments, enableThinking = false, thinkingLength = ThinkingLength.AUTO)
+    fun `chat body disables thinking by default and omits it for non-reasoning models`() {
+        val off = client.buildChatBody("m", "sys", segments, false, ThinkingLength.AUTO)
         assertTrue(off.contains("\"enable_thinking\":false"))
         assertFalse(off.contains("thinking_budget"))
 
-        val on = client.buildChatBody("m", "sys", segments, enableThinking = true, thinkingLength = ThinkingLength.MEDIUM)
+        val on = client.buildChatBody("m", "sys", segments, true, ThinkingLength.MEDIUM)
         assertTrue(on.contains("\"enable_thinking\":true"))
         assertTrue(on.contains("\"thinking_budget\":4096"))
 
-        // AUTO enabled -> switch on but no explicit budget (server default decides).
-        val auto = client.buildChatBody("m", "sys", segments, enableThinking = true, thinkingLength = ThinkingLength.AUTO)
-        assertTrue(auto.contains("\"enable_thinking\":true"))
-        assertFalse(auto.contains("thinking_budget"))
+        val noReasoning = client.buildChatBody(
+            "m", "sys", segments, true, ThinkingLength.MEDIUM, reasoningSupported = false,
+        )
+        assertFalse(noReasoning.contains("enable_thinking"))
+        assertFalse(noReasoning.contains("thinking_budget"))
+
+        val named = client.buildChatBody(
+            "m", "sys", segments, true, ThinkingLength.MAX,
+            supportedEfforts = setOf("low", "high", "max"),
+        )
+        assertTrue(named.contains("\"reasoning_effort\":\"max\""))
     }
 
     @Test
-    fun `responses body uses effort none to disable and a level when enabled`() {
-        val off = client.buildResponsesBody("m", "sys", segments, enableThinking = false, thinkingLength = ThinkingLength.AUTO)
+    fun `responses body follows directory efforts and runtime rejections`() {
+        // Unknown third-party capability: try the protocol value, then learn from the response.
+        val off = client.buildResponsesBody("m", "sys", segments, false, ThinkingLength.AUTO)
         assertTrue(off.contains("\"effort\":\"none\""))
 
-        val on = client.buildResponsesBody("m", "sys", segments, enableThinking = true, thinkingLength = ThinkingLength.LOW)
-        assertTrue(on.contains("\"effort\":\"low\""))
+        val rejected = client.buildResponsesBody(
+            "m", "sys", segments, false, ThinkingLength.AUTO, rejectedEfforts = setOf("none"),
+        )
+        assertFalse(rejected.contains("reasoning"))
 
-        val auto = client.buildResponsesBody("m", "sys", segments, enableThinking = true, thinkingLength = ThinkingLength.AUTO)
-        assertFalse(auto.contains("reasoning"))
+        // A directory effort list without none means the model cannot disable reasoning.
+        val alwaysOn = client.buildResponsesBody(
+            "m", "sys", segments, false, ThinkingLength.AUTO,
+            supportedEfforts = setOf("low", "high", "max"),
+        )
+        assertFalse(alwaysOn.contains("reasoning"))
+
+        val low = client.buildResponsesBody(
+            "m", "sys", segments, true, ThinkingLength.LOW,
+            supportedEfforts = setOf("low", "high", "max"),
+        )
+        assertTrue(low.contains("\"effort\":\"low\""))
+
+        val unsupportedMedium = client.buildResponsesBody(
+            "m", "sys", segments, true, ThinkingLength.MEDIUM,
+            supportedEfforts = setOf("low", "high", "max"),
+        )
+        assertFalse(unsupportedMedium.contains("reasoning"))
     }
 
     @Test
     fun `gemini body uses thinkingBudget zero to disable and tier when enabled`() {
-        val off = client.buildGeminiBody("m", "sys", segments, enableThinking = false, thinkingLength = ThinkingLength.AUTO)
+        val off = client.buildGeminiBody("m", "sys", segments, false, ThinkingLength.AUTO)
         assertTrue(off.contains("\"thinkingBudget\":0"))
 
-        val on = client.buildGeminiBody("m", "sys", segments, enableThinking = true, thinkingLength = ThinkingLength.LOW)
+        val on = client.buildGeminiBody("m", "sys", segments, true, ThinkingLength.LOW)
         assertTrue(on.contains("\"thinkingBudget\":1024"))
 
-        val auto = client.buildGeminiBody("m", "sys", segments, enableThinking = true, thinkingLength = ThinkingLength.AUTO)
+        val auto = client.buildGeminiBody("m", "sys", segments, true, ThinkingLength.AUTO)
         assertTrue(auto.contains("\"thinkingBudget\":-1"))
     }
 
     @Test
-    fun `thinking tiers follow the model capability`() {
-        // Budget-based backends offer every tier.
-        assertEquals(ThinkingLength.entries.toList(), ThinkingCapability.supportedLengths(ApiFormat.OpenAICompatible, "qwen3"))
-        assertEquals(ThinkingLength.entries.toList(), ThinkingCapability.supportedLengths(ApiFormat.Gemini, "gemini-2.5-pro"))
-        // Responses: gpt-5.2 offers xhigh; older generations stop at high.
-        val gpt52 = ThinkingCapability.supportedLengths(ApiFormat.OpenAIResponses, "gpt-5.2")
-        assertTrue(gpt52.contains(ThinkingLength.XHIGH))
-        val gpt5 = ThinkingCapability.supportedLengths(ApiFormat.OpenAIResponses, "gpt-5")
-        assertFalse(gpt5.contains(ThinkingLength.XHIGH))
-        assertTrue(gpt5.containsAll(listOf(ThinkingLength.AUTO, ThinkingLength.LOW, ThinkingLength.MEDIUM, ThinkingLength.HIGH)))
-        // A dated model id strips the date before matching the generation.
-        val dated = ThinkingCapability.supportedLengths(ApiFormat.OpenAIResponses, "gpt-5.2-2025-11-20")
-        assertTrue(dated.contains(ThinkingLength.XHIGH))
+    fun `ui tiers follow directory metadata and observed rejections`() {
+        val alwaysOn = ModelThinkingCapability(reasoning = true, efforts = listOf("low", "high", "max"))
+        assertEquals(
+            listOf(ThinkingLength.AUTO, ThinkingLength.LOW, ThinkingLength.HIGH, ThinkingLength.MAX),
+            ThinkingCapability.supportedLengths(ApiFormat.OpenAIResponses, alwaysOn),
+        )
+        assertTrue(ThinkingCapability.alwaysThinks(ApiFormat.OpenAIResponses, alwaysOn, emptySet()))
+
+        val optional = ModelThinkingCapability(
+            reasoning = true,
+            efforts = listOf("none", "minimal", "low", "medium", "high"),
+        )
+        assertFalse(ThinkingCapability.alwaysThinks(ApiFormat.OpenAIResponses, optional, emptySet()))
+        assertTrue(ThinkingCapability.supportedLengths(ApiFormat.OpenAIResponses, optional)
+            .contains(ThinkingLength.MINIMAL))
+
+        assertEquals(
+            listOf(ThinkingLength.AUTO, ThinkingLength.HIGH, ThinkingLength.MAX),
+            ThinkingCapability.supportedLengths(ApiFormat.OpenAIResponses, alwaysOn, setOf("low")),
+        )
+        assertTrue(ThinkingCapability.alwaysThinks(
+            ApiFormat.OpenAIResponses, ModelThinkingCapability(reasoning = true), setOf("none"),
+        ))
+        assertTrue(ThinkingCapability.supportedLengths(
+            ApiFormat.OpenAIResponses, ModelThinkingCapability(reasoning = false),
+        ).isEmpty())
+    }
+
+    @Test
+    fun `runtime registry learns rejected efforts and parses the server envelope`() {
+        ThinkingCapabilityRegistry.clear()
+        val key = ThinkingProviderKey("https://example.test/v1", ApiFormat.OpenAIResponses, "model")
+        assertTrue(ThinkingCapabilityRegistry.recordRejectedEffort(key, "none"))
+        assertFalse(ThinkingCapabilityRegistry.recordRejectedEffort(key, "none"))
+        assertTrue(ThinkingCapabilityRegistry.capability(key).alwaysThinks)
+
+        val body = """{"error":{"message":"invalid_request_error: reasoning.effort value \"none\" is not supported"}}"""
+        assertEquals("none", TranslationProviderClient.unsupportedReasoningEffort(body))
+        assertEquals(null, TranslationProviderClient.unsupportedReasoningEffort("unrelated error"))
+        ThinkingCapabilityRegistry.clear()
     }
 }

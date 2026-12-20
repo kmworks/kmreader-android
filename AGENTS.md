@@ -233,9 +233,14 @@ post-generation fixes in `core/api/build.gradle.kts`.
   the UI is an Int stable id; `CoverUrlRegistry` maps stableId → Komga DTO id and builds the URL.
 - **Manga translation** (`core/mangatranslation`, PR #182): on-device bubble detection and OCR with a
   BYOK cloud translator, mirroring iOS `MangaTranslation`. **Page images never leave the device** —
-  detection (`inference/OnnxTextDetector`, RT-DETR over ONNX Runtime) and recognition
-  (`inference/TfliteTextRecognizer`, manga-ocr over LiteRT) run offline; only the recognized text is
+  detection (`inference/OnnxTextDetector`, RT-DETR over ONNX Runtime) and recognition through the
+  selectable `RecognizerFactory` (manga-ocr over LiteRT or Kemolate ja/ko/zh/en over ONNX) run offline; only the recognized text is
   sent to the user's own large model (`network/TranslationProvider`, OpenAI Chat / Responses / Gemini).
+  Reasoning controls are metadata-driven, never model-name special cases: `ModelsDevDirectory` reads
+  `reasoning`/`reasoning_options` from models.dev (24-hour public cache, no credentials), persists them
+  on `TranslationProvider`, and `ThinkingCapabilityRegistry` learns any effort the real endpoint rejects
+  so the request drops it and retries while the provider dialog updates. Do not hardcode per-model
+  effort lists when the directory or an actual server response can supply them.
   Models download from HuggingFace with a pinned immutable revision + byte/sha256 verification +
   resumable retries (`inference/ModelManager`, catalog in `BuiltInModels`). Two contracts are easy to
   get wrong and are covered by JVM tests: the detector emits boxes in **original-image pixels** (never
@@ -247,7 +252,8 @@ post-generation fixes in `core/api/build.gradle.kts`.
   fix so stale wrong results cannot be replayed. Language handling (`model/MangaTranslationLanguage`)
   prefers the series' language metadata, skips translation when source == target including variants,
   and localizes the 40-language picker. In the reader, translation is session-scoped per book
-  (`ReaderViewModel._translationOverride`), auto-translates on page turn with a one-page prefetch, and
+  (`ReaderViewModel._translationOverride`), translates every visible page of a single/dual spread and
+  prefetches just beyond the visible range, and
   renders through `MangaTranslationOverlay` — sampled bubble colors, feathered covers, StaticLayout
   horizontal fitting and hand-shaped vertical glyphs (Android has no CoreText vertical shaping). The
   per-page translate button floats as a **sibling overlay above the pager**, not a pager child, so its

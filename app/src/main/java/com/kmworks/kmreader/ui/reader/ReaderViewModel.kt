@@ -23,7 +23,8 @@ import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.MangaTranslationService
 import com.kmworks.kmreader.core.mangatranslation.TranslationState
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
-import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
+import com.kmworks.kmreader.core.mangatranslation.inference.MangaModelLibrary
+import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslationKey
 import com.kmworks.kmreader.core.mangatranslation.model.MangaTranslationLanguage
 import com.kmworks.kmreader.core.mangatranslation.model.modelSignature
@@ -132,6 +133,7 @@ class ReaderViewModel @Inject constructor(
     private val localPageProvider: com.kmworks.kmreader.core.local.content.LocalPageProvider,
     private val mangaTranslationService: MangaTranslationService,
     private val translationSettings: TranslationSettingsStore,
+    private val mangaModelManager: ModelManager,
     private val imageCacheStore: ImageCacheStore,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
@@ -758,13 +760,20 @@ class ReaderViewModel @Inject constructor(
         val instanceKey = sessionManager.activeSession.value.instanceStorageKey()
         val (source, target) = resolvedLanguages()
         val provider = translationSettings.currentProvider()
+        val prefs = translationSettings.currentPreferences()
+        val detector = MangaModelLibrary.selectedModel(prefs.detectorModelId, "detector", mangaModelManager::isReady)
+        val recognizer = MangaModelLibrary.selectedModel(
+            prefs.recognizerModelId, "recognizer", mangaModelManager::isReady,
+        )
+        fun signature(model: com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo?): String =
+            model?.let { info -> info.id + ":" + info.files.joinToString(",") { it.sha256 } } ?: "none"
         return PageTranslationKey(
             instanceKey = instanceKey,
             bookId = dtoId,
             pageNumber = pageNumber,
             modelSignature = modelSignature(
-                detectorSha256 = BuiltInModels.detector.files.first().sha256,
-                recognizerSha256 = BuiltInModels.recognizer.files.first().sha256,
+                detectorSha256 = signature(detector),
+                recognizerSha256 = signature(recognizer),
             ),
             // Sign with the RESOLVED languages (series metadata included) so a series whose language
             // differs from the global default gets its own cache entries, not the default's.

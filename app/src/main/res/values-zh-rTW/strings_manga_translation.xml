@@ -52,13 +52,22 @@
     <string name="manga_translation_reader_toggle_hint">僅對目前書籍生效</string>
     <string name="manga_translation_thinking_title">模型思考</string>
     <string name="manga_translation_thinking_subtitle">推理模型直接輸出譯文，不輸出思考過程。開啟可獲得更深的推理。</string>
+    <string name="manga_translation_thinking_always_on">此模型一律進行推理，無法關閉思考。可在下方選擇推理強度。</string>
     <string name="manga_translation_thinking_length">思考長度</string>
     <string name="thinking_length_auto">自動</string>
+    <string name="thinking_length_minimal">最小</string>
     <string name="thinking_length_low">低</string>
     <string name="thinking_length_medium">中</string>
     <string name="thinking_length_high">高</string>
     <string name="thinking_length_xhigh">極高</string>
-    <string name="manga_translation_recognizer_engine">識別引擎</string>
-    <string name="manga_translation_engine_manga_ocr">manga-ocr（日語）</string>
-    <string name="manga_translation_engine_kemolate">Kemolate（日 / 韓 / 中）</string>
+    <string name="thinking_length_max">最大</string>
+    <string name="manga_translation_model_not_selected">未選擇</string>
+    <string name="manga_translation_downloaded_models">已下載</string>
+    <string name="manga_translation_available_models">可下載模型</string>
+    <string name="manga_translation_no_models_downloaded">尚未下載模型</string>
+    <string name="manga_translation_no_additional_models">目錄中沒有更多模型</string>
+    <string name="manga_translation_download_and_use">下載並使用</string>
+    <string name="manga_translation_delete_model">刪除模型</string>
+    <string name="manga_translation_delete">刪除</string>
+    <string name="manga_translation_close">關閉</string>
 </resources>

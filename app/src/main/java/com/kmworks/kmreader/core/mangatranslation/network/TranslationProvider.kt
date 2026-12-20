@@ -2,13 +2,16 @@ package com.kmworks.kmreader.core.mangatranslation.network
 
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapabilityRegistry
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingProviderKey
 import com.kmworks.kmreader.core.mangatranslation.model.TranslatedBlock
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -49,42 +52,101 @@ class TranslationProviderClient @Inject constructor() {
         thinkingLength: ThinkingLength = ThinkingLength.DEFAULT,
     ): List<TranslatedBlock> {
         if (segments.isEmpty()) return emptyList()
-        val body = when (provider.format) {
-            ApiFormat.OpenAICompatible -> buildChatBody(provider.model, systemPrompt, segments, enableThinking, thinkingLength)
-            ApiFormat.OpenAIResponses -> buildResponsesBody(provider.model, systemPrompt, segments, enableThinking, thinkingLength)
-            ApiFormat.Gemini -> buildGeminiBody(provider.model, systemPrompt, segments, enableThinking, thinkingLength)
-        }
+        val capabilityKey = ThinkingProviderKey(provider.baseUrl.trim(), provider.format, provider.model.trim())
+        var rejectedEfforts = ThinkingCapabilityRegistry.capability(capabilityKey).rejectedEfforts
+        var body = buildRequestBody(provider, segments, systemPrompt, enableThinking, thinkingLength, rejectedEfforts)
         val endpoint = buildEndpoint(provider)
         AppLog.i(
             "MTTranslate",
             "translate POST ${endpoint.replace(Regex("key=[^&]+"), "key=***")} " +
                 "(format=${provider.format}, model=${provider.model}, segments=${segments.size})",
         )
-        val request = Request.Builder()
-            .url(endpoint)
-            .addHeader("Authorization", "Bearer ${provider.apiKey}")
-            .addHeader("Content-Type", "application/json")
-            .addHeader("Accept", "application/json")
-            .post(body.toRequestBody(JSON_MEDIA))
-            .build()
-
-        val response = try {
-            client.newCall(request).execute()
-        } catch (e: IOException) {
-            throw TranslationException("网络请求失败：${e.message ?: "未知错误"}", e)
+        var retried = false
+        while (true) {
+            val request = Request.Builder()
+                .url(endpoint)
+                .addHeader("Authorization", "Bearer ${provider.apiKey}")
+                .addHeader("Content-Type", "application/json")
+                .addHeader("Accept", "application/json")
+                .post(body.toRequestBody(JSON_MEDIA))
+                .build()
+            val response = try {
+                client.newCall(request).execute()
+            } catch (e: IOException) {
+                throw TranslationException("网络请求失败：${e.message ?: "未知错误"}", e)
+            }
+            var shouldRetry = false
+            response.use { resp ->
+                val text = resp.body.string()
+                if (!resp.isSuccessful) {
+                    val rejected = if (provider.format == ApiFormat.OpenAIResponses && resp.code == 400) {
+                        unsupportedReasoningEffort(text)
+                    } else {
+                        null
+                    }
+                    if (!retried && rejected != null &&
+                        ThinkingCapabilityRegistry.recordRejectedEffort(capabilityKey, rejected)
+                    ) {
+                        // The provider has told us an actual capability. Remove only that value and
+                        // retry once with the server default; never repeat the same invalid request.
+                        AppLog.w("MTTranslate", "reasoning effort '$rejected' rejected; retrying without it")
+                        rejectedEfforts = ThinkingCapabilityRegistry.capability(capabilityKey).rejectedEfforts
+                        shouldRetry = true
+                        return@use
+                    }
+                    // Truncate the body so an upstream HTML error page cannot flood the UI.
+                    throw TranslationException("HTTP ${resp.code}: ${text.take(200)}")
+                }
+                val content = extractMessageContent(provider.format, text)
+                    ?: throw TranslationException("响应缺少译文内容")
+                return when (
+                    val parsed = TranslationResponseParser.parse(content, segments.map { it.first }.toSet())
+                ) {
+                    is ParseResult.Success -> parsed.blocks
+                    is ParseResult.Failure -> throw TranslationException(parsed.reason)
+                }
+            }
+            if (shouldRetry) {
+                retried = true
+                body = buildRequestBody(
+                    provider, segments, systemPrompt, enableThinking, thinkingLength, rejectedEfforts,
+                )
+            }
         }
-        response.use { resp ->
-            val text = resp.body.string()
-            if (!resp.isSuccessful) {
-                // Truncate the body so an upstream HTML error page cannot flood the UI.
-                throw TranslationException("HTTP ${resp.code}: ${text.take(200)}")
-            }
-            val content = extractMessageContent(provider.format, text)
-                ?: throw TranslationException("响应缺少译文内容")
-            return when (val parsed = TranslationResponseParser.parse(content, segments.map { it.first }.toSet())) {
-                is ParseResult.Success -> parsed.blocks
-                is ParseResult.Failure -> throw TranslationException(parsed.reason)
-            }
+    }
+
+    private fun buildRequestBody(
+        provider: TranslationProvider,
+        segments: List<Pair<Int, String>>,
+        systemPrompt: String,
+        enableThinking: Boolean?,
+        thinkingLength: ThinkingLength,
+        rejectedEfforts: Set<String>,
+    ): String {
+        val capability = provider.thinkingCapability
+        return when (provider.format) {
+            ApiFormat.OpenAICompatible -> buildChatBody(
+                provider.model,
+                systemPrompt,
+                segments,
+                enableThinking,
+                thinkingLength,
+                supportedEfforts = capability.efforts.toSet().takeIf { it.isNotEmpty() },
+                reasoningSupported = capability.reasoning,
+            )
+            ApiFormat.OpenAIResponses -> buildResponsesBody(
+                provider.model,
+                systemPrompt,
+                segments,
+                enableThinking,
+                thinkingLength,
+                supportedEfforts = capability.efforts.toSet().takeIf { it.isNotEmpty() },
+                rejectedEfforts = rejectedEfforts,
+                reasoningSupported = capability.reasoning,
+            )
+            ApiFormat.Gemini -> buildGeminiBody(
+                provider.model, systemPrompt, segments, enableThinking, thinkingLength, capability.reasoning,
+            )
         }
     }
 
@@ -164,6 +226,8 @@ class TranslationProviderClient @Inject constructor() {
     internal fun buildChatBody(
         model: String, system: String, segments: List<Pair<Int, String>>,
         enableThinking: Boolean?, thinkingLength: ThinkingLength,
+        supportedEfforts: Set<String>? = null,
+        reasoningSupported: Boolean? = null,
     ): String {
         val payload = MangaTranslationPrompt.userPayload(segments)
         return json.encodeToString(
@@ -174,8 +238,18 @@ class TranslationProviderClient @Inject constructor() {
                     ChatMessage("user", payload),
                 ),
                 // Qwen-style switch; a budget is only sent when thinking is explicitly enabled.
-                enableThinking = enableThinking,
-                thinkingBudget = if (enableThinking == true) thinkingLength.openAiBudgetTokens() else null,
+                enableThinking = enableThinking.takeIf { reasoningSupported != false },
+                thinkingBudget = if (reasoningSupported != false && enableThinking == true) {
+                    thinkingLength.openAiBudgetTokens()
+                } else {
+                    null
+                },
+                reasoningEffort = if (reasoningSupported != false && enableThinking != false) {
+                    thinkingLength.openAiEffort()
+                        ?.takeIf { supportedEfforts == null || it in supportedEfforts }
+                } else {
+                    null
+                },
             ),
         )
     }
@@ -183,14 +257,23 @@ class TranslationProviderClient @Inject constructor() {
     internal fun buildResponsesBody(
         model: String, system: String, segments: List<Pair<Int, String>>,
         enableThinking: Boolean?, thinkingLength: ThinkingLength,
+        supportedEfforts: Set<String>? = null,
+        rejectedEfforts: Set<String> = emptySet(),
+        reasoningSupported: Boolean? = null,
     ): String {
         val payload = MangaTranslationPrompt.userPayload(segments)
-        // OpenAI Responses: reasoning.effort "none" disables thinking; tiers map to an effort level.
-        val reasoning = when {
-            enableThinking == false -> ResponsesReasoning(effort = "none")
-            enableThinking == true -> thinkingLength.openAiEffort()?.let { ResponsesReasoning(effort = it) }
+        // Start with the protocol's "none" disable value. If the real provider rejects it, the
+        // registry supplies it in rejectedEfforts and we omit reasoning instead of repeating HTTP 400.
+        // The same rule applies to an enabled tier rejected by this particular provider/model.
+        val requestedEffort = when {
+            reasoningSupported == false -> null
+            enableThinking == false -> "none"
+            enableThinking == true -> thinkingLength.openAiEffort()
             else -> null
         }
+        val reasoning = requestedEffort
+            ?.takeIf { (supportedEfforts == null || it in supportedEfforts) && it !in rejectedEfforts }
+            ?.let { ResponsesReasoning(effort = it) }
         return json.encodeToString(
             ResponsesRequest(
                 model = model,
@@ -204,10 +287,12 @@ class TranslationProviderClient @Inject constructor() {
     internal fun buildGeminiBody(
         model: String, system: String, segments: List<Pair<Int, String>>,
         enableThinking: Boolean?, thinkingLength: ThinkingLength,
+        reasoningSupported: Boolean? = null,
     ): String {
         val payload = MangaTranslationPrompt.userPayload(segments)
         // Gemini thinkingConfig.thinkingBudget: 0 disables thinking; AUTO maps to -1 (dynamic).
         val thinkingBudget = when {
+            reasoningSupported == false -> null
             enableThinking == false -> 0
             enableThinking == true -> thinkingLength.geminiThinkingBudget()
             else -> null
@@ -240,6 +325,19 @@ class TranslationProviderClient @Inject constructor() {
 
     companion object {
         private val JSON_MEDIA = "application/json".toMediaType()
+        private val unsupportedEffortPattern = Regex(
+            "reasoning(?:[._]|\\s+)effort\\s+value\\s+[\"']([^\"']+)[\"']\\s+is\\s+not\\s+supported",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Extract the rejected value from the actual OpenAI-style HTTP 400 error envelope. */
+        internal fun unsupportedReasoningEffort(body: String): String? {
+            val message = runCatching {
+                val root = Json.parseToJsonElement(body).jsonObject
+                root["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content
+            }.getOrNull() ?: body
+            return unsupportedEffortPattern.find(message)?.groupValues?.get(1)?.lowercase()
+        }
     }
 }
 
@@ -249,6 +347,7 @@ private data class ChatRequest(
     val messages: List<ChatMessage>,
     @SerialName("enable_thinking") val enableThinking: Boolean? = null,
     @SerialName("thinking_budget") val thinkingBudget: Int? = null,
+    @SerialName("reasoning_effort") val reasoningEffort: String? = null,
 )
 
 @Serializable

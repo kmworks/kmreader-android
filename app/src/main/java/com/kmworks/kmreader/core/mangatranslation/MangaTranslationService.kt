@@ -4,10 +4,10 @@ import android.graphics.Bitmap
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationStore
-import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
 import com.kmworks.kmreader.core.mangatranslation.inference.OnnxTextDetector
 import com.kmworks.kmreader.core.mangatranslation.inference.ReadingOrder
+import com.kmworks.kmreader.core.mangatranslation.inference.MangaModelLibrary
 import com.kmworks.kmreader.core.mangatranslation.inference.RecognizerFactory
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslation
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslationKey
@@ -84,7 +84,9 @@ class MangaTranslationService @Inject constructor(
             val prefs: TranslationPreferences = settings.currentPreferences()
             val provider = settings.currentProvider()
                 ?: error("未配置翻译服务")
-            val detectorModel = BuiltInModels.detector
+            val detectorModel = MangaModelLibrary.selectedModel(
+                prefs.detectorModelId, "detector", modelManager::isReady,
+            ) ?: error("检测模型尚未下载")
             val detectorFile = modelManager.verifiedFile(detectorModel, detectorModel.files.first())
                 ?: error("检测模型尚未下载")
 

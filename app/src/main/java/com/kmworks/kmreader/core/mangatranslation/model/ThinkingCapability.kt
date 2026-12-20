@@ -1,33 +1,57 @@
 package com.kmworks.kmreader.core.mangatranslation.model
 
 /**
- * Which thinking tiers a given provider/model actually supports (a simplified port of jedzqer's
- * RequestProtocolCapabilities). The picker must only offer tiers the model understands — offering
- * "xhigh" to a model that only knows low/medium/high would send an effort the server rejects.
- * Pure and JVM-testable.
+ * Protocol candidates filtered by persisted models.dev metadata and efforts rejected by the real
+ * provider. Model names are deliberately NOT used to guess capabilities.
  */
 object ThinkingCapability {
+    private val budgetLengths = listOf(
+        ThinkingLength.AUTO,
+        ThinkingLength.LOW,
+        ThinkingLength.MEDIUM,
+        ThinkingLength.HIGH,
+        ThinkingLength.XHIGH,
+    )
 
-    /**
-     * The tiers to offer for [format] + [modelName]. Budget-based backends (Chat, Gemini) accept every
-     * tier; OpenAI Responses uses named effort levels whose set depends on the model generation.
-     */
-    fun supportedLengths(format: ApiFormat, modelName: String): List<ThinkingLength> = when (format) {
-        // Budget-based: every tier maps to a token budget.
-        ApiFormat.OpenAICompatible, ApiFormat.Gemini -> ThinkingLength.entries.toList()
-        // Named efforts: the set depends on the model generation.
-        ApiFormat.OpenAIResponses -> responsesLengths(modelName)
-    }
+    private val responsesLengths = listOf(
+        ThinkingLength.MINIMAL,
+        ThinkingLength.LOW,
+        ThinkingLength.MEDIUM,
+        ThinkingLength.HIGH,
+        ThinkingLength.XHIGH,
+        ThinkingLength.MAX,
+    )
 
-    private fun responsesLengths(modelName: String): List<ThinkingLength> {
-        val model = modelName.lowercase()
-        // Strip a trailing date stamp (-2025-04-14) before matching the generation.
-        val base = model.replace(Regex("-20\\d{2}-\\d{2}-\\d{2}$"), "")
-        return when {
-            // gpt-5.2 adds the xhigh effort.
-            base.contains("gpt-5.2") -> ThinkingLength.entries.toList()
-            // o-series / gpt-5 support low/medium/high (no xhigh).
-            else -> listOf(ThinkingLength.AUTO, ThinkingLength.LOW, ThinkingLength.MEDIUM, ThinkingLength.HIGH)
+    fun supportedLengths(
+        format: ApiFormat,
+        capability: ModelThinkingCapability = ModelThinkingCapability(),
+        rejectedEfforts: Set<String> = emptySet(),
+    ): List<ThinkingLength> {
+        if (capability.reasoning == false) return emptyList()
+        val candidates = when (format) {
+            ApiFormat.Gemini -> budgetLengths
+            ApiFormat.OpenAICompatible, ApiFormat.OpenAIResponses -> {
+                // A non-empty directory effort list is authoritative. AUTO sends no explicit effort.
+                val named = if (capability.efforts.isEmpty()) {
+                    if (format == ApiFormat.OpenAICompatible) budgetLengths - ThinkingLength.AUTO
+                    else responsesLengths
+                } else {
+                    responsesLengths.filter { it.prefValue in capability.efforts }
+                }
+                listOf(ThinkingLength.AUTO) + named
+            }
+        }
+        return candidates.filter { length ->
+            val effort = length.openAiEffort()
+            effort == null || effort !in rejectedEfforts
         }
     }
+
+    /** A known Responses effort set without `none` cannot disable reasoning; runtime rejection teaches the same. */
+    fun alwaysThinks(
+        format: ApiFormat,
+        capability: ModelThinkingCapability,
+        rejectedEfforts: Set<String>,
+    ): Boolean = format == ApiFormat.OpenAIResponses && capability.reasoning != false &&
+        ("none" in rejectedEfforts || capability.efforts.isNotEmpty() && "none" !in capability.efforts)
 }

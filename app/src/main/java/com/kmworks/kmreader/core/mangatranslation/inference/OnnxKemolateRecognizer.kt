@@ -21,7 +21,8 @@ import javax.inject.Singleton
 
 /**
  * Kemolate OCR recognizer (azeranex/kemolate-ocr): a manga-ocr retrain whose vocabulary is extended
- * to 11,331 tokens for Japanese + Korean + Simplified/Traditional Chinese, in the SAME cacheless
+ * to 11,331 tokens for Japanese + Korean + Simplified/Traditional Chinese, with English recognition
+ * also verified on device, in the SAME cacheless
  * encoder-decoder contract as the TFLite manga-ocr recognizer — 224x224 mean/std 0.5, BOS=2 / EOS=3 /
  * PAD=0 greedy autoregressive over integer input_ids. Only the runtime (ONNX), the NCHW input layout
  * and the tokenizer.json vocabulary differ from the TFLite path.
