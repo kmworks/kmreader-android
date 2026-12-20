@@ -61,6 +61,23 @@ fun MangaTranslationSettingsScreen(
     onBack: () -> Unit,
     viewModel: MangaTranslationSettingsViewModel = hiltViewModel(),
 ) {
+    SettingsScaffold(
+        title = stringResource(R.string.manga_translation_title),
+        onBack = onBack,
+    ) { padding ->
+        MangaTranslationSettingsContent(viewModel = viewModel, modifier = Modifier.padding(padding))
+    }
+}
+
+/**
+ * The translation configuration content (service list, model management, languages, cache), shared by
+ * the settings page and the reader's long-press bottom sheet — no scaffold/top bar of its own.
+ */
+@Composable
+fun MangaTranslationSettingsContent(
+    viewModel: MangaTranslationSettingsViewModel = hiltViewModel(),
+    modifier: Modifier = Modifier,
+) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
@@ -69,12 +86,8 @@ fun MangaTranslationSettingsScreen(
     var editing by remember { mutableStateOf<TranslationProvider?>(null) }
     var adding by remember { mutableStateOf(false) }
 
-    SettingsScaffold(
-        title = stringResource(R.string.manga_translation_title),
-        onBack = onBack,
-    ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -179,7 +192,6 @@ fun MangaTranslationSettingsScreen(
                 }
             }
         }
-    }
 
     if (adding) {
         ProviderDialog(

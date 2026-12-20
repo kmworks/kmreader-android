@@ -67,8 +67,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import com.kmworks.kmreader.ui.settings.MangaTranslationSettingsScreen
+import com.kmworks.kmreader.ui.settings.MangaTranslationSettingsContent
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -1782,16 +1781,18 @@ fun ReaderScreen(
             viewModel.regionColors,
         )
     }
-    // Long-press on the page translate button opens the FULL manga-translation settings as an
-    // in-reader panel: the user can switch the BYOK service, edit its model/thinking, and change
-    // source/target languages without leaving the reader (mirrors the settings page content).
+    // Long-press on the page translate button opens a CENTERED dialog panel with the full translation
+    // configuration (service / model / thinking / languages), adjustable without leaving the reader.
     if (translationPanelPage != null) {
-        Dialog(
-            onDismissRequest = { translationPanelPage = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
-        ) {
-            Surface(modifier = Modifier.fillMaxSize()) {
-                MangaTranslationSettingsScreen(onBack = { translationPanelPage = null })
+        Dialog(onDismissRequest = { translationPanelPage = null }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .fillMaxHeight(0.85f),
+            ) {
+                MangaTranslationSettingsContent()
             }
         }
     }
