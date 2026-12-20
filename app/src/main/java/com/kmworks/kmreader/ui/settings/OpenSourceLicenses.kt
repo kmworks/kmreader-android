@@ -402,6 +402,25 @@ internal val openSourceLicenses: List<OpenSourceLicense> = listOf(
         notice = apache("Copyright ogkalu and the comic-text-and-bubble-detector contributors."),
     ),
 
+    // Optional Kemolate OCR engine (CC BY-SA 4.0). The decoder descends from tohoku-nlp's
+    // bert-base-japanese-char-v2 (CC BY-SA 4.0), so the weights are share-alike; the model is a separate
+    // data asset, used here under attribution without re-licensing the app's MIT code.
+    OpenSourceLicense(
+        id = "kemolate-ocr",
+        name = "Kemolate OCR (ja / ko / zh)",
+        license = "CC BY-SA 4.0",
+        sourceUrl = "https://huggingface.co/azeranex/kemolate-ocr",
+        notice = "Kemolate OCR by azeranex, licensed CC BY-SA 4.0.\n\n" +
+            "A retrain of kha-white/manga-ocr-base (Apache-2.0, Maciej Budyś) with the vocabulary extended " +
+            "to 11,331 tokens for Japanese, Korean and Simplified/Traditional Chinese.\n\n" +
+            "Attribution chain: encoder facebook/deit-base-patch16-224 (Apache-2.0); decoder " +
+            "tohoku-nlp/bert-base-japanese-char-v2 (CC BY-SA 4.0); starting weights kha-white/manga-ocr-base (Apache-2.0).\n\n" +
+            "Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0): you may share and adapt " +
+            "the model weights, including for commercial purposes, provided you give appropriate credit, link to " +
+            "the license, and distribute any adaptation of the weights under the same CC BY-SA 4.0 terms. " +
+            "Full license: https://creativecommons.org/licenses/by-sa/4.0/legalcode",
+    ),
+
     // EPUB metadata parsing, networking, dependency injection and image loading.
     OpenSourceLicense(
         id = "jsoup",

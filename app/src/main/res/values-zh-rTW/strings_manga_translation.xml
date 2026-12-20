@@ -58,4 +58,7 @@
     <string name="thinking_length_medium">中</string>
     <string name="thinking_length_high">高</string>
     <string name="thinking_length_xhigh">極高</string>
+    <string name="manga_translation_recognizer_engine">識別引擎</string>
+    <string name="manga_translation_engine_manga_ocr">manga-ocr（日語）</string>
+    <string name="manga_translation_engine_kemolate">Kemolate（日 / 韓 / 中）</string>
 </resources>

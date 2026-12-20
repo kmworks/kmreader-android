@@ -67,6 +67,8 @@ class MangaTranslationSettingsViewModel @Inject constructor(
 
     fun setIncludeMetadata(enabled: Boolean) = launch { settings.setIncludeMetadata(enabled) }
 
+    fun setRecognizerModel(id: String) = launch { settings.setRecognizerModel(id) }
+
     fun saveProvider(provider: TranslationProvider) = launch {
         settings.upsertProvider(provider)
         // First service added: select it so the reader can run without a second trip here.

@@ -58,4 +58,7 @@
     <string name="thinking_length_medium">Medium</string>
     <string name="thinking_length_high">High</string>
     <string name="thinking_length_xhigh">Extra high</string>
+    <string name="manga_translation_recognizer_engine">Recognition engine</string>
+    <string name="manga_translation_engine_manga_ocr">manga-ocr (Japanese)</string>
+    <string name="manga_translation_engine_kemolate">Kemolate (Japanese / Korean / Chinese)</string>
 </resources>

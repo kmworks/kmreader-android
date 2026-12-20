@@ -18,6 +18,13 @@ object BuiltInModels {
 
     const val DETECTOR_ID = "ogkalu-rt-detr-v4-s-int8"
     const val RECOGNIZER_ID = "manga-ocr-tflite-2025"
+    const val KEMOLATE_ID = "kemolate-ocr-out26-int8"
+
+    // Kemolate OCR (azeranex/kemolate-ocr), the manga-ocr retrain with an 11,331-token ja/ko/zh vocab.
+    // Pinned to the out26 tag's immutable commit (its README says to use a tag, not main).
+    const val KEMOLATE_REVISION = "54c99154a7f49b3fdd80102c117414ff8d2edac3"
+    private const val KEMOLATE_BASE =
+        "https://huggingface.co/azeranex/kemolate-ocr/resolve/$KEMOLATE_REVISION"
 
     const val DETECTOR_REVISION = "16e8a622f91fabc6b5b65c96d32d1183f8843546"
     private const val DETECTOR_BASE =
@@ -84,7 +91,40 @@ object BuiltInModels {
         ),
     )
 
-    val all: List<MangaModelInfo> = listOf(detector, recognizer)
+    /**
+     * Kemolate OCR (int8 ONNX): same cacheless encoder-decoder contract as the TFLite manga-ocr
+     * recognizer, but with the extended 11,331-token ja/ko/zh vocabulary. ~125 MB.
+     */
+    val kemolateRecognizer = MangaModelInfo(
+        id = KEMOLATE_ID,
+        name = "Kemolate OCR (ja / ko / zh, ONNX int8)",
+        version = 1,
+        license = "CC-BY-SA-4.0",
+        capability = "ocr",
+        role = "recognizer",
+        files = listOf(
+            ModelFile(
+                fileName = "encoder_model_quantized.onnx",
+                url = "$KEMOLATE_BASE/encoder_model_quantized.onnx",
+                sha256 = "f3b44b8ec5098198c746de485c02007a93247de179c1f113b0640e43d6721e4b",
+                bytes = 87_069_314L,
+            ),
+            ModelFile(
+                fileName = "decoder_model_quantized.onnx",
+                url = "$KEMOLATE_BASE/decoder_model_quantized.onnx",
+                sha256 = "0bb9019c734d28b0c1f0257e9811ae5268f01e60ef5c4de48d4310a12de942ef",
+                bytes = 37_644_136L,
+            ),
+            ModelFile(
+                fileName = "tokenizer.json",
+                url = "$KEMOLATE_BASE/tokenizer.json",
+                sha256 = "b2503bc8bdc90aedda467b07888627a14f0522f8b6762e1c179cc18c9d99b0f9",
+                bytes = 148_655L,
+            ),
+        ),
+    )
+
+    val all: List<MangaModelInfo> = listOf(detector, recognizer, kemolateRecognizer)
 
     fun byId(id: String): MangaModelInfo? = all.firstOrNull { it.id == id }
 }

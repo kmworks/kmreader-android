@@ -8,7 +8,7 @@ import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
 import com.kmworks.kmreader.core.mangatranslation.inference.OnnxTextDetector
 import com.kmworks.kmreader.core.mangatranslation.inference.ReadingOrder
-import com.kmworks.kmreader.core.mangatranslation.inference.TextRecognizer
+import com.kmworks.kmreader.core.mangatranslation.inference.RecognizerFactory
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslation
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslationKey
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
@@ -47,7 +47,7 @@ class MangaTranslationService @Inject constructor(
     private val settings: TranslationSettingsStore,
     private val modelManager: ModelManager,
     private val providerClient: TranslationProviderClient,
-    private val recognizerProvider: Lazy<TextRecognizer>,
+    private val recognizerFactory: RecognizerFactory,
 ) {
     private val generations = ConcurrentHashMap<String, Long>()
     private val stateFlows = ConcurrentHashMap<String, MutableStateFlow<TranslationState>>()
@@ -95,7 +95,7 @@ class MangaTranslationService @Inject constructor(
             }
             val ordered = ReadingOrder.order(regions, rightToLeft = true)
             AppLog.i(APP_TAG, "page ${key.pageNumber}: ${ordered.size} regions, recognizing…")
-            val recognizer = recognizerProvider.get()
+            val recognizer = recognizerFactory.forCurrentModel()
             val blocks = recognizer.recognizePage(bitmap, ordered)
             AppLog.i(APP_TAG, "page ${key.pageNumber}: recognized ${blocks.size} blocks, translating with ${provider.model}")
             val segments = blocks.map { it.id to it.text }

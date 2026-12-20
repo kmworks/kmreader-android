@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
+import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
 import java.util.UUID
@@ -139,6 +140,22 @@ fun MangaTranslationSettingsContent(
                     title = stringResource(R.string.manga_translation_section_models),
                     footer = modelError ?: stringResource(R.string.manga_translation_models_footer),
                 ) {
+                    // OCR engine selector: manga-ocr (Japanese, default) or Kemolate (ja/ko/zh).
+                    // The chosen engine's model row below is the one to download.
+                    SettingsPickerRow(
+                        title = stringResource(R.string.manga_translation_recognizer_engine),
+                        selectedLabel = if (prefs.recognizerModelId == BuiltInModels.KEMOLATE_ID) {
+                            stringResource(R.string.manga_translation_engine_kemolate)
+                        } else {
+                            stringResource(R.string.manga_translation_engine_manga_ocr)
+                        },
+                        options = listOf(
+                            BuiltInModels.RECOGNIZER_ID to stringResource(R.string.manga_translation_engine_manga_ocr),
+                            BuiltInModels.KEMOLATE_ID to stringResource(R.string.manga_translation_engine_kemolate),
+                        ),
+                        onSelect = { viewModel.setRecognizerModel(it) },
+                    )
+                    SettingsRowDivider()
                     viewModel.models.forEachIndexed { index, info ->
                         if (index > 0) SettingsRowDivider()
                         ModelRow(
