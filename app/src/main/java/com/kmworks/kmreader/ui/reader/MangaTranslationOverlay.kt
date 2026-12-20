@@ -126,7 +126,7 @@ fun MangaTranslationOverlay(
             with(density) {
                 // Apple computes .text geometry in points; dp is the Android equivalent. The cover
                 // grows outward by one feather, and the SAME feather/corner values reach the bitmap so
-                // its opaque core remains exactly the detected box instead of shrinking on small crops.
+                // its opaque core stays anchored to the detected box instead of shrinking on small crops.
                 val geometry = textTightBubbleGeometry(boxWidth.toDp().value, boxHeight.toDp().value)
                 val featherPx = geometry.featherDp.dp.toPx()
                 Box(
@@ -137,6 +137,7 @@ fun MangaTranslationOverlay(
                     FeatheredBubble(
                         color = backgroundColor,
                         featherPx = featherPx,
+                        coverBleedPx = geometry.coverBleedDp.dp.toPx(),
                         cornerPx = geometry.cornerRadiusDp.dp.toPx(),
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -162,7 +163,13 @@ fun MangaTranslationOverlay(
  * visibly overshoots the bubble. Pre-rendered offscreen because BlurMaskFilter needs software drawing.
  */
 @Composable
-private fun FeatheredBubble(color: Color, featherPx: Float, cornerPx: Float, modifier: Modifier) {
+private fun FeatheredBubble(
+    color: Color,
+    featherPx: Float,
+    coverBleedPx: Float,
+    cornerPx: Float,
+    modifier: Modifier,
+) {
     androidx.compose.foundation.Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -170,14 +177,23 @@ private fun FeatheredBubble(color: Color, featherPx: Float, cornerPx: Float, mod
         // As in Apple's blobImage, preserve an opaque core even for a tiny box.
         val feather = minOf(featherPx, (minOf(w, h) - 1f) / 2f)
         if (feather <= 0f) return@Canvas
+        val bleed = coverBleedPx.coerceIn(0f, maxOf(0f, feather - 1f))
         val bmp = featheredBubbleBitmap(
-            w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), cornerPx, feather, color.toArgb(),
+            w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1),
+            cornerPx, feather, bleed, color.toArgb(),
         )
         drawImage(bmp.asImageBitmap())
     }
 }
 
-private fun featheredBubbleBitmap(width: Int, height: Int, corner: Float, feather: Float, color: Int): android.graphics.Bitmap {
+private fun featheredBubbleBitmap(
+    width: Int,
+    height: Int,
+    corner: Float,
+    feather: Float,
+    coverBleed: Float,
+    color: Int,
+): android.graphics.Bitmap {
     val bmp = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
     val canvas = android.graphics.Canvas(bmp)
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -185,7 +201,12 @@ private fun featheredBubbleBitmap(width: Int, height: Int, corner: Float, feathe
         maskFilter = android.graphics.BlurMaskFilter(feather, android.graphics.BlurMaskFilter.Blur.NORMAL)
     }
     canvas.drawRoundRect(
-        android.graphics.RectF(feather, feather, width - feather, height - feather),
+        android.graphics.RectF(
+            feather - coverBleed,
+            feather - coverBleed,
+            width - feather + coverBleed,
+            height - feather + coverBleed,
+        ),
         corner, corner, paint,
     )
     return bmp
