@@ -36,4 +36,17 @@ class OpenSourceLicensesTest {
             "hilt",
         ).forEach { assertTrue("$it is missing", it in ids) }
     }
+
+    @Test
+    fun `manga translation runtimes models and metadata directory are listed`() {
+        val ids = openSourceLicenses.map { it.id }.toSet()
+        listOf(
+            "onnxruntime",
+            "tensorflow-lite",
+            "manga-ocr",
+            "comic-text-bubble-detector",
+            "kemolate-ocr",
+            "models-dev",
+        ).forEach { assertTrue("$it is missing", it in ids) }
+    }
 }

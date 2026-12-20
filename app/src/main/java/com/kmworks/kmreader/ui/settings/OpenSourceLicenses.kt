@@ -412,13 +412,23 @@ internal val openSourceLicenses: List<OpenSourceLicense> = listOf(
         sourceUrl = "https://huggingface.co/azeranex/kemolate-ocr",
         notice = "Kemolate OCR by azeranex, licensed CC BY-SA 4.0.\n\n" +
             "A retrain of kha-white/manga-ocr-base (Apache-2.0, Maciej Budyś) with the vocabulary extended " +
-            "to 11,331 tokens for Japanese, Korean and Simplified/Traditional Chinese.\n\n" +
+            "to 11,331 tokens for Japanese, Korean and Simplified/Traditional Chinese; English recognition " +
+            "has also been verified on device.\n\n" +
             "Attribution chain: encoder facebook/deit-base-patch16-224 (Apache-2.0); decoder " +
             "tohoku-nlp/bert-base-japanese-char-v2 (CC BY-SA 4.0); starting weights kha-white/manga-ocr-base (Apache-2.0).\n\n" +
             "Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0): you may share and adapt " +
             "the model weights, including for commercial purposes, provided you give appropriate credit, link to " +
             "the license, and distribute any adaptation of the weights under the same CC BY-SA 4.0 terms. " +
             "Full license: https://creativecommons.org/licenses/by-sa/4.0/legalcode",
+    ),
+
+    // Public model capability metadata used by the BYOK reasoning controls. No credentials are sent.
+    OpenSourceLicense(
+        id = "models-dev",
+        name = "models.dev",
+        license = "MIT License",
+        sourceUrl = "https://github.com/anomalyco/models.dev",
+        notice = mit("Copyright (c) 2025 models.dev"),
     ),
 
     // EPUB metadata parsing, networking, dependency injection and image loading.
