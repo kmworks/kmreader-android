@@ -124,17 +124,27 @@ fun MangaTranslationOverlay(
             val textColor = Color(com.kmworks.kmreader.core.mangatranslation.model.BubbleColors.textColorOn(backgroundArgb))
 
             with(density) {
-                // Grow the cover outward by the feather band (iOS backgroundFrame for text-tight boxes);
-                // the feathered bitmap fades that band out, so the cover never shows a hard overshoot.
-                val featherPx = minOf(14f, maxOf(6f, minOf(boxWidth, boxHeight) * 0.12f))
+                // Apple computes .text geometry in points; dp is the Android equivalent. The cover
+                // grows outward by one feather, and the SAME feather/corner values reach the bitmap so
+                // its opaque core remains exactly the detected box instead of shrinking on small crops.
+                val geometry = textTightBubbleGeometry(boxWidth.toDp().value, boxHeight.toDp().value)
+                val featherPx = geometry.featherDp.dp.toPx()
                 Box(
                     Modifier
                         .offset((left - featherPx).toDp(), (top - featherPx).toDp())
                         .size((boxWidth + featherPx * 2).toDp(), (boxHeight + featherPx * 2).toDp()),
                 ) {
-                    FeatheredBubble(color = backgroundColor, modifier = Modifier.fillMaxSize())
-                    // Text sits back inside the detected region (inset by the feather).
-                    val textModifier = Modifier.fillMaxSize().padding(featherPx.toDp())
+                    FeatheredBubble(
+                        color = backgroundColor,
+                        featherPx = featherPx,
+                        cornerPx = geometry.cornerRadiusDp.dp.toPx(),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    // Remove the outer feather, then apply Apple's small inset inside the text box.
+                    val textModifier = Modifier.fillMaxSize().padding(
+                        horizontal = (geometry.featherDp + geometry.textInsetXDp).dp,
+                        vertical = (geometry.featherDp + geometry.textInsetYDp).dp,
+                    )
                     if (block.orientation == TextOrientation.Vertical) {
                         VerticalBubbleText(text = text, textColor = textColor, modifier = textModifier)
                     } else {
@@ -152,15 +162,16 @@ fun MangaTranslationOverlay(
  * visibly overshoots the bubble. Pre-rendered offscreen because BlurMaskFilter needs software drawing.
  */
 @Composable
-private fun FeatheredBubble(color: Color, modifier: Modifier) {
+private fun FeatheredBubble(color: Color, featherPx: Float, cornerPx: Float, modifier: Modifier) {
     androidx.compose.foundation.Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w < 8f || h < 8f) return@Canvas
-        val feather = minOf(14f, maxOf(6f, minOf(w, h) * 0.12f))
-        val corner = minOf(32f, maxOf(12f, minOf(w, h) * 0.4f))
+        // As in Apple's blobImage, preserve an opaque core even for a tiny box.
+        val feather = minOf(featherPx, (minOf(w, h) - 1f) / 2f)
+        if (feather <= 0f) return@Canvas
         val bmp = featheredBubbleBitmap(
-            w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), corner, feather, color.toArgb(),
+            w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), cornerPx, feather, color.toArgb(),
         )
         drawImage(bmp.asImageBitmap())
     }
