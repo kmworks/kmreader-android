@@ -66,6 +66,7 @@ import com.kmworks.kmreader.ui.components.AppModalDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.window.Dialog
 import com.kmworks.kmreader.ui.settings.MangaTranslationSettingsContent
 import androidx.compose.material3.Text
@@ -1792,9 +1793,11 @@ fun ReaderScreen(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
-                    .fillMaxHeight(0.85f),
+                    // Height wraps the content up to a cap, so a short list doesn't leave blank space
+                    // at the bottom (the previous fixed 85% height did on portrait tablets).
+                    .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.85f),
             ) {
-                MangaTranslationSettingsContent()
+                MangaTranslationSettingsContent(modifier = Modifier.wrapContentHeight())
             }
         }
     }

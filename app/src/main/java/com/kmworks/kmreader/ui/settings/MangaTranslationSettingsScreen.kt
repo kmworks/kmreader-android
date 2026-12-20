@@ -65,7 +65,7 @@ fun MangaTranslationSettingsScreen(
         title = stringResource(R.string.manga_translation_title),
         onBack = onBack,
     ) { padding ->
-        MangaTranslationSettingsContent(viewModel = viewModel, modifier = Modifier.padding(padding))
+        MangaTranslationSettingsContent(viewModel = viewModel, modifier = Modifier.fillMaxSize().padding(padding))
     }
 }
 
@@ -87,7 +87,7 @@ fun MangaTranslationSettingsContent(
     var adding by remember { mutableStateOf(false) }
 
         LazyColumn(
-            modifier = modifier.fillMaxSize(),
+            modifier = modifier,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
