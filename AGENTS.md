@@ -258,7 +258,7 @@ post-generation fixes in `core/api/build.gradle.kts`.
   `modelSignature` embeds a code-version token (`android-N`) that is bumped on every recognition-code
   fix so stale wrong results cannot be replayed. Language handling (`model/MangaTranslationLanguage`)
   prefers the series' language metadata, skips translation when source == target including variants,
-  and localizes the 40-language picker. In the reader, translation is session-scoped per book
+  and localizes the 42-language picker (including explicit zh-CN / zh-TW variants). In the reader, translation is session-scoped per book
   (`ReaderViewModel._translationOverride`), translates every visible page of a single/dual spread and
   prefetches just beyond the visible range, and
   renders through `MangaTranslationOverlay` — sampled bubble colors, feathered covers, StaticLayout

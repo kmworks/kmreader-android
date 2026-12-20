@@ -52,6 +52,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
+import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.inference.MangaModelLibrary
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
@@ -269,61 +270,61 @@ private fun ModelManagementDialog(
                 else R.string.manga_translation_recognizer
             ))
         },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    stringResource(R.string.manga_translation_downloaded_models),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-                if (downloaded.isEmpty()) {
-                    Text(
-                        stringResource(R.string.manga_translation_no_models_downloaded),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                SettingsSection(title = stringResource(R.string.manga_translation_downloaded_models)) {
+                    if (downloaded.isEmpty()) {
+                        Text(
+                            stringResource(R.string.manga_translation_no_models_downloaded),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+                    downloaded.forEachIndexed { index, info ->
+                        if (index > 0) SettingsRowDivider()
+                        SettingsMenuRow(
+                            title = info.name,
+                            value = if (selected?.id == info.id) {
+                                stringResource(R.string.manga_translation_selected)
+                            } else {
+                                null
+                            },
+                            subtitle = modelSubtitle(info),
+                            onClick = { viewModel.selectModel(info) },
+                        )
+                        SettingsDangerRow(
+                            text = stringResource(R.string.manga_translation_delete_model),
+                            onClick = { pendingDelete = info },
+                        )
+                    }
                 }
-                downloaded.forEach { info ->
-                    SettingsMenuRow(
-                        title = info.name,
-                        value = if (selected?.id == info.id) {
-                            stringResource(R.string.manga_translation_selected)
-                        } else {
-                            null
-                        },
-                        subtitle = modelDetail(info),
-                        onClick = { viewModel.selectModel(info) },
-                    )
-                    SettingsDangerRow(
-                        text = stringResource(R.string.manga_translation_delete_model),
-                        onClick = { pendingDelete = info },
-                    )
-                    SettingsRowDivider()
-                }
-                Text(
-                    stringResource(R.string.manga_translation_available_models),
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-                if (available.isEmpty()) {
-                    Text(
-                        stringResource(R.string.manga_translation_no_additional_models),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
-                }
-                available.forEach { info ->
-                    val status = statuses[info.id] ?: ModelStatus.NotDownloaded
-                    SettingsMenuRow(
-                        title = info.name,
-                        value = stringResource(
-                            if (status == ModelStatus.Downloading) R.string.manga_translation_model_downloading
-                            else R.string.manga_translation_download_and_use
-                        ),
-                        subtitle = modelDetail(info),
-                        onClick = { if (status != ModelStatus.Downloading) viewModel.downloadModel(info) },
-                    )
-                    if (status == ModelStatus.Downloading) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                SettingsSection(title = stringResource(R.string.manga_translation_available_models)) {
+                    if (available.isEmpty()) {
+                        Text(
+                            stringResource(R.string.manga_translation_no_additional_models),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+                    available.forEachIndexed { index, info ->
+                        if (index > 0) SettingsRowDivider()
+                        val status = statuses[info.id] ?: ModelStatus.NotDownloaded
+                        SettingsMenuRow(
+                            title = info.name,
+                            value = stringResource(
+                                if (status == ModelStatus.Downloading) R.string.manga_translation_model_downloading
+                                else R.string.manga_translation_download_and_use
+                            ),
+                            subtitle = modelSubtitle(info),
+                            onClick = { if (status != ModelStatus.Downloading) viewModel.downloadModel(info) },
+                        )
+                        if (status == ModelStatus.Downloading) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
                     }
                 }
             }
@@ -357,6 +358,19 @@ private fun ModelManagementDialog(
 
 private fun modelDetail(info: MangaModelInfo): String =
     "v${info.version} · ${info.license} · %.1f MB".format(info.files.sumOf { it.bytes } / 1_000_000.0)
+
+@Composable
+private fun modelSubtitle(info: MangaModelInfo): String {
+    val details = modelDetail(info)
+    if (info.role == "detector") return details
+    val languageCodes = if (info.id == BuiltInModels.KEMOLATE_ID) {
+        listOf("ja", "ko", "zh", "en")
+    } else {
+        listOf("ja")
+    }
+    val languages = languageCodes.map { languageLabel(it) }
+    return languages.joinToString(" / ") + " · " + details
+}
 
 /** Add/edit dialog for a BYOK service. API key is masked; all fields are required to save. */
 @Composable

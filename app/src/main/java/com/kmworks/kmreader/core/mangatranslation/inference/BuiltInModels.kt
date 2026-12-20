@@ -98,7 +98,7 @@ object BuiltInModels {
      */
     val kemolateRecognizer = MangaModelInfo(
         id = KEMOLATE_ID,
-        name = "Kemolate OCR (ja / ko / zh / en, ONNX int8)",
+        name = "Kemolate OCR (ONNX int8)",
         version = 1,
         license = "CC-BY-SA-4.0",
         capability = "ocr",

@@ -34,7 +34,7 @@ navigation model, translated to Android containers only.
 - **AI manga translation** with on-device RT-DETR bubble detection and selectable OCR: manga-ocr for
   Japanese, or Kemolate for Japanese, Korean, Chinese and English. Detection and recognition models
   have separate libraries with verified **Download & Use**, downloaded-model selection and safe deletion;
-  translations into 40 target languages send only recognized text to your BYOK large model (OpenAI
+  translations into 42 target languages send only recognized text to your BYOK large model (OpenAI
   Chat/Responses or Gemini), never page images. Reasoning controls follow models.dev capabilities and
   actual provider responses. Translations render back into the original bubbles with sampled colors,
   feathered covers and horizontal/vertical typesetting, with per-page/per-book controls, automatic
