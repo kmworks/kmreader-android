@@ -33,6 +33,13 @@ data class TranslationPreferences(
     val targetLanguage: String = "zh",
     /** Include series title/author/genres in the prompt (mirrors iOS includeMetadata). */
     val includeMetadata: Boolean = false,
+    /**
+     * Reasoning-model thinking switch: null = leave the server default, false = disable thinking
+     * (recommended for bubble translation), true = enable with [thinkingLength] depth.
+     */
+    val enableThinking: Boolean? = false,
+    /** Reasoning depth when [enableThinking] is true (ThinkingLength.prefValue). */
+    val thinkingLength: String = ThinkingLength.DEFAULT.prefValue,
 )
 
 /** One file of a downloadable model, pinned by exact revision URL + sha256. */

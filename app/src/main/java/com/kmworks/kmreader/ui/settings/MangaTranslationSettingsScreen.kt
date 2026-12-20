@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.kmworks.kmreader.core.mangatranslation.model.MangaTranslationLanguage
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
 import java.util.Locale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -165,6 +166,28 @@ fun MangaTranslationSettingsScreen(
                         checked = prefs.includeMetadata,
                         onCheckedChange = viewModel::setIncludeMetadata,
                     )
+                }
+            }
+
+            item {
+                SettingsSection(title = stringResource(R.string.manga_translation_thinking_title)) {
+                    // Reasoning-model thinking switch; off by default so bubbles get the answer directly.
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.manga_translation_thinking_title),
+                        subtitle = stringResource(R.string.manga_translation_thinking_subtitle),
+                        checked = prefs.enableThinking == true,
+                        onCheckedChange = { viewModel.setThinking(it, prefs.thinkingLength) },
+                    )
+                    // Depth tier picker, only meaningful while thinking is enabled.
+                    if (prefs.enableThinking == true) {
+                        SettingsRowDivider()
+                        SettingsPickerRow(
+                            title = stringResource(R.string.manga_translation_thinking_length),
+                            selectedLabel = thinkingLengthLabel(prefs.thinkingLength),
+                            options = ThinkingLength.entries.map { it.prefValue to thinkingLengthLabel(it.prefValue) },
+                            onSelect = { viewModel.setThinking(true, it) },
+                        )
+                    }
                 }
             }
 
@@ -420,6 +443,15 @@ private fun languageLabel(code: String): String {
     // LocalConfiguration is the observable locale source (Locale.getDefault() is not observable in composables).
     val locale = LocalConfiguration.current.locales[0]
     return MangaTranslationLanguage.displayName(code, locale)
+}
+
+@Composable
+private fun thinkingLengthLabel(prefValue: String): String = when (ThinkingLength.fromPref(prefValue)) {
+    ThinkingLength.AUTO -> stringResource(R.string.thinking_length_auto)
+    ThinkingLength.LOW -> stringResource(R.string.thinking_length_low)
+    ThinkingLength.MEDIUM -> stringResource(R.string.thinking_length_medium)
+    ThinkingLength.HIGH -> stringResource(R.string.thinking_length_high)
+    ThinkingLength.XHIGH -> stringResource(R.string.thinking_length_xhigh)
 }
 
 private fun formatLabel(format: ApiFormat): String = when (format) {

@@ -89,6 +89,11 @@ class TranslationSettingsStore @Inject constructor(
 
     suspend fun setIncludeMetadata(enabled: Boolean) = setPreferences { it.copy(includeMetadata = enabled) }
 
+    /** Reasoning-model thinking switch + depth tier (BYOK); see TranslationProviderClient. */
+    suspend fun setThinking(enabled: Boolean?, length: String) = setPreferences {
+        it.copy(enableThinking = enabled, thinkingLength = length)
+    }
+
     suspend fun currentProvider(): TranslationProvider? {
         val prefs = currentPreferences()
         val id = prefs.providerId ?: return null

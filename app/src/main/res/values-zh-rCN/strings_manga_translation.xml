@@ -50,4 +50,12 @@
     <string name="manga_translation_source_language_footer">优先使用系列的语言元数据，仅在无元数据时应用默认源语言。</string>
     <string name="manga_translation_reader_toggle">翻译本书</string>
     <string name="manga_translation_reader_toggle_hint">仅对当前书籍生效</string>
+    <string name="manga_translation_thinking_title">模型思考</string>
+    <string name="manga_translation_thinking_subtitle">推理模型直接输出译文，不输出思考过程。开启可获得更深的推理。</string>
+    <string name="manga_translation_thinking_length">思考长度</string>
+    <string name="thinking_length_auto">自动</string>
+    <string name="thinking_length_low">低</string>
+    <string name="thinking_length_medium">中</string>
+    <string name="thinking_length_high">高</string>
+    <string name="thinking_length_xhigh">极高</string>
 </resources>
