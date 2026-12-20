@@ -231,6 +231,27 @@ post-generation fixes in `core/api/build.gradle.kts`.
   table publishes `null` until its DataStore snapshot is loaded, and composables must not stamp
   or fetch before that (see the commit `fix(covers): settle the stamp table…`). Cover identity in
   the UI is an Int stable id; `CoverUrlRegistry` maps stableId → Komga DTO id and builds the URL.
+- **Manga translation** (`core/mangatranslation`, PR #182): on-device bubble detection and OCR with a
+  BYOK cloud translator, mirroring iOS `MangaTranslation`. **Page images never leave the device** —
+  detection (`inference/OnnxTextDetector`, RT-DETR over ONNX Runtime) and recognition
+  (`inference/TfliteTextRecognizer`, manga-ocr over LiteRT) run offline; only the recognized text is
+  sent to the user's own large model (`network/TranslationProvider`, OpenAI Chat / Responses / Gemini).
+  Models download from HuggingFace with a pinned immutable revision + byte/sha256 verification +
+  resumable retries (`inference/ModelManager`, catalog in `BuiltInModels`). Two contracts are easy to
+  get wrong and are covered by JVM tests: the detector emits boxes in **original-image pixels** (never
+  re-scale by the 640 canvas) as nested `[1,300]` tensors that need unwrapping, and the OCR decoder
+  takes integer `input_ids` autoregressively (embeddings live inside the model, not in a separate file).
+  `MangaTranslationService` orchestrates cache → detect → OCR → translate → store; `TranslationStore`
+  (Room) keys entries on instance/book/page/split/rotation/model + provider signatures, and
+  `modelSignature` embeds a code-version token (`android-N`) that is bumped on every recognition-code
+  fix so stale wrong results cannot be replayed. Language handling (`model/MangaTranslationLanguage`)
+  prefers the series' language metadata, skips translation when source == target including variants,
+  and localizes the 40-language picker. In the reader, translation is session-scoped per book
+  (`ReaderViewModel._translationOverride`), auto-translates on page turn with a one-page prefetch, and
+  renders through `MangaTranslationOverlay` — sampled bubble colors, feathered covers, StaticLayout
+  horizontal fitting and hand-shaped vertical glyphs (Android has no CoreText vertical shaping). The
+  per-page translate button floats as a **sibling overlay above the pager**, not a pager child, so its
+  hit test wins over the pager's tap-to-turn/long-press gestures.
 - **Lists**: `PagedFeed` (`core/data/PagedFeed.kt`) is the one owner of page bookkeeping
   (reset / append / reload-window). Do not reintroduce ad-hoc paging in screens. Row writers are
   serialized per screen (one `Mutex`; the dashboard uses one per section feed) — a load-more that
@@ -304,7 +325,8 @@ post-generation fixes in `core/api/build.gradle.kts`.
 ## Deliberately out of scope
 
 Do not "helpfully" add these; they mirror the Apple app's scoping decisions: panel-split reading,
-manga translation overlays, a CoreText EPUB engine, page-curl transitions, offline *browsing* of the
+a CoreText EPUB engine, page-curl transitions, offline *browsing* of the
 server library (downloads themselves are kept). Waifu2x page upscaling is implemented in the DIVINA
-reader, so it is not out of scope. Tracker/komf/stats features are capability-gated at runtime —
+reader, and manga translation overlays are implemented (`core/mangatranslation`), so neither is out
+of scope. Tracker/komf/stats features are capability-gated at runtime —
 absent, not broken, on plain Komga.
