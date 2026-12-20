@@ -1760,7 +1760,9 @@ fun ReaderScreen(
     // run before the restored page settles.
     LaunchedEffect(page, translationEnabled, pageInitialized) {
         if (translationEnabled && pageInitialized) {
-            viewModel.syncTranslation(page)
+            // Translate the whole visible range (both pages of a dual spread), then prefetch the next.
+            val visiblePages = items.firstOrNull { page in it.pages }?.pages ?: listOf(page)
+            viewModel.syncTranslation(visiblePages)
         }
     }
     // Surface translation failures as a toast: the chrome icon alone (dimmed on error) was invisible
@@ -2056,13 +2058,23 @@ fun ReaderScreen(
                 // page-number capsule), NOT a child inside the page. Inside the pager its hit test lost
                 // to the pager's scroll/tap gestures (tapping it turned the page); as a sibling overlay
                 // its pointer input wins, exactly like iOS where the button outranks the pager gesture.
+                // One button PER VISIBLE page: a dual spread shows two, so each page toggles its own
+                // translation (the previous single button only controlled the spread's second page).
                 if (translationEnabled && pageInitialized) {
-                    MangaTranslationButton(
-                        pageNumber = page,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(16.dp),
-                    )
+                    val visiblePages = items.firstOrNull { page in it.pages }?.pages ?: listOf(page)
+                    visiblePages.forEachIndexed { index, pageNum ->
+                        MangaTranslationButton(
+                            pageNumber = pageNum,
+                            modifier = Modifier
+                                // In a dual spread the first page's button hugs the left, the last hugs
+                                // the right; a single page keeps the bottom-end corner.
+                                .align(
+                                    if (visiblePages.size > 1 && index == 0) Alignment.BottomStart
+                                    else Alignment.BottomEnd
+                                )
+                                .padding(16.dp),
+                        )
+                    }
                 }
 
                 // Page number (shown while the chrome is hidden, avoiding duplication with the bottom bar)

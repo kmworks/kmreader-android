@@ -826,13 +826,19 @@ class ReaderViewModel @Inject constructor(
         return MangaTranslationLanguage.isSameLanguage(source, target)
     }
 
-    fun syncTranslation(pageNumber: Int) {
+    /**
+     * Auto-translate on a page turn: translate EVERY visible page (a dual spread shows two, so the
+     * spread's first page is not skipped), then prefetch the page after the visible range.
+     */
+    fun syncTranslation(visiblePages: List<Int>) {
         if (!translationEnabled.value) return
         viewModelScope.launch {
             // Same source/target language (incl. variants) means nothing to translate; skip detection/OCR.
             if (languagesMatch()) return@launch
-            maybeAutoTranslate(pageNumber)
-            maybeAutoTranslate(pageNumber + 1) // prefetch the next page silently
+            visiblePages.forEach { maybeAutoTranslate(it) }
+            // Prefetch just past the visible range (the spread's second page + 1 for a dual cell).
+            val next = (visiblePages.maxOrNull() ?: return@launch) + 1
+            maybeAutoTranslate(next)
         }
     }
 
