@@ -50,4 +50,12 @@
     <string name="manga_translation_source_language_footer">Series language metadata is used first. The default source language applies only when metadata is missing.</string>
     <string name="manga_translation_reader_toggle">Translate this book</string>
     <string name="manga_translation_reader_toggle_hint">Applies to this book only</string>
+    <string name="manga_translation_thinking_title">Model thinking</string>
+    <string name="manga_translation_thinking_subtitle">Reasoning models answer directly without a chain of thought. Enable for deeper reasoning.</string>
+    <string name="manga_translation_thinking_length">Thinking length</string>
+    <string name="thinking_length_auto">Auto</string>
+    <string name="thinking_length_low">Low</string>
+    <string name="thinking_length_medium">Medium</string>
+    <string name="thinking_length_high">High</string>
+    <string name="thinking_length_xhigh">Extra high</string>
 </resources>

@@ -2,8 +2,10 @@ package com.kmworks.kmreader.core.mangatranslation.network
 
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
 import com.kmworks.kmreader.core.mangatranslation.model.TranslatedBlock
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -26,7 +28,9 @@ class TranslationException(message: String, cause: Throwable? = null) : Exceptio
 @Singleton
 class TranslationProviderClient @Inject constructor() {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    // explicitNulls = false so the optional thinking fields are simply omitted when not set,
+    // instead of sending "enable_thinking": null to providers that would reject it.
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -41,12 +45,14 @@ class TranslationProviderClient @Inject constructor() {
         provider: TranslationProvider,
         segments: List<Pair<Int, String>>,
         systemPrompt: String,
+        enableThinking: Boolean? = false,
+        thinkingLength: ThinkingLength = ThinkingLength.DEFAULT,
     ): List<TranslatedBlock> {
         if (segments.isEmpty()) return emptyList()
         val body = when (provider.format) {
-            ApiFormat.OpenAICompatible -> buildChatBody(provider.model, systemPrompt, segments)
-            ApiFormat.OpenAIResponses -> buildResponsesBody(provider.model, systemPrompt, segments)
-            ApiFormat.Gemini -> buildGeminiBody(provider.model, systemPrompt, segments)
+            ApiFormat.OpenAICompatible -> buildChatBody(provider.model, systemPrompt, segments, enableThinking, thinkingLength)
+            ApiFormat.OpenAIResponses -> buildResponsesBody(provider.model, systemPrompt, segments, enableThinking, thinkingLength)
+            ApiFormat.Gemini -> buildGeminiBody(provider.model, systemPrompt, segments, enableThinking, thinkingLength)
         }
         val endpoint = buildEndpoint(provider)
         AppLog.i(
@@ -155,7 +161,10 @@ class TranslationProviderClient @Inject constructor() {
         }.filter { it.isNotEmpty() }.distinct().sorted()
     }
 
-    private fun buildChatBody(model: String, system: String, segments: List<Pair<Int, String>>): String {
+    internal fun buildChatBody(
+        model: String, system: String, segments: List<Pair<Int, String>>,
+        enableThinking: Boolean?, thinkingLength: ThinkingLength,
+    ): String {
         val payload = MangaTranslationPrompt.userPayload(segments)
         return json.encodeToString(
             ChatRequest(
@@ -164,27 +173,52 @@ class TranslationProviderClient @Inject constructor() {
                     ChatMessage("system", system),
                     ChatMessage("user", payload),
                 ),
+                // Qwen-style switch; a budget is only sent when thinking is explicitly enabled.
+                enableThinking = enableThinking,
+                thinkingBudget = if (enableThinking == true) thinkingLength.openAiBudgetTokens() else null,
             ),
         )
     }
 
-    private fun buildResponsesBody(model: String, system: String, segments: List<Pair<Int, String>>): String {
+    internal fun buildResponsesBody(
+        model: String, system: String, segments: List<Pair<Int, String>>,
+        enableThinking: Boolean?, thinkingLength: ThinkingLength,
+    ): String {
         val payload = MangaTranslationPrompt.userPayload(segments)
+        // OpenAI Responses: reasoning.effort "none" disables thinking; tiers map to an effort level.
+        val reasoning = when {
+            enableThinking == false -> ResponsesReasoning(effort = "none")
+            enableThinking == true -> thinkingLength.openAiEffort()?.let { ResponsesReasoning(effort = it) }
+            else -> null
+        }
         return json.encodeToString(
             ResponsesRequest(
                 model = model,
                 instructions = system,
                 input = payload,
+                reasoning = reasoning,
             ),
         )
     }
 
-    private fun buildGeminiBody(model: String, system: String, segments: List<Pair<Int, String>>): String {
+    internal fun buildGeminiBody(
+        model: String, system: String, segments: List<Pair<Int, String>>,
+        enableThinking: Boolean?, thinkingLength: ThinkingLength,
+    ): String {
         val payload = MangaTranslationPrompt.userPayload(segments)
+        // Gemini thinkingConfig.thinkingBudget: 0 disables thinking; AUTO maps to -1 (dynamic).
+        val thinkingBudget = when {
+            enableThinking == false -> 0
+            enableThinking == true -> thinkingLength.geminiThinkingBudget()
+            else -> null
+        }
         return json.encodeToString(
             GeminiRequest(
                 systemInstruction = GeminiContent(listOf(GeminiPart(system))),
                 contents = listOf(GeminiContent(listOf(GeminiPart(payload)))),
+                generationConfig = thinkingBudget?.let {
+                    GeminiGenerationConfig(thinkingConfig = GeminiThinkingConfig(thinkingBudget = it))
+                },
             ),
         )
     }
@@ -210,7 +244,12 @@ class TranslationProviderClient @Inject constructor() {
 }
 
 @Serializable
-private data class ChatRequest(val model: String, val messages: List<ChatMessage>)
+private data class ChatRequest(
+    val model: String,
+    val messages: List<ChatMessage>,
+    @SerialName("enable_thinking") val enableThinking: Boolean? = null,
+    @SerialName("thinking_budget") val thinkingBudget: Int? = null,
+)
 
 @Serializable
 private data class ChatMessage(val role: String, val content: String)
@@ -222,7 +261,15 @@ private data class ChatResponse(val choices: List<ChatChoice> = emptyList())
 private data class ChatChoice(val message: ChatMessage)
 
 @Serializable
-private data class ResponsesRequest(val model: String, val instructions: String, val input: String)
+private data class ResponsesRequest(
+    val model: String,
+    val instructions: String,
+    val input: String,
+    val reasoning: ResponsesReasoning? = null,
+)
+
+@Serializable
+private data class ResponsesReasoning(val effort: String)
 
 @Serializable
 private data class ResponsesResponse(val output: List<ResponsesOutput>? = null)
@@ -237,7 +284,14 @@ private data class ResponsesContent(val text: String? = null)
 private data class GeminiRequest(
     val systemInstruction: GeminiContent,
     val contents: List<GeminiContent>,
+    val generationConfig: GeminiGenerationConfig? = null,
 )
+
+@Serializable
+private data class GeminiGenerationConfig(val thinkingConfig: GeminiThinkingConfig? = null)
+
+@Serializable
+private data class GeminiThinkingConfig(val thinkingBudget: Int? = null)
 
 @Serializable
 private data class GeminiContent(val parts: List<GeminiPart>)

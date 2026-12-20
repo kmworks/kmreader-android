@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.kmworks.kmreader.core.mangatranslation.model.MangaTranslationLanguage
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapability
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
 import java.util.Locale
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -59,6 +61,23 @@ fun MangaTranslationSettingsScreen(
     onBack: () -> Unit,
     viewModel: MangaTranslationSettingsViewModel = hiltViewModel(),
 ) {
+    SettingsScaffold(
+        title = stringResource(R.string.manga_translation_title),
+        onBack = onBack,
+    ) { padding ->
+        MangaTranslationSettingsContent(viewModel = viewModel, modifier = Modifier.fillMaxSize().padding(padding))
+    }
+}
+
+/**
+ * The translation configuration content (service list, model management, languages, cache), shared by
+ * the settings page and the reader's long-press bottom sheet — no scaffold/top bar of its own.
+ */
+@Composable
+fun MangaTranslationSettingsContent(
+    viewModel: MangaTranslationSettingsViewModel = hiltViewModel(),
+    modifier: Modifier = Modifier,
+) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val modelStatus by viewModel.modelStatus.collectAsStateWithLifecycle()
@@ -67,12 +86,8 @@ fun MangaTranslationSettingsScreen(
     var editing by remember { mutableStateOf<TranslationProvider?>(null) }
     var adding by remember { mutableStateOf(false) }
 
-    SettingsScaffold(
-        title = stringResource(R.string.manga_translation_title),
-        onBack = onBack,
-    ) { padding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
+            modifier = modifier,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
@@ -177,7 +192,6 @@ fun MangaTranslationSettingsScreen(
                 }
             }
         }
-    }
 
     if (adding) {
         ProviderDialog(
@@ -256,6 +270,9 @@ private fun ProviderDialog(
     var apiKey by rememberSaveable { mutableStateOf(initial?.apiKey ?: "") }
     var model by rememberSaveable { mutableStateOf(initial?.model ?: "") }
     var format by remember { mutableStateOf(initial?.format ?: ApiFormat.OpenAICompatible) }
+    // Reasoning-model thinking, configured per provider/model (support differs per model).
+    var enableThinking by remember { mutableStateOf(initial?.enableThinking ?: false) }
+    var thinkingLength by rememberSaveable { mutableStateOf(initial?.thinkingLength ?: ThinkingLength.DEFAULT.prefValue) }
     val id = remember { initial?.id ?: UUID.randomUUID().toString() }
     val valid = name.isNotBlank() && baseUrl.isNotBlank() && model.isNotBlank() &&
         (initial != null || apiKey.isNotBlank())
@@ -379,6 +396,26 @@ private fun ProviderDialog(
                     options = ApiFormat.entries.map { it to formatLabel(it) },
                     onSelect = { format = it },
                 )
+                // Reasoning-model thinking for this provider/model, off by default for bubble translation.
+                SettingsSwitchRow(
+                    title = stringResource(R.string.manga_translation_thinking_title),
+                    subtitle = stringResource(R.string.manga_translation_thinking_subtitle),
+                    checked = enableThinking == true,
+                    onCheckedChange = { enableThinking = it },
+                )
+                if (enableThinking == true) {
+                    // Offer only the tiers this model actually supports (e.g. Responses xhigh is gpt-5.2+).
+                    val supported = ThinkingCapability.supportedLengths(format, model)
+                    if (thinkingLength !in supported.map { it.prefValue }) {
+                        thinkingLength = ThinkingLength.DEFAULT.prefValue
+                    }
+                    SettingsPickerRow(
+                        title = stringResource(R.string.manga_translation_thinking_length),
+                        selectedLabel = thinkingLengthLabel(thinkingLength),
+                        options = supported.map { it.prefValue to thinkingLengthLabel(it.prefValue) },
+                        onSelect = { thinkingLength = it },
+                    )
+                }
             }
         },
         confirmButton = {
@@ -392,6 +429,8 @@ private fun ProviderDialog(
                             baseUrl = baseUrl.trim(),
                             apiKey = apiKey.trim(),
                             model = model.trim(),
+                            enableThinking = enableThinking,
+                            thinkingLength = thinkingLength,
                         )
                     )
                 },
@@ -420,6 +459,15 @@ private fun languageLabel(code: String): String {
     // LocalConfiguration is the observable locale source (Locale.getDefault() is not observable in composables).
     val locale = LocalConfiguration.current.locales[0]
     return MangaTranslationLanguage.displayName(code, locale)
+}
+
+@Composable
+private fun thinkingLengthLabel(prefValue: String): String = when (ThinkingLength.fromPref(prefValue)) {
+    ThinkingLength.AUTO -> stringResource(R.string.thinking_length_auto)
+    ThinkingLength.LOW -> stringResource(R.string.thinking_length_low)
+    ThinkingLength.MEDIUM -> stringResource(R.string.thinking_length_medium)
+    ThinkingLength.HIGH -> stringResource(R.string.thinking_length_high)
+    ThinkingLength.XHIGH -> stringResource(R.string.thinking_length_xhigh)
 }
 
 private fun formatLabel(format: ApiFormat): String = when (format) {

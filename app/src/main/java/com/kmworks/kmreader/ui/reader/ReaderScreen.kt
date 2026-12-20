@@ -66,6 +66,9 @@ import com.kmworks.kmreader.ui.components.AppModalDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.window.Dialog
+import com.kmworks.kmreader.ui.settings.MangaTranslationSettingsContent
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -1779,36 +1782,24 @@ fun ReaderScreen(
             viewModel.regionColors,
         )
     }
-    // Long-press on the page translate button opens this panel (iOS translation tools).
-    translationPanelPage?.let { panelPage ->
-        val clipboard = LocalClipboardManager.current
-        val panelText = (pageTranslationStates[panelPage] as? TranslationState.Ready)
-            ?.translation?.translations?.joinToString("\n") { it.text }.orEmpty()
-        AlertDialog(
-            onDismissRequest = { translationPanelPage = null },
-            title = { Text("页面 $panelPage 翻译") },
-            text = {
-                Column {
-                    TextButton(onClick = {
-                        viewModel.retranslatePage(panelPage)
-                        translationPanelPage = null
-                    }) { Text("重新翻译此页") }
-                    TextButton(onClick = {
-                        viewModel.togglePageTranslation(panelPage)
-                        translationPanelPage = null
-                    }) { Text("显示 / 隐藏译文") }
-                    if (panelText.isNotBlank()) {
-                        TextButton(onClick = {
-                            clipboard.setText(AnnotatedString(panelText))
-                            translationPanelPage = null
-                        }) { Text("复制译文") }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { translationPanelPage = null }) { Text("关闭") }
-            },
-        )
+    // Long-press on the page translate button opens a CENTERED dialog panel with the full translation
+    // configuration (service / model / thinking / languages), adjustable without leaving the reader.
+    if (translationPanelPage != null) {
+        Dialog(onDismissRequest = { translationPanelPage = null }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                // Darker dialog backdrop so each SettingsSection card (colorScheme.surface) reads as a
+                // distinct raised group; a surface-on-surface dialog would blur the group boundaries.
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    // Height wraps the content up to a cap, so a short list doesn't leave blank space
+                    // at the bottom (the previous fixed 85% height did on portrait tablets).
+                    .heightIn(max = LocalConfiguration.current.screenHeightDp.dp * 0.85f),
+            ) {
+                MangaTranslationSettingsContent(modifier = Modifier.wrapContentHeight())
+            }
+        }
     }
     CompositionLocalProvider(
         LocalReaderTranslation provides (if (translationEnabled) translationAccess else null),

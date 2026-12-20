@@ -106,7 +106,12 @@ class MangaTranslationService @Inject constructor(
                 sourceLanguage = source,
                 targetLanguage = target,
             )
-            val translated = providerClient.translate(provider, segments, prompt)
+            val translated = providerClient.translate(
+                provider, segments, prompt,
+                // Thinking is a per-provider/model setting (support differs per model).
+                enableThinking = provider.enableThinking,
+                thinkingLength = com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength.fromPref(provider.thinkingLength),
+            )
             val result = PageTranslation(
                 blocks = blocks,
                 translations = translated,

@@ -20,6 +20,13 @@ data class TranslationProvider(
     val model: String,
     /** Optional system prompt override; blank uses the built-in manga prompt. */
     val promptOverride: String = "",
+    /**
+     * Reasoning-model thinking switch for THIS provider/model (null = server default, false = off).
+     * Per-provider because thinking support differs per model; off by default for bubble translation.
+     */
+    val enableThinking: Boolean? = false,
+    /** Reasoning depth when enabled (ThinkingLength.prefValue), offered per the model's capability. */
+    val thinkingLength: String = ThinkingLength.DEFAULT.prefValue,
 )
 
 /** The complete per-instance translation configuration. */
