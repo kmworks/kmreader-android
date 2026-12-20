@@ -8,7 +8,6 @@ import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.Environment
 import com.google.ai.edge.litert.JniHandle
 import com.google.ai.edge.litert.TensorBuffer
-import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.model.TextOrientation
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.runBlocking
@@ -97,10 +96,7 @@ class TfliteTextRecognizer @Inject constructor(
 
         private val encoderInput: TensorBuffer = encoder.createInputBuffers()[0].also { handles.add(it) }
         private val encoderHidden: TensorBuffer = encoder.createOutputBuffers()[0].also { handles.add(it) }
-        // Log the real signature once so any future model swap is diagnosable from the field log.
         private val decoderInputs: List<TensorBuffer> = decoder.createInputBuffers().also { list ->
-            AppLog.i(APP_TAG, "encoder inputs=${encoder.createInputBuffers().size}, decoder inputs=${list.size}")
-            list.forEachIndexed { i, b -> AppLog.i(APP_TAG, "decoder input[$i] = $b") }
             handles.addAll(list)
         }
         private val decoderInputIds: TensorBuffer = decoderInputs[0] // input_ids, int64 [1,300]
@@ -135,8 +131,12 @@ class TfliteTextRecognizer @Inject constructor(
                 decoderInputIds.writeLong(inputIds)
                 decoderHiddenIn.writeFloat(hidden)
                 decoder.run(listOf(decoderInputIds, decoderHiddenIn), listOf(decoderLogits))
-                val next = MangaOcrCodec.nextToken(decoderLogits.readFloat(), count)
-                if (next == MangaOcrCodec.END_TOKEN_ID || next == MangaOcrCodec.PAD_TOKEN_ID) break
+                val choice = MangaOcrCodec.nextTokenChoice(decoderLogits.readFloat(), count)
+                // Apple returns nil for a crop with any non-finite logits; an empty result is filtered
+                // by recognizePage. PAD is not EOS: append it and continue, then drop it during decode.
+                if (choice.hasNonFinite) return ""
+                val next = choice.tokenId
+                if (MangaOcrCodec.isEndOfSequence(next)) break
                 inputIds[count] = next.toLong()
                 count++
             }
@@ -144,9 +144,5 @@ class TfliteTextRecognizer @Inject constructor(
         }
 
         override fun close() = handles.forEach { runCatching { it.close() } }
-    }
-
-    companion object {
-        const val APP_TAG = "MTLiteRtOcr"
     }
 }

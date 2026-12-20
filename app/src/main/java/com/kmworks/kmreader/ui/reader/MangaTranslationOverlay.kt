@@ -289,7 +289,6 @@ fun MangaTranslationButton(pageNumber: Int, modifier: Modifier = Modifier) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     down.consume()
-                    com.kmworks.kmreader.core.logging.AppLog.i("MTButton", "page $pageNumber: down hit (consumed=${down.isConsumed})")
                     val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                         while (true) {
                             val event = awaitPointerEvent()
@@ -299,7 +298,6 @@ fun MangaTranslationButton(pageNumber: Int, modifier: Modifier = Modifier) {
                         @Suppress("UNREACHABLE_CODE") false
                     }
                     if (up == null) {
-                        com.kmworks.kmreader.core.logging.AppLog.i("MTButton", "page $pageNumber: long-press")
                         access.onLongPress(pageNumber)
                         while (true) {
                             val event = awaitPointerEvent()
@@ -307,7 +305,6 @@ fun MangaTranslationButton(pageNumber: Int, modifier: Modifier = Modifier) {
                             if (event.changes.none { it.pressed }) break
                         }
                     } else {
-                        com.kmworks.kmreader.core.logging.AppLog.i("MTButton", "page $pageNumber: tap -> toggle")
                         access.onToggle(pageNumber)
                     }
                 }

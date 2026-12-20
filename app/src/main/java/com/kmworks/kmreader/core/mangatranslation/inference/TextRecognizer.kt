@@ -23,7 +23,7 @@ interface TextRecognizer : AutoCloseable {
     fun recognizePage(bitmap: Bitmap, regions: List<DetectedRegion>): List<OcrBlock> {
         val w = bitmap.width
         val h = bitmap.height
-        return regions.map { region ->
+        return regions.mapNotNull { region ->
             val left = (region.left * w).toInt().coerceIn(0, w - 1)
             val top = (region.top * h).toInt().coerceIn(0, h - 1)
             val right = (region.right * w).toInt().coerceIn(left + 1, w)
@@ -34,12 +34,18 @@ interface TextRecognizer : AutoCloseable {
             } finally {
                 crop.recycle()
             }
-            OcrBlock(
-                id = region.index + 1,
-                text = text,
-                orientation = regionOrientation(region),
-                region = region,
-            )
+            // Apple MangaGreedyDecoder returns nil for empty text and MangaOCRRecognizer skips that
+            // region. Do not send blank segments to the cloud provider or render an empty overlay.
+            if (text.isBlank()) {
+                null
+            } else {
+                OcrBlock(
+                    id = region.index + 1,
+                    text = text,
+                    orientation = regionOrientation(region),
+                    region = region,
+                )
+            }
         }
     }
 

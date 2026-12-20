@@ -57,11 +57,14 @@ class ModelManager @Inject constructor(
      */
     fun verifiedFile(info: MangaModelInfo, file: ModelFile): File? {
         val target = File(modelDir(info), file.fileName)
-        if (!target.exists() || target.length() != file.bytes) {
+        // Not downloaded is a normal state, not a warning. Only an existing file with the wrong size
+        // indicates a partial/corrupt installation worth surfacing in the field log.
+        if (!target.exists()) return null
+        if (target.length() != file.bytes) {
             AppLog.w(
                 APP_TAG,
-                "verifiedFile miss: ${info.id}/${file.fileName} exists=${target.exists()} " +
-                    "length=${if (target.exists()) target.length() else -1} expected=${file.bytes} dir=${target.parent}",
+                "model size mismatch: ${info.id}/${file.fileName} " +
+                    "length=${target.length()} expected=${file.bytes}",
             )
             return null
         }
@@ -80,13 +83,10 @@ class ModelManager @Inject constructor(
         return verifiedFile(info, declared)
     }
 
-    /** Refresh the Ready/NotDownloaded status of every built-in model (fast: hash check on disk). */
+    /** Refresh the Ready/NotDownloaded status of every built-in model (fast: exact-size check). */
     fun refreshStatus() {
-        AppLog.i(APP_TAG, "refreshStatus: models root = ${root.absolutePath}")
         _status.value = BuiltInModels.all.associate { info ->
-            val ready = isReady(info)
-            AppLog.i(APP_TAG, "model ${info.id}: ready=$ready")
-            info.id to if (ready) ModelStatus.Ready else ModelStatus.NotDownloaded
+            info.id to if (isReady(info)) ModelStatus.Ready else ModelStatus.NotDownloaded
         }
     }
 

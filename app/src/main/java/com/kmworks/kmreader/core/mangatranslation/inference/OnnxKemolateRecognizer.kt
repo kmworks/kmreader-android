@@ -6,7 +6,6 @@ import androidx.core.graphics.scale
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.model.DetectedRegion
 import com.kmworks.kmreader.core.mangatranslation.model.TextOrientation
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -57,8 +56,6 @@ class OnnxKemolateRecognizer @Inject constructor(
     }
 
     companion object {
-        const val APP_TAG = "MTKemolate"
-
         /** Invert HuggingFace tokenizer.json's model.vocab ({token: id}) into id -> token (JVM-testable). */
         internal fun parseTokenizerVocab(json: String): Map<Int, String> {
             val root = kotlinx.serialization.json.Json.parseToJsonElement(json).jsonObject
@@ -73,10 +70,6 @@ class OnnxKemolateRecognizer @Inject constructor(
         private val env = OrtEnvironment.getEnvironment()
         private val encoder = env.createSession(encoderPath)
         private val decoder = env.createSession(decoderPath)
-
-        init {
-            AppLog.i(APP_TAG, "encoder inputs=" + encoder.inputNames + " decoder inputs=" + decoder.inputNames)
-        }
 
         fun recognize(image: Bitmap): String {
             val scaled = image.scale(IMAGE_SIZE, IMAGE_SIZE, filter = true)
@@ -105,7 +98,7 @@ class OnnxKemolateRecognizer @Inject constructor(
             var count = 1
             for (step in 0 until MAX_SEQUENCE_LENGTH - 1) {
                 val ids = inputIds.copyOf(count)
-                val next = OnnxTensor.createTensor(
+                val choice = OnnxTensor.createTensor(
                     env, java.nio.LongBuffer.wrap(ids), longArrayOf(1, count.toLong()),
                 ).use { idsT ->
                     OnnxTensor.createTensor(
@@ -119,22 +112,21 @@ class OnnxKemolateRecognizer @Inject constructor(
                         }
                     }
                 }
-                if (next == END_TOKEN_ID || next == PAD_TOKEN_ID) break
+                // Match Apple's original OCR path: non-finite output invalidates this crop; only EOS
+                // ends generation. PAD is retained as input and removed by the tokenizer at the end.
+                if (choice.hasNonFinite) return ""
+                val next = choice.tokenId
+                if (MangaOcrCodec.isEndOfSequence(next)) break
                 inputIds[count] = next.toLong()
                 count++
             }
             return decode(inputIds, count)
         }
 
-        private fun argmaxLast(logitsValue: Any, count: Int): Int {
+        private fun argmaxLast(logitsValue: Any, count: Int): MangaOcrCodec.TokenChoice {
             val batch = logitsValue as Array<*>
             val lastRow = (batch[0] as Array<*>)[count - 1] as FloatArray
-            var best = Float.NEGATIVE_INFINITY
-            var bestIdx = PAD_TOKEN_ID
-            for (v in lastRow.indices) {
-                if (lastRow[v] > best) { best = lastRow[v]; bestIdx = v }
-            }
-            return bestIdx
+            return MangaOcrCodec.greedyToken(lastRow)
         }
 
         private fun decode(ids: LongArray, count: Int): String {
@@ -156,7 +148,6 @@ class OnnxKemolateRecognizer @Inject constructor(
             private const val IMAGE_SIZE = 224
             private const val MAX_SEQUENCE_LENGTH = 300
             private const val START_TOKEN_ID = 2
-            private const val END_TOKEN_ID = 3
             private const val PAD_TOKEN_ID = 0
             private const val SPECIAL_TOKEN_THRESHOLD = 5
             private const val HIDDEN_SEQ = 197
