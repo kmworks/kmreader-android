@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
+import com.kmworks.kmreader.core.mangatranslation.inference.hayai.OnnxHayaiRecognizer
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelEngine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -13,6 +14,7 @@ import javax.inject.Singleton
 class RecognizerFactory @Inject constructor(
     private val tflite: Provider<TfliteTextRecognizer>,
     private val kemolate: Provider<OnnxKemolateRecognizer>,
+    private val hayai: Provider<OnnxHayaiRecognizer>,
     private val settings: TranslationSettingsStore,
     private val modelManager: ModelManager,
 ) {
@@ -36,6 +38,7 @@ class RecognizerFactory @Inject constructor(
         val created = when (model.engine) {
             MangaModelEngine.MangaOcrTransformer -> tflite.get()
             MangaModelEngine.KemolateOcr -> kemolate.get()
+            MangaModelEngine.HayaiOcr -> hayai.get()
             else -> error("不支持的识别引擎: ${model.engine}")
         }
         activeRecognizer = created

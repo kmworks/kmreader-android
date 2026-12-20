@@ -28,6 +28,11 @@ class DetectorFactory @Inject constructor(
                     ?: error("检测模型尚未下载")
                 OnnxTextDetector(file.absolutePath)
             }
+            MangaModelEngine.KoharuRfDetrSeg -> {
+                val file = modelManager.verifiedFile(model, model.files.first())
+                    ?: error("Koharu 检测模型尚未下载")
+                OnnxKoharuDetector(file.absolutePath)
+            }
             else -> error("不支持的检测引擎: ${model.engine}")
         }
     }

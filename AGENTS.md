@@ -234,7 +234,8 @@ post-generation fixes in `core/api/build.gradle.kts`.
 - **Manga translation** (`core/mangatranslation`, PRs #182/#187): on-device bubble detection and OCR with a
   BYOK cloud translator, mirroring iOS `MangaTranslation`. **Page images never leave the device** —
   detection (`inference/OnnxTextDetector`, RT-DETR over ONNX Runtime) and recognition through the
-  selectable `RecognizerFactory` (manga-ocr over LiteRT or Kemolate ja/ko/zh/en over ONNX) run offline;
+  selectable `DetectorFactory` / `RecognizerFactory` (RT-DETR or Koharu r768; manga-ocr over LiteRT,
+  Kemolate or Hayai v2.7 over ONNX) run offline;
   only the recognized text is
   sent to the user's own large model (`network/TranslationProvider`, OpenAI Chat / Responses / Gemini).
   Reasoning controls are metadata-driven, never model-name special cases: `ModelsDevDirectory` reads
@@ -242,7 +243,8 @@ post-generation fixes in `core/api/build.gradle.kts`.
   on `TranslationProvider`, and `ThinkingCapabilityRegistry` learns any effort the real endpoint rejects
   so the request drops it and retries while the provider dialog updates. Do not hardcode per-model
   effort lists when the directory or an actual server response can supply them.
-  Models download from HuggingFace with a pinned immutable revision + byte/sha256 verification and
+  Models download from HuggingFace or versioned GitHub model Releases with a pinned immutable
+  revision/artifact + byte/sha256 verification and
   `.tmp` re-download on failure (`inference/ModelManager`, catalog in `BuiltInModels`). Model selection
   follows the iOS role-based library: detector/recognizer panels are independent, only downloaded
   packages are selectable, Download & Use selects automatically, and deletion confirms and clears the
@@ -253,6 +255,14 @@ post-generation fixes in `core/api/build.gradle.kts`.
   get wrong and are covered by JVM tests: the detector emits boxes in **original-image pixels** (never
   re-scale by the 640 canvas) as nested `[1,300]` tensors that need unwrapping, and the OCR decoder
   takes integer `input_ids` autoregressively (embeddings live inside the model, not in a separate file).
+  Koharu has its own r768 top-left white letterbox, ImageNet normalization and query/class top-k
+  postprocess — never reuse RT-DETR's 640 stretching, pixel boxes or free-text thresholds. Hayai uses
+  the ONNX `spatial_shapes` / `l_vis_arange` / `past_attention_mask` contract (not Apple CoreML's
+  `unshuffle` / causal-flow / mRoPE tensors); NaFlex, position interpolation and ByteLevel decoding are
+  pure JVM-tested code, K/V tensors pass directly between Ort results, and one bad crop is skipped
+  without failing the page. Keep only one active recognizer session and close it on model switches.
+  `tools/models/export_koharu_r768.py` reproduces the detection-only r768 artifact from pinned weights;
+  do not substitute the 1920px community ONNX and merely change its input size.
   `MangaTranslationService` orchestrates cache → detect → OCR → translate → store; `TranslationStore`
   (Room) keys entries on instance/book/page/split/rotation/model + provider signatures, and
   `modelSignature` embeds a code-version token (`android-N`) that is bumped on every recognition-code

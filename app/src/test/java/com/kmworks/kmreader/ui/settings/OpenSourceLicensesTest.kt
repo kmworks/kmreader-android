@@ -46,6 +46,8 @@ class OpenSourceLicensesTest {
             "manga-ocr",
             "comic-text-bubble-detector",
             "kemolate-ocr",
+            "hayai-ocr",
+            "koharu-layout-highres",
             "models-dev",
         ).forEach { assertTrue("$it is missing", it in ids) }
     }
