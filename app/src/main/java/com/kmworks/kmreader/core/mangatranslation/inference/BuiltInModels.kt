@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
+import com.kmworks.kmreader.core.mangatranslation.model.MangaModelEngine
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelFile
 
@@ -17,8 +18,10 @@ import com.kmworks.kmreader.core.mangatranslation.model.ModelFile
 object BuiltInModels {
 
     const val DETECTOR_ID = "ogkalu-rt-detr-v4-s-int8"
+    const val KOHARU_ID = "koharu-layout-highres-r768-onnx"
     const val RECOGNIZER_ID = "manga-ocr-tflite-2025"
     const val KEMOLATE_ID = "kemolate-ocr-out26-int8"
+    const val HAYAI_ID = "hayai-ocr-v2-7-supernova-onnx"
 
     // Kemolate OCR (azeranex/kemolate-ocr): 11,331-token ja/ko/zh vocab; English is also supported
     // and has been verified on device.
@@ -37,6 +40,12 @@ object BuiltInModels {
     private const val OCR_BASE =
         "https://huggingface.co/bluolightning/manga-ocr-tflite/resolve/$RECOGNIZER_REVISION"
 
+    private const val HAYAI_REVISION = "faa0433c8d5150f1745ea1e3b711ecc674498fdc"
+    private const val HAYAI_CONFIG_REVISION = "22f62c732573c18a5d8cc4c19fd6caab8e93178b"
+    private const val HAYAI_BASE = "https://huggingface.co/artsaraiva/hayai-ocr-v2.7-onnx/resolve/$HAYAI_REVISION"
+    private const val HAYAI_CONFIG_BASE =
+        "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova-onnx/resolve/$HAYAI_CONFIG_REVISION"
+
     val detector = MangaModelInfo(
         id = DETECTOR_ID,
         name = "Comic text & bubble detector (RT-DETR v4-s int8)",
@@ -44,12 +53,33 @@ object BuiltInModels {
         license = "Apache-2.0",
         capability = "detection",
         role = "detector",
+        engine = MangaModelEngine.RtDetrV2,
         files = listOf(
             ModelFile(
                 fileName = "detector-v4-s_int8.onnx",
                 url = "$DETECTOR_BASE/detector-v4-s_int8.onnx",
                 sha256 = "5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79",
                 bytes = 11_120_765L,
+            ),
+        ),
+    )
+
+    /** Koharu Layout HighRes r768, detection-only ONNX with dynamic INT8 weights. */
+    val koharuDetector = MangaModelInfo(
+        id = KOHARU_ID,
+        name = "Koharu Layout HighRes Detector (r768 ONNX)",
+        version = 1,
+        license = "Apache-2.0 (Manga109)",
+        capability = "detection",
+        role = "detector",
+        engine = MangaModelEngine.KoharuRfDetrSeg,
+        comment = "Text/layout detection; sound effects are not sent to OCR",
+        files = listOf(
+            ModelFile(
+                fileName = "koharu-r768-int8.onnx",
+                url = "https://github.com/kmworks/kmreader-android/releases/download/models-koharu-r768-v1/koharu-r768-int8.onnx",
+                sha256 = "ba45528702deb0d88d600f4be12d63a1289d9738b5b59000b592369d77f74676",
+                bytes = 80_023_316L,
             ),
         ),
     )
@@ -66,6 +96,8 @@ object BuiltInModels {
         license = "Apache-2.0",
         capability = "ocr",
         role = "recognizer",
+        engine = MangaModelEngine.MangaOcrTransformer,
+        languageCodes = listOf("ja"),
         files = listOf(
             ModelFile(
                 fileName = "mocr_2025_encoder_float16.tflite",
@@ -103,6 +135,8 @@ object BuiltInModels {
         license = "CC-BY-SA-4.0",
         capability = "ocr",
         role = "recognizer",
+        engine = MangaModelEngine.KemolateOcr,
+        languageCodes = listOf("ja", "ko", "zh", "en"),
         files = listOf(
             ModelFile(
                 fileName = "encoder_model_quantized.onnx",
@@ -125,7 +159,52 @@ object BuiltInModels {
         ),
     )
 
-    val all: List<MangaModelInfo> = listOf(detector, recognizer, kemolateRecognizer)
+    /** Hayai v2.7 Supernova: INT4 prefill + INT8 KV-cache decode, multilingual crop OCR. */
+    val hayaiRecognizer = MangaModelInfo(
+        id = HAYAI_ID,
+        name = "Hayai OCR v2.7 Supernova (ONNX)",
+        version = 1,
+        license = "Apache-2.0",
+        capability = "ocr",
+        role = "recognizer",
+        engine = MangaModelEngine.HayaiOcr,
+        languageCodes = listOf("ja", "zh", "ko", "en"),
+        comment = "High-accuracy multilingual OCR; larger download",
+        files = listOf(
+            ModelFile(
+                fileName = "hayai_prefill_int4.onnx",
+                url = "$HAYAI_BASE/hayai_prefill_int4.onnx",
+                sha256 = "53a26559a9180c9c0a2c01a475b0b19b91e54578e3991fa82db3dcd7d7990a83",
+                bytes = 109_497_185L,
+            ),
+            ModelFile(
+                fileName = "hayai_decode_int8.onnx",
+                url = "$HAYAI_BASE/hayai_decode_int8.onnx",
+                sha256 = "0b96dc072b147123636d643db6708cab991e26345383e2b0efc4a034c268e32a",
+                bytes = 87_872_542L,
+            ),
+            ModelFile(
+                fileName = "tokenizer.json",
+                url = "$HAYAI_BASE/tokenizer.json",
+                sha256 = "f8a0a909c628a684fe463094614e236a8b1d3609e7770f77e7beafaf1056bf13",
+                bytes = 1_247_253L,
+            ),
+            ModelFile(
+                fileName = "pos_embedding.npy",
+                url = "$HAYAI_BASE/pos_embedding.npy",
+                sha256 = "39f018f1ad06c8183d0eaa1531186b7241706678304f1bf50814604211ac1039",
+                bytes = 786_560L,
+            ),
+            ModelFile(
+                fileName = "hayai_onnx_config.json",
+                url = "$HAYAI_CONFIG_BASE/hayai_onnx_config.json",
+                sha256 = "f864080a1a5e77fc904165ec8891b13200007c0b674b6d97e2c3937c3400d600",
+                bytes = 193L,
+            ),
+        ),
+    )
+
+    val all: List<MangaModelInfo> = listOf(detector, koharuDetector, recognizer, kemolateRecognizer, hayaiRecognizer)
 
     fun byId(id: String): MangaModelInfo? = all.firstOrNull { it.id == id }
 }

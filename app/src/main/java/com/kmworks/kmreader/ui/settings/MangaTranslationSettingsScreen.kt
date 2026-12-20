@@ -52,7 +52,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
-import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.inference.MangaModelLibrary
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
@@ -363,11 +362,7 @@ private fun modelDetail(info: MangaModelInfo): String =
 private fun modelSubtitle(info: MangaModelInfo): String {
     val details = modelDetail(info)
     if (info.role == "detector") return details
-    val languageCodes = if (info.id == BuiltInModels.KEMOLATE_ID) {
-        listOf("ja", "ko", "zh", "en")
-    } else {
-        listOf("ja")
-    }
+    val languageCodes = info.languageCodes
     val locale = LocalConfiguration.current.locales[0]
     val languages = languageCodes.map { MangaTranslationLanguage.displayName(it, locale) }
     return languages.joinToString(" / ") + " · " + details

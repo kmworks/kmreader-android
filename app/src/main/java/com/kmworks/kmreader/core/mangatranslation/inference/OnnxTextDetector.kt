@@ -22,7 +22,7 @@ import java.nio.LongBuffer
 class OnnxTextDetector(
     modelPath: String,
     private val inputSize: Int = 640,
-) : AutoCloseable {
+) : TextDetector {
 
     private val environment = OrtEnvironment.getEnvironment()
     private val session: OrtSession = environment.createSession(
@@ -36,7 +36,7 @@ class OnnxTextDetector(
     private val inferenceLock = Mutex()
 
     /** Run detection on a bitmap. Returns page-normalized regions ready for OCR. */
-    suspend fun detect(bitmap: Bitmap, baseThreshold: Float = 0.35f): List<DetectedRegion> =
+    override suspend fun detect(bitmap: Bitmap, baseThreshold: Float): List<DetectedRegion> =
         inferenceLock.withLock {
             val w = bitmap.width
             val h = bitmap.height
@@ -70,16 +70,6 @@ class OnnxTextDetector(
                     sizeTensor.use { sizes ->
                         val inputs = mapOf("images" to img, "orig_target_sizes" to sizes)
                         session.run(inputs).use { result ->
-                            // Diagnostic dump: output names/shapes/types, so a 0-region page can be traced
-                            // to a wrong tensor name, an unexpected dtype, or an unexpected coordinate space.
-                            result.forEach { entry ->
-                                val t = entry.value as? OnnxTensor
-                                val info = t?.info
-                                AppLog.i(
-                                    APP_TAG,
-                                    "output ${entry.key}: type=${t?.value?.javaClass?.simpleName} info=$info",
-                                )
-                            }
                             // ONNX Runtime returns NESTED arrays for these shapes: labels [1,300] is
                             // long[][], boxes [1,300,4] is float[][][], scores [1,300] is float[][].
                             // Casting them to a flat LongArray/FloatArray yields null (which silently
@@ -101,14 +91,6 @@ class OnnxTextDetector(
 
                             val raw = mutableListOf<DetectionPostprocess.RawDetection>()
                             val count = minOf(scores.size, labels.size, boxes.size)
-                            // Log the score distribution and coordinate range of the strongest detections,
-                            // to tell "model found nothing" apart from "coordinates in the wrong space".
-                            val topScores = scores.sortedDescending().take(5)
-                            AppLog.i(
-                                APP_TAG,
-                                "raw detections=$count, topScores=$topScores, " +
-                                    "labels distinct=${labels.toSet()}, box0=${boxes.firstOrNull()?.toList()}",
-                            )
                             for (i in 0 until count) {
                                 val box = boxes[i]
                                 if (box.size < 4) continue

@@ -92,26 +92,42 @@ object MangaOcrCodec {
         }
     }
 
-    /**
-     * Greedy argmax over the logits for the last generated position.
-     * [logits] is the full [MAX_SEQUENCE_LENGTH][VOCAB_SIZE] output; [sequenceLength] is the number of
-     * real tokens so far, so the logits for the next token live at row `sequenceLength - 1`.
-     */
-    fun nextToken(logits: FloatArray, sequenceLength: Int): Int {
-        val row = sequenceLength - 1
-        require(row in 0 until MAX_SEQUENCE_LENGTH)
-        val offset = row * VOCAB_SIZE
+    /** Greedy token plus the non-finite-logit signal used by Apple to reject the whole crop. */
+    data class TokenChoice(val tokenId: Int, val hasNonFinite: Boolean)
+
+    /** Original manga-ocr generation stops only at EOS; PAD is decoded as a control token and dropped. */
+    fun isEndOfSequence(tokenId: Int): Boolean = tokenId == END_TOKEN_ID
+
+    /** Argmax one logits row while detecting NaN/Infinity anywhere in that row. */
+    fun greedyToken(logits: FloatArray, offset: Int = 0, count: Int = logits.size): TokenChoice {
+        require(offset >= 0 && count > 0 && offset + count <= logits.size)
         var bestValue = Float.NEGATIVE_INFINITY
-        var bestIndex = PAD_TOKEN_ID
-        for (v in 0 until VOCAB_SIZE) {
+        var bestIndex = 0
+        var hasNonFinite = false
+        for (v in 0 until count) {
             val value = logits[offset + v]
+            if (!value.isFinite()) hasNonFinite = true
             if (value > bestValue) {
                 bestValue = value
                 bestIndex = v
             }
         }
-        return bestIndex
+        return TokenChoice(bestIndex, hasNonFinite)
     }
+
+    /**
+     * Greedy argmax over the logits for the last generated position.
+     * [logits] is the full [MAX_SEQUENCE_LENGTH][VOCAB_SIZE] output; [sequenceLength] is the number of
+     * real tokens so far, so the logits for the next token live at row `sequenceLength - 1`.
+     */
+    fun nextTokenChoice(logits: FloatArray, sequenceLength: Int): TokenChoice {
+        val row = sequenceLength - 1
+        require(row in 0 until MAX_SEQUENCE_LENGTH)
+        return greedyToken(logits, row * VOCAB_SIZE, VOCAB_SIZE)
+    }
+
+    fun nextToken(logits: FloatArray, sequenceLength: Int): Int =
+        nextTokenChoice(logits, sequenceLength).tokenId
 
     /** Join generated token ids into text, dropping BOS/EOS/PAD and unknown ids. Ids are int64 (model input_ids). */
     fun decodeTokens(tokenIds: LongArray, count: Int, vocab: Map<Int, String>): String {

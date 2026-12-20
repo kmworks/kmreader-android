@@ -31,8 +31,9 @@ navigation model, translated to Android containers only.
   automatic trigger based on how much the screen enlarges a page, denoise levels, FP16/FP32
   precision, configurable preload-ahead, and an enhancement cache; available from reader defaults
   and the reader settings sheet.
-- **AI manga translation** with on-device RT-DETR bubble detection and selectable OCR: manga-ocr for
-  Japanese, or Kemolate for Japanese, Korean, Chinese and English. Detection and recognition models
+- **AI manga translation** with on-device RT-DETR or Koharu Layout HighRes detection and selectable
+  OCR: manga-ocr for Japanese, Kemolate for Japanese/Korean/Chinese/English, or high-accuracy Hayai
+  v2.7 for Japanese/Chinese/Korean/English. Detection and recognition models
   have separate libraries with verified **Download & Use**, downloaded-model selection and safe deletion;
   translations into 42 target languages send only recognized text to your BYOK large model (OpenAI
   Chat/Responses or Gemini), never page images. Reasoning controls follow models.dev capabilities and
@@ -266,8 +267,8 @@ app/
 KMReader for Android is built on Jetpack Compose and Material 3, Coil, OkHttp, Retrofit,
 kotlinx.serialization/coroutines, Room, DataStore, WorkManager, Hilt, libarchive (RAR/CBR
 decoding) and ncnn (waifu2x page upscaling). Manga translation runs ONNX Runtime and TensorFlow Lite
-on device, using the ogkalu/comic-text-and-bubble-detector, kha-white/manga-ocr and azeranex/kemolate-ocr
-models. BYOK reasoning capabilities use the public models.dev metadata directory; provider credentials
+on device, using the ogkalu/comic-text-and-bubble-detector, mayocream/koharu-layout-highres,
+kha-white/manga-ocr, azeranex/kemolate-ocr and Hayai OCR v2.7 models. BYOK reasoning capabilities use the public models.dev metadata directory; provider credentials
 are never sent to it. EPUB rendering follows the Readium CSS approach;
 PDFs are read page-by-page through the DIVINA comic reader, with downloaded PDFs rasterized on
 demand using the platform `PdfRenderer`.

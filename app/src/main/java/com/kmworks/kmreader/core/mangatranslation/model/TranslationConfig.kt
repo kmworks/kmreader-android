@@ -71,6 +71,12 @@ data class MangaModelInfo(
     val capability: String,
     /** "detector" or "recognizer". */
     val role: String,
+    /** Selects the runtime adapter; model ids are storage identities, never engine switches. */
+    val engine: MangaModelEngine,
+    val engineVersion: Int = 1,
+    /** OCR language tags shown in the model library; empty for language-independent detectors. */
+    val languageCodes: List<String> = emptyList(),
+    val comment: String? = null,
     /** Files to download. A detector has one; a recognizer has encoder + decoder + vocab (+ embeddings). */
     val files: List<ModelFile>,
 )

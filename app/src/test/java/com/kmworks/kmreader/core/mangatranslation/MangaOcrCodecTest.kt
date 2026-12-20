@@ -2,6 +2,7 @@ package com.kmworks.kmreader.core.mangatranslation
 
 import com.kmworks.kmreader.core.mangatranslation.inference.MangaOcrCodec
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,7 +37,8 @@ class MangaOcrCodecTest {
         val vocab = mapOf(15 to "A", 16 to "B", 17 to "C")
         // input_ids are int64 on the mocr_2025 decoder.
         val tokens = longArrayOf(
-            MangaOcrCodec.START_TOKEN_ID.toLong(), 15, 16, 17, MangaOcrCodec.END_TOKEN_ID.toLong(), 999
+            MangaOcrCodec.START_TOKEN_ID.toLong(), 15, MangaOcrCodec.PAD_TOKEN_ID.toLong(),
+            16, 17, MangaOcrCodec.END_TOKEN_ID.toLong(), 999,
         )
         assertEquals("ABC", MangaOcrCodec.decodeTokens(tokens, tokens.size, vocab))
     }
@@ -71,6 +73,28 @@ class MangaOcrCodecTest {
         val row1 = 1 * MangaOcrCodec.VOCAB_SIZE
         logits[row1 + 42] = 5f
         assertEquals(42, MangaOcrCodec.nextToken(logits, 2))
+    }
+
+    @Test
+    fun `original OCR stops only at EOS not PAD`() {
+        assertTrue(MangaOcrCodec.isEndOfSequence(MangaOcrCodec.END_TOKEN_ID))
+        assertFalse(MangaOcrCodec.isEndOfSequence(MangaOcrCodec.PAD_TOKEN_ID))
+        assertFalse(MangaOcrCodec.isEndOfSequence(15))
+    }
+
+    @Test
+    fun `greedy token preserves argmax and reports nonfinite logits`() {
+        val valid = MangaOcrCodec.greedyToken(floatArrayOf(1f, 5f, 3f))
+        assertEquals(1, valid.tokenId)
+        assertFalse(valid.hasNonFinite)
+
+        val nan = MangaOcrCodec.greedyToken(floatArrayOf(1f, Float.NaN, 3f))
+        assertEquals(2, nan.tokenId)
+        assertTrue(nan.hasNonFinite)
+
+        val infinite = MangaOcrCodec.greedyToken(floatArrayOf(1f, Float.POSITIVE_INFINITY, 3f))
+        assertEquals(1, infinite.tokenId)
+        assertTrue(infinite.hasNonFinite)
     }
 
     @Test

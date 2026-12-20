@@ -422,6 +422,26 @@ internal val openSourceLicenses: List<OpenSourceLicense> = listOf(
             "Full license: https://creativecommons.org/licenses/by-sa/4.0/legalcode",
     ),
 
+    OpenSourceLicense(
+        id = "hayai-ocr",
+        name = "Hayai OCR v2.7 Supernova",
+        license = "Apache License 2.0",
+        sourceUrl = "https://huggingface.co/JustANormalTinkerer/hayai-ocr-v2.7-supernova",
+        notice = apache("Copyright the Hayai OCR author and contributors.\n\n" +
+            "Android runs the INT4-prefill/INT8-decode ONNX conversion by artsaraiva, with the " +
+            "author's tokenizer, position embedding and ONNX configuration."),
+    ),
+    OpenSourceLicense(
+        id = "koharu-layout-highres",
+        name = "Koharu Layout HighRes",
+        license = "Apache License 2.0 (trained on Manga109)",
+        sourceUrl = "https://huggingface.co/mayocream/koharu-layout-highres",
+        notice = apache("Copyright (c) 2026 Mayo Takanashi. RF-DETR Seg Copyright (c) 2025 Roboflow.\n\n" +
+            "Android uses a detection-only r768 ONNX export of the pinned 68077eb weights. " +
+            "Manga109 images were used for training, are not redistributed with the model, and " +
+            "remain under the Manga109 terms."),
+    ),
+
     // Public model capability metadata used by the BYOK reasoning controls. No credentials are sent.
     OpenSourceLicense(
         id = "models-dev",

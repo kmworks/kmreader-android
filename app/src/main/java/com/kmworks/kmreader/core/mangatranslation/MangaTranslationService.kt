@@ -4,10 +4,8 @@ import android.graphics.Bitmap
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationStore
-import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
-import com.kmworks.kmreader.core.mangatranslation.inference.OnnxTextDetector
+import com.kmworks.kmreader.core.mangatranslation.inference.DetectorFactory
 import com.kmworks.kmreader.core.mangatranslation.inference.ReadingOrder
-import com.kmworks.kmreader.core.mangatranslation.inference.MangaModelLibrary
 import com.kmworks.kmreader.core.mangatranslation.inference.RecognizerFactory
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslation
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslationKey
@@ -39,14 +37,14 @@ sealed interface TranslationState {
  *
  * Mirrors iOS `MangaTranslationService`: a per-key generation counter makes a stale in-flight job a
  * no-op once the page (or its settings) changes, so flipping pages fast cannot paint another page's
- * boxes. Detection inference is further serialized by [OnnxTextDetector]'s own mutex to bound memory.
+ * boxes. Detection inference is serialized by the opened detector's own mutex to bound memory.
  */
 @Singleton
 class MangaTranslationService @Inject constructor(
     private val cache: TranslationStore,
     private val settings: TranslationSettingsStore,
-    private val modelManager: ModelManager,
     private val providerClient: TranslationProviderClient,
+    private val detectorFactory: DetectorFactory,
     private val recognizerFactory: RecognizerFactory,
 ) {
     private val generations = ConcurrentHashMap<String, Long>()
@@ -84,15 +82,9 @@ class MangaTranslationService @Inject constructor(
             val prefs: TranslationPreferences = settings.currentPreferences()
             val provider = settings.currentProvider()
                 ?: error("未配置翻译服务")
-            val detectorModel = MangaModelLibrary.selectedModel(
-                prefs.detectorModelId, "detector", modelManager::isReady,
-            ) ?: error("检测模型尚未下载")
-            val detectorFile = modelManager.verifiedFile(detectorModel, detectorModel.files.first())
-                ?: error("检测模型尚未下载")
-
             val bitmap = loadBitmap()
             AppLog.i(APP_TAG, "translate page ${key.pageNumber}: bitmap ${bitmap.width}x${bitmap.height}, detecting…")
-            val regions = OnnxTextDetector(detectorFile.absolutePath).use { detector ->
+            val regions = detectorFactory.forCurrentModel().use { detector ->
                 detector.detect(bitmap)
             }
             val ordered = ReadingOrder.order(regions, rightToLeft = true)
