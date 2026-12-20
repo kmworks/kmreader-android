@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import com.kmworks.kmreader.core.mangatranslation.model.MangaTranslationLanguage
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapability
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
 import java.util.Locale
 import androidx.compose.ui.text.input.KeyboardType
@@ -170,28 +171,6 @@ fun MangaTranslationSettingsScreen(
             }
 
             item {
-                SettingsSection(title = stringResource(R.string.manga_translation_thinking_title)) {
-                    // Reasoning-model thinking switch; off by default so bubbles get the answer directly.
-                    SettingsSwitchRow(
-                        title = stringResource(R.string.manga_translation_thinking_title),
-                        subtitle = stringResource(R.string.manga_translation_thinking_subtitle),
-                        checked = prefs.enableThinking == true,
-                        onCheckedChange = { viewModel.setThinking(it, prefs.thinkingLength) },
-                    )
-                    // Depth tier picker, only meaningful while thinking is enabled.
-                    if (prefs.enableThinking == true) {
-                        SettingsRowDivider()
-                        SettingsPickerRow(
-                            title = stringResource(R.string.manga_translation_thinking_length),
-                            selectedLabel = thinkingLengthLabel(prefs.thinkingLength),
-                            options = ThinkingLength.entries.map { it.prefValue to thinkingLengthLabel(it.prefValue) },
-                            onSelect = { viewModel.setThinking(true, it) },
-                        )
-                    }
-                }
-            }
-
-            item {
                 SettingsSection(title = stringResource(R.string.manga_translation_section_cache)) {
                     SettingsDangerRow(
                         text = stringResource(R.string.manga_translation_clear_cache),
@@ -279,6 +258,9 @@ private fun ProviderDialog(
     var apiKey by rememberSaveable { mutableStateOf(initial?.apiKey ?: "") }
     var model by rememberSaveable { mutableStateOf(initial?.model ?: "") }
     var format by remember { mutableStateOf(initial?.format ?: ApiFormat.OpenAICompatible) }
+    // Reasoning-model thinking, configured per provider/model (support differs per model).
+    var enableThinking by remember { mutableStateOf(initial?.enableThinking ?: false) }
+    var thinkingLength by rememberSaveable { mutableStateOf(initial?.thinkingLength ?: ThinkingLength.DEFAULT.prefValue) }
     val id = remember { initial?.id ?: UUID.randomUUID().toString() }
     val valid = name.isNotBlank() && baseUrl.isNotBlank() && model.isNotBlank() &&
         (initial != null || apiKey.isNotBlank())
@@ -402,6 +384,26 @@ private fun ProviderDialog(
                     options = ApiFormat.entries.map { it to formatLabel(it) },
                     onSelect = { format = it },
                 )
+                // Reasoning-model thinking for this provider/model, off by default for bubble translation.
+                SettingsSwitchRow(
+                    title = stringResource(R.string.manga_translation_thinking_title),
+                    subtitle = stringResource(R.string.manga_translation_thinking_subtitle),
+                    checked = enableThinking == true,
+                    onCheckedChange = { enableThinking = it },
+                )
+                if (enableThinking == true) {
+                    // Offer only the tiers this model actually supports (e.g. Responses xhigh is gpt-5.2+).
+                    val supported = ThinkingCapability.supportedLengths(format, model)
+                    if (thinkingLength !in supported.map { it.prefValue }) {
+                        thinkingLength = ThinkingLength.DEFAULT.prefValue
+                    }
+                    SettingsPickerRow(
+                        title = stringResource(R.string.manga_translation_thinking_length),
+                        selectedLabel = thinkingLengthLabel(thinkingLength),
+                        options = supported.map { it.prefValue to thinkingLengthLabel(it.prefValue) },
+                        onSelect = { thinkingLength = it },
+                    )
+                }
             }
         },
         confirmButton = {
@@ -415,6 +417,8 @@ private fun ProviderDialog(
                             baseUrl = baseUrl.trim(),
                             apiKey = apiKey.trim(),
                             model = model.trim(),
+                            enableThinking = enableThinking,
+                            thinkingLength = thinkingLength,
                         )
                     )
                 },

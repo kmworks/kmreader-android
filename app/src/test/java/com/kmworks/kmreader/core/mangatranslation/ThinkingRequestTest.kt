@@ -1,5 +1,7 @@
 package com.kmworks.kmreader.core.mangatranslation
 
+import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
+import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapability
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
 import com.kmworks.kmreader.core.mangatranslation.network.TranslationProviderClient
 import org.junit.Assert.assertEquals
@@ -66,5 +68,21 @@ class ThinkingRequestTest {
 
         val auto = client.buildGeminiBody("m", "sys", segments, enableThinking = true, thinkingLength = ThinkingLength.AUTO)
         assertTrue(auto.contains("\"thinkingBudget\":-1"))
+    }
+
+    @Test
+    fun `thinking tiers follow the model capability`() {
+        // Budget-based backends offer every tier.
+        assertEquals(ThinkingLength.entries.toList(), ThinkingCapability.supportedLengths(ApiFormat.OpenAICompatible, "qwen3"))
+        assertEquals(ThinkingLength.entries.toList(), ThinkingCapability.supportedLengths(ApiFormat.Gemini, "gemini-2.5-pro"))
+        // Responses: gpt-5.2 offers xhigh; older generations stop at high.
+        val gpt52 = ThinkingCapability.supportedLengths(ApiFormat.OpenAIResponses, "gpt-5.2")
+        assertTrue(gpt52.contains(ThinkingLength.XHIGH))
+        val gpt5 = ThinkingCapability.supportedLengths(ApiFormat.OpenAIResponses, "gpt-5")
+        assertFalse(gpt5.contains(ThinkingLength.XHIGH))
+        assertTrue(gpt5.containsAll(listOf(ThinkingLength.AUTO, ThinkingLength.LOW, ThinkingLength.MEDIUM, ThinkingLength.HIGH)))
+        // A dated model id strips the date before matching the generation.
+        val dated = ThinkingCapability.supportedLengths(ApiFormat.OpenAIResponses, "gpt-5.2-2025-11-20")
+        assertTrue(dated.contains(ThinkingLength.XHIGH))
     }
 }

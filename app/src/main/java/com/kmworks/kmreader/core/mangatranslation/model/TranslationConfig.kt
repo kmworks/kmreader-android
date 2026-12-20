@@ -20,6 +20,13 @@ data class TranslationProvider(
     val model: String,
     /** Optional system prompt override; blank uses the built-in manga prompt. */
     val promptOverride: String = "",
+    /**
+     * Reasoning-model thinking switch for THIS provider/model (null = server default, false = off).
+     * Per-provider because thinking support differs per model; off by default for bubble translation.
+     */
+    val enableThinking: Boolean? = false,
+    /** Reasoning depth when enabled (ThinkingLength.prefValue), offered per the model's capability. */
+    val thinkingLength: String = ThinkingLength.DEFAULT.prefValue,
 )
 
 /** The complete per-instance translation configuration. */
@@ -33,13 +40,6 @@ data class TranslationPreferences(
     val targetLanguage: String = "zh",
     /** Include series title/author/genres in the prompt (mirrors iOS includeMetadata). */
     val includeMetadata: Boolean = false,
-    /**
-     * Reasoning-model thinking switch: null = leave the server default, false = disable thinking
-     * (recommended for bubble translation), true = enable with [thinkingLength] depth.
-     */
-    val enableThinking: Boolean? = false,
-    /** Reasoning depth when [enableThinking] is true (ThinkingLength.prefValue). */
-    val thinkingLength: String = ThinkingLength.DEFAULT.prefValue,
 )
 
 /** One file of a downloadable model, pinned by exact revision URL + sha256. */
