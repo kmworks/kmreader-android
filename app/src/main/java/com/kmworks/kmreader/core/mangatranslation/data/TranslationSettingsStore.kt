@@ -89,6 +89,9 @@ class TranslationSettingsStore @Inject constructor(
 
     suspend fun setIncludeMetadata(enabled: Boolean) = setPreferences { it.copy(includeMetadata = enabled) }
 
+    /** Select the on-device OCR engine (BuiltInModels.RECOGNIZER_ID = manga-ocr, KEMOLATE_ID = Kemolate). */
+    suspend fun setRecognizerModel(id: String) = setPreferences { it.copy(recognizerModelId = id) }
+
     suspend fun currentProvider(): TranslationProvider? {
         val prefs = currentPreferences()
         val id = prefs.providerId ?: return null

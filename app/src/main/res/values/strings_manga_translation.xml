@@ -52,10 +52,22 @@
     <string name="manga_translation_reader_toggle_hint">Applies to this book only</string>
     <string name="manga_translation_thinking_title">Model thinking</string>
     <string name="manga_translation_thinking_subtitle">Reasoning models answer directly without a chain of thought. Enable for deeper reasoning.</string>
+    <string name="manga_translation_thinking_always_on">This model always reasons and cannot turn thinking off. Choose its reasoning effort below.</string>
     <string name="manga_translation_thinking_length">Thinking length</string>
     <string name="thinking_length_auto">Auto</string>
+    <string name="thinking_length_minimal">Minimal</string>
     <string name="thinking_length_low">Low</string>
     <string name="thinking_length_medium">Medium</string>
     <string name="thinking_length_high">High</string>
     <string name="thinking_length_xhigh">Extra high</string>
+    <string name="thinking_length_max">Maximum</string>
+    <string name="manga_translation_model_not_selected">Not selected</string>
+    <string name="manga_translation_downloaded_models">Downloaded</string>
+    <string name="manga_translation_available_models">Available Models</string>
+    <string name="manga_translation_no_models_downloaded">No models downloaded</string>
+    <string name="manga_translation_no_additional_models">No additional models in this catalog</string>
+    <string name="manga_translation_download_and_use">Download &amp; Use</string>
+    <string name="manga_translation_delete_model">Delete Model</string>
+    <string name="manga_translation_delete">Delete</string>
+    <string name="manga_translation_close">Close</string>
 </resources>

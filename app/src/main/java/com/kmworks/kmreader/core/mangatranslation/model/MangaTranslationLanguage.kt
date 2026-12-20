@@ -59,9 +59,9 @@ object MangaTranslationLanguage {
     fun supportsVerticalLayout(language: String): Boolean =
         language.startsWith("ja") || language.startsWith("zh")
 
-    /** iOS LanguageCodeHelper.commonLanguageCodes (40 languages), the full picker catalogue. */
+    /** iOS common languages plus explicit Simplified/Traditional Chinese variants (42 entries). */
     val COMMON_LANGUAGE_CODES = listOf(
-        "en", "zh", "ja", "ko", "fr", "de", "es", "it", "pt", "ru",
+        "en", "zh", "zh-CN", "zh-TW", "ja", "ko", "fr", "de", "es", "it", "pt", "ru",
         "ar", "th", "vi", "hi", "tr", "pl", "nl", "sv", "da", "fi",
         "no", "cs", "hu", "ro", "el", "he", "id", "ms", "uk", "bg",
         "hr", "sk", "sl", "et", "lv", "lt", "mt", "ga", "cy", "is",
@@ -70,6 +70,18 @@ object MangaTranslationLanguage {
     /** Localized display name for a language tag (iOS displayName), JVM-friendly. */
     fun displayName(code: String, locale: Locale = Locale.getDefault()): String {
         if (code.isBlank()) return code
+        when (normalized(code)?.lowercase()) {
+            "zh-cn", "zh-hans" -> return if (primaryCode(locale.toLanguageTag()) == "zh") {
+                if (locale.country in setOf("TW", "HK", "MO")) "中文（簡體）" else "中文（简体）"
+            } else {
+                "Chinese (Simplified)"
+            }
+            "zh-tw", "zh-hk", "zh-mo", "zh-hant" -> return if (primaryCode(locale.toLanguageTag()) == "zh") {
+                if (locale.country in setOf("TW", "HK", "MO")) "中文（繁體）" else "中文（繁体）"
+            } else {
+                "Chinese (Traditional)"
+            }
+        }
         val localeForCode = Locale.forLanguageTag(code.replace('_', '-'))
         if (localeForCode.language.isEmpty()) return code
         return localeForCode.getDisplayName(locale).ifBlank { code }
@@ -81,8 +93,20 @@ object MangaTranslationLanguage {
      */
     fun pickerCodes(currentLanguage: String? = null, locale: Locale = Locale.getDefault()): List<String> {
         val codes = COMMON_LANGUAGE_CODES.toMutableSet()
-        codes.add(systemTarget(locale))
-        normalized(currentLanguage)?.let { codes.add(it) }
+        pickerVariant(systemTarget(locale)).let(codes::add)
+        normalized(currentLanguage)?.let { codes.add(pickerVariant(it)) }
         return codes.sortedBy { displayName(it, locale).lowercase() }
+    }
+
+    /** Collapse legacy/generic/script Chinese selections into the two visible picker options. */
+    private fun pickerVariant(language: String): String {
+        val normalized = normalized(language) ?: return "zh-CN"
+        if (primaryCode(normalized) != "zh") return normalized
+        val lower = normalized.lowercase()
+        return if (lower == "zh-tw" || lower == "zh-hk" || lower == "zh-mo" || lower.contains("hant")) {
+            "zh-TW"
+        } else {
+            "zh-CN"
+        }
     }
 }

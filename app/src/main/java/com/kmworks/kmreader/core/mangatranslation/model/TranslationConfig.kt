@@ -27,6 +27,15 @@ data class TranslationProvider(
     val enableThinking: Boolean? = false,
     /** Reasoning depth when enabled (ThinkingLength.prefValue), offered per the model's capability. */
     val thinkingLength: String = ThinkingLength.DEFAULT.prefValue,
+    /** models.dev metadata for this exact provider/model; unknown fields remain null/empty. */
+    val thinkingCapability: ModelThinkingCapability = ModelThinkingCapability(),
+)
+
+/** Persisted reasoning metadata obtained from models.dev, not inferred from the model name. */
+@Serializable
+data class ModelThinkingCapability(
+    val reasoning: Boolean? = null,
+    val efforts: List<String> = emptyList(),
 )
 
 /** The complete per-instance translation configuration. */
@@ -37,7 +46,7 @@ data class TranslationPreferences(
     val detectorModelId: String? = null,
     val recognizerModelId: String? = null,
     val sourceLanguage: String = "ja",
-    val targetLanguage: String = "zh",
+    val targetLanguage: String = "zh-CN",
     /** Include series title/author/genres in the prompt (mirrors iOS includeMetadata). */
     val includeMetadata: Boolean = false,
 )

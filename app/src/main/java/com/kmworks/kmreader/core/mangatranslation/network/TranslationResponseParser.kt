@@ -3,12 +3,13 @@ package com.kmworks.kmreader.core.mangatranslation.network
 import com.kmworks.kmreader.core.mangatranslation.model.TranslatedBlock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
 
 @Serializable
 private data class TranslationEnvelope(val translations: List<EnvelopeItem> = emptyList())
 
 @Serializable
-private data class EnvelopeItem(val id: Int, val text: String)
+private data class EnvelopeItem(val id: kotlinx.serialization.json.JsonPrimitive, val text: String)
 
 /** Result of parsing a provider response, including why it failed (for UI diagnostics). */
 sealed interface ParseResult {
@@ -36,11 +37,22 @@ object TranslationResponseParser {
         val items = envelope.translations
         if (items.isEmpty()) return ParseResult.Failure("响应没有译文条目")
 
-        val ids = items.map { it.id }
+        // Accept ids as either a JSON number or a numeric string (some models emit "id":"1").
+        val ids = items.map { it.id.intOrNull ?: return ParseResult.Failure("译文 id 不是数字") }
         if (ids.size != ids.toSet().size) return ParseResult.Failure("译文 id 有重复")
-        if (ids.toSet() != expectedIds) return ParseResult.Failure("译文 id 与原文不匹配")
-
-        return ParseResult.Success(items.map { TranslatedBlock(it.id, it.text) })
+        if (ids.toSet() == expectedIds) {
+            return ParseResult.Success(items.map { TranslatedBlock(it.id.intOrNull!!, it.text) })
+        }
+        // Tolerate a model that translated every segment but renumbered the ids: when the COUNT matches,
+        // map by position (the content is right, only the ids drifted). A count mismatch still fails, so
+        // a dropped/added segment can never shift text into the wrong bubble.
+        val expectedSorted = expectedIds.sorted()
+        if (items.size == expectedSorted.size) {
+            return ParseResult.Success(items.mapIndexed { index, item ->
+                TranslatedBlock(expectedSorted[index], item.text)
+            })
+        }
+        return ParseResult.Failure("译文 id 与原文不匹配")
     }
 
     /** Take the substring from the first `{` to its matching `}`, ignoring braces inside strings. */
