@@ -26,6 +26,8 @@ jsoup = "1.18.3"
 libarchive = "1.1.6"
 kotlinxCoroutines = "1.11.0"
 kotlinxSerialization = "1.12.0"
+onnxRuntime = "1.32.0"
+litert = "2.4.2"
 openapiGenerator = "7.14.0"
 window = "1.5.1"
 junit = "4.13.2"
@@ -81,6 +83,8 @@ kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxRuntime" }
+litert = { group = "com.google.ai.edge.litert", name = "litert", version.ref = "litert" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 xpp3 = { group = "xpp3", name = "xpp3", version.ref = "xpp3" }
 androidx-test-ext-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxTestExt" }

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Manga translation settings -->
+    <string name="manga_translation_title">漫画翻译</string>
+    <string name="manga_translation_entry_title">漫画翻译</string>
+    <string name="manga_translation_entry_subtitle">阅读器内本地 OCR 与翻译服务</string>
+
+    <string name="manga_translation_enable_title">启用漫画翻译</string>
+    <string name="manga_translation_enable_subtitle">在漫画阅读器中显示翻译控件</string>
+
+    <string name="manga_translation_section_service">翻译服务</string>
+    <string name="manga_translation_service_footer">仅将识别出的文字发送到配置的服务端点，页面图像不会离开设备。</string>
+    <string name="manga_translation_no_provider">未配置翻译服务</string>
+    <string name="manga_translation_add_provider">添加服务</string>
+    <string name="manga_translation_edit_provider">编辑服务</string>
+    <string name="manga_translation_delete_provider">删除</string>
+    <string name="manga_translation_provider_name">名称</string>
+    <string name="manga_translation_provider_base_url">接口地址</string>
+    <string name="manga_translation_provider_api_key">API Key</string>
+    <string name="manga_translation_provider_model">模型</string>
+    <string name="manga_translation_provider_format">接口格式</string>
+    <string name="manga_translation_provider_name_hint">例如 OpenAI</string>
+    <string name="manga_translation_provider_base_url_hint">https://api.openai.com/v1</string>
+    <string name="manga_translation_provider_model_hint">例如 gpt-4o-mini</string>
+    <string name="manga_translation_save">保存</string>
+    <string name="manga_translation_cancel">取消</string>
+    <string name="manga_translation_selected">已选</string>
+
+    <string name="manga_translation_section_models">本地模型</string>
+    <string name="manga_translation_models_footer">检测与识别完全在设备上运行。模型下载一次，按校验和验证。</string>
+    <string name="manga_translation_detector">文字与气泡检测器</string>
+    <string name="manga_translation_recognizer">漫画 OCR 识别器</string>
+    <string name="manga_translation_model_downloading">下载中…</string>
+    <string name="manga_translation_model_delete">删除</string>
+    <string name="manga_translation_model_ready">已就绪</string>
+    <string name="manga_translation_model_not_downloaded">未下载</string>
+    <string name="manga_translation_model_failed">下载失败</string>
+
+    <string name="manga_translation_section_language">语言</string>
+    <string name="manga_translation_source_language">源语言</string>
+    <string name="manga_translation_target_language">目标语言</string>
+    <string name="manga_translation_include_metadata_title">包含系列元数据</string>
+    <string name="manga_translation_include_metadata_subtitle">将系列标题与作者作为翻译上下文</string>
+
+    <string name="manga_translation_section_cache">缓存</string>
+    <string name="manga_translation_clear_cache">清除翻译缓存</string>
+    <string name="manga_translation_clear_cache_subtitle">重新检测并翻译每一页</string>
+    <string name="manga_translation_fetch_models">获取模型</string>
+    <string name="manga_translation_test_translation">测试翻译</string>
+    <string name="manga_translation_source_language_footer">优先使用系列的语言元数据，仅在无元数据时应用默认源语言。</string>
+    <string name="manga_translation_reader_toggle">翻译本书</string>
+    <string name="manga_translation_reader_toggle_hint">仅对当前书籍生效</string>
+</resources>

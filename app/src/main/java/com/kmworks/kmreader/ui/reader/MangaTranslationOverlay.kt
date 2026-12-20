@@ -1,0 +1,329 @@
+package com.kmworks.kmreader.ui.reader
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kmworks.kmreader.core.mangatranslation.model.PageTranslation
+import com.kmworks.kmreader.core.mangatranslation.model.TextOrientation
+import com.kmworks.kmreader.core.mangatranslation.model.VerticalText
+import com.kmworks.kmreader.core.mangatranslation.TranslationState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Reader-scoped translation access handed down through a CompositionLocal, so [PageImage] can render
+ * its overlay without threading three extra parameters through every viewer call site. A page collects
+ * only the flows it needs; when translation is disabled the local is null and no overlay composes.
+ */
+class ReaderTranslationAccess(
+    val translations: StateFlow<Map<Int, TranslationState>>,
+    val visible: StateFlow<Set<Int>>,
+    /** Per-page translate/toggle action (iOS handleMangaTranslationButtonTap). */
+    val onToggle: (Int) -> Unit,
+    /** Long-press on the page button opens the translation panel for that page. */
+    val onLongPress: (Int) -> Unit,
+    /** Per-page dominant edge color of each bubble (ARGB), for the overlay's sampled background. */
+    val regionColors: StateFlow<Map<Int, List<Int>>>,
+)
+
+val LocalReaderTranslation = staticCompositionLocalOf<ReaderTranslationAccess?> { null }
+
+/**
+ * Per-page overlay host for [PageImage]. Collects only this page's translation state and draws the
+ * overlay when the page is translated AND toggled visible; otherwise it composes nothing.
+ */
+@Composable
+fun PageTranslationOverlay(pageNumber: Int, modifier: Modifier = Modifier) {
+    val access = LocalReaderTranslation.current ?: return
+    val translations by access.translations.collectAsStateWithLifecycle()
+    val visible by access.visible.collectAsStateWithLifecycle()
+    val colors by access.regionColors.collectAsStateWithLifecycle()
+    if (pageNumber !in visible) return
+    val state = translations[pageNumber] as? TranslationState.Ready ?: return
+    MangaTranslationOverlay(
+        translation = state.translation,
+        showTranslation = true,
+        regionColors = colors[pageNumber] ?: emptyList(),
+        modifier = modifier,
+    )
+}
+
+/**
+ * Translation overlay drawn on top of a reader page, mirroring the iOS `MangaOverlayView`: the page
+ * bitmap is left untouched and each bubble is covered by a rounded, opaque plate carrying the
+ * translated text. Region coordinates are normalized to the displayed page, so the overlay survives
+ * FitRatioBox sizing without needing pixel dimensions.
+ *
+ * Horizontal blocks use a Compose [Text]; vertical blocks are drawn glyph-by-glyph on a Canvas via
+ * [VerticalText] (Android has no CoreText-style vertical typesetting).
+ */
+@Composable
+fun MangaTranslationOverlay(
+    translation: PageTranslation,
+    /** Show translated text; false leaves the original page unobstructed (compare mode). */
+    showTranslation: Boolean,
+    /** Per-block dominant edge color (ARGB) sampled from the page; empty falls back to near-white. */
+    regionColors: List<Int> = emptyList(),
+    modifier: Modifier = Modifier,
+) {
+    if (!showTranslation) return
+    val translatedById = translation.translations.associateBy { it.id }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val widthPx = constraints.maxWidth.toFloat()
+        val heightPx = constraints.maxHeight.toFloat()
+        if (widthPx <= 0f || heightPx <= 0f) return@BoxWithConstraints
+        val density = LocalDensity.current
+
+        translation.blocks.forEachIndexed { index, block ->
+            val text = translatedById[block.id]?.text?.takeIf { it.isNotBlank() } ?: block.text
+            if (text.isBlank()) return@forEachIndexed
+            val region = block.region
+            val left = region.left * widthPx
+            val top = region.top * heightPx
+            val boxWidth = region.width * widthPx
+            val boxHeight = region.height * heightPx
+            if (boxWidth < 4f || boxHeight < 4f) return@forEachIndexed
+
+            // Sampled bubble color with a contrasting text color (iOS MangaBubbleBackground).
+            val backgroundArgb = regionColors.getOrNull(index) ?: 0xFFFDFDFD.toInt()
+            val backgroundColor = Color(backgroundArgb)
+            val textColor = Color(com.kmworks.kmreader.core.mangatranslation.model.BubbleColors.textColorOn(backgroundArgb))
+
+            with(density) {
+                // Grow the cover outward by the feather band (iOS backgroundFrame for text-tight boxes);
+                // the feathered bitmap fades that band out, so the cover never shows a hard overshoot.
+                val featherPx = minOf(14f, maxOf(6f, minOf(boxWidth, boxHeight) * 0.12f))
+                Box(
+                    Modifier
+                        .offset((left - featherPx).toDp(), (top - featherPx).toDp())
+                        .size((boxWidth + featherPx * 2).toDp(), (boxHeight + featherPx * 2).toDp()),
+                ) {
+                    FeatheredBubble(color = backgroundColor, modifier = Modifier.fillMaxSize())
+                    // Text sits back inside the detected region (inset by the feather).
+                    val textModifier = Modifier.fillMaxSize().padding(featherPx.toDp())
+                    if (block.orientation == TextOrientation.Vertical) {
+                        VerticalBubbleText(text = text, textColor = textColor, modifier = textModifier)
+                    } else {
+                        HorizontalBubbleText(text = text, textColor = textColor, modifier = textModifier)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Soft, feathered bubble cover (iOS MangaBubbleBackground.blobImage): a rounded rect drawn with a
+ * BlurMaskFilter into an offscreen bitmap, so the cover's edges fade out instead of a hard plate that
+ * visibly overshoots the bubble. Pre-rendered offscreen because BlurMaskFilter needs software drawing.
+ */
+@Composable
+private fun FeatheredBubble(color: Color, modifier: Modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w < 8f || h < 8f) return@Canvas
+        val feather = minOf(14f, maxOf(6f, minOf(w, h) * 0.12f))
+        val corner = minOf(32f, maxOf(12f, minOf(w, h) * 0.4f))
+        val bmp = featheredBubbleBitmap(
+            w.toInt().coerceAtLeast(1), h.toInt().coerceAtLeast(1), corner, feather, color.toArgb(),
+        )
+        drawImage(bmp.asImageBitmap())
+    }
+}
+
+private fun featheredBubbleBitmap(width: Int, height: Int, corner: Float, feather: Float, color: Int): android.graphics.Bitmap {
+    val bmp = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        maskFilter = android.graphics.BlurMaskFilter(feather, android.graphics.BlurMaskFilter.Blur.NORMAL)
+    }
+    canvas.drawRoundRect(
+        android.graphics.RectF(feather, feather, width - feather, height - feather),
+        corner, corner, paint,
+    )
+    return bmp
+}
+
+@Composable
+private fun HorizontalBubbleText(text: String, textColor: Color, modifier: Modifier) {
+    BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+        // Measure with StaticLayout and binary-search the largest fitting size (jedzqer BubbleTextScaling)
+        // instead of a fixed height fraction. fontSize converts the fitted px to sp with the SAME
+        // density/fontScale used for measuring, so the rendered glyphs match the measured fit exactly.
+        val density = LocalDensity.current
+        val widthPx = with(density) { maxWidth.toPx() }.toInt()
+        val heightPx = with(density) { maxHeight.toPx() }.toInt()
+        val sizePx = BubbleTextFit.horizontalTextSize(text, widthPx, heightPx)
+        val sizeSp = sizePx / (density.fontScale * density.density)
+        Text(
+            text = text,
+            color = textColor,
+            style = TextStyle(
+                fontSize = sizeSp.sp,
+                lineHeight = (sizeSp * 1.25f).sp,
+                textAlign = TextAlign.Center,
+                fontWeight = FontWeight.Medium,
+            ),
+            maxLines = Int.MAX_VALUE,
+            softWrap = true,
+        )
+    }
+}
+
+/** Vertical bubble: columns of upright glyphs, advancing right-to-left like CoreText's vertical frame. */
+@Composable
+private fun VerticalBubbleText(text: String, textColor: Color, modifier: Modifier) {
+    val normalized = VerticalText.normalize(text)
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val fontSize = VerticalText.fittedFontSize(normalized, w, h)
+        val maxPerColumn = maxOf(1, (h / fontSize).toInt())
+        val columns = VerticalText.columns(normalized, maxPerColumn)
+        val columnAdvance = fontSize * 1.5f
+        val totalWidth = columns.size * columnAdvance
+        val startX = (w + totalWidth) / 2f - columnAdvance / 2f // rightmost column first
+
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = textColor.toArgb()
+            textSize = fontSize
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT
+        }
+        val fontMetrics = paint.fontMetrics
+        val lineAdvance = fontSize
+
+        drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            columns.forEachIndexed { columnIndex, column ->
+                val centerX = startX - columnIndex * columnAdvance
+                // Vertically center the column's glyphs.
+                var i = 0
+                var glyphIndex = 0
+                val glyphCount = column.codePointCount(0, column.length)
+                val contentHeight = glyphCount * lineAdvance
+                val baselineCenter = (h - contentHeight) / 2f + lineAdvance / 2f
+                while (i < column.length) {
+                    val cp = column.codePointAt(i)
+                    val glyph = String(Character.toChars(cp))
+                    val centerY = baselineCenter + glyphIndex * lineAdvance
+                    val baseline = centerY - (fontMetrics.ascent + fontMetrics.descent) / 2f
+                    native.drawText(glyph, centerX, baseline, paint)
+                    i += Character.charCount(cp)
+                    glyphIndex++
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Per-page translate action pinned to the page image's corner (mirrors iOS MangaTranslationButton):
+ * a material circle with a translate glyph. White/translucent normally, black once the overlay shows,
+ * red glyph on failure, spinner while busy. Tapping toggles the overlay or starts a translation.
+ */
+@Composable
+fun MangaTranslationButton(pageNumber: Int, modifier: Modifier = Modifier) {
+    val access = LocalReaderTranslation.current ?: return
+    val translations by access.translations.collectAsStateWithLifecycle()
+    val visible by access.visible.collectAsStateWithLifecycle()
+    val state = translations[pageNumber]
+    val showingTranslation = pageNumber in visible
+    val isBusy = state is TranslationState.Loading
+
+    val backgroundColor = if (showingTranslation) Color.Black.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.88f)
+    val iconColor = when {
+        state is TranslationState.Error -> Color(0xFFD32F2F)
+        showingTranslation -> Color.White
+        else -> Color(0xFF1A1A1A)
+    }
+
+    Box(
+        modifier = modifier
+            .shadow(4.dp, CircleShape)
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(backgroundColor)
+            // Consume the down in the INITIAL pass. The reader's tap-to-turn/long-press detector runs
+            // awaitFirstDown(requireUnconsumed=false) in the MAIN pass; consuming in Initial (which runs
+            // first) makes down.isConsumed true for it, so the pager neither turns the page on tap nor
+            // fires its own long-press menu alongside ours. Main-pass detectTapGestures was too late.
+            .pointerInput(pageNumber) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    down.consume()
+                    com.kmworks.kmreader.core.logging.AppLog.i("MTButton", "page $pageNumber: down hit (consumed=${down.isConsumed})")
+                    val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: continue
+                            if (!change.pressed) return@withTimeoutOrNull true
+                        }
+                        @Suppress("UNREACHABLE_CODE") false
+                    }
+                    if (up == null) {
+                        com.kmworks.kmreader.core.logging.AppLog.i("MTButton", "page $pageNumber: long-press")
+                        access.onLongPress(pageNumber)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                            if (event.changes.none { it.pressed }) break
+                        }
+                    } else {
+                        com.kmworks.kmreader.core.logging.AppLog.i("MTButton", "page $pageNumber: tap -> toggle")
+                        access.onToggle(pageNumber)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isBusy) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = iconColor)
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.Translate,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+

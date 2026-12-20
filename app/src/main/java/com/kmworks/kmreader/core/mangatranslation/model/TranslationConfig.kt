@@ -1,0 +1,64 @@
+package com.kmworks.kmreader.core.mangatranslation.model
+
+import kotlinx.serialization.Serializable
+
+/** Wire format of the translation provider. Mirrors the iOS BYOK provider list. */
+enum class ApiFormat { OpenAICompatible, OpenAIResponses, Gemini }
+
+/**
+ * A user-configured translation endpoint (BYOK). The API key is stored locally and, critically, is
+ * never included in a cache key or sent anywhere except the configured endpoint.
+ */
+@Serializable
+data class TranslationProvider(
+    val id: String,
+    val displayName: String,
+    val format: ApiFormat,
+    val baseUrl: String,
+    val apiKey: String,
+    /** Translation model id, e.g. gpt-4o-mini. */
+    val model: String,
+    /** Optional system prompt override; blank uses the built-in manga prompt. */
+    val promptOverride: String = "",
+)
+
+/** The complete per-instance translation configuration. */
+@Serializable
+data class TranslationPreferences(
+    val enabled: Boolean = false,
+    val providerId: String? = null,
+    val detectorModelId: String? = null,
+    val recognizerModelId: String? = null,
+    val sourceLanguage: String = "ja",
+    val targetLanguage: String = "zh",
+    /** Include series title/author/genres in the prompt (mirrors iOS includeMetadata). */
+    val includeMetadata: Boolean = false,
+)
+
+/** One file of a downloadable model, pinned by exact revision URL + sha256. */
+@Serializable
+data class ModelFile(
+    val fileName: String,
+    val url: String,
+    val sha256: String,
+    val bytes: Long,
+)
+
+/** A downloadable local model, mirroring one entry of `models.kmworks.date/v1/catalog.json`. */
+@Serializable
+data class MangaModelInfo(
+    val id: String,
+    val name: String,
+    val version: Int,
+    val license: String,
+    /** "detection" or "ocr". */
+    val capability: String,
+    /** "detector" or "recognizer". */
+    val role: String,
+    /** Files to download. A detector has one; a recognizer has encoder + decoder + vocab (+ embeddings). */
+    val files: List<ModelFile>,
+)
+
+
+/** Runtime status of one downloaded model, used by the settings UI. */
+enum class ModelStatus { NotDownloaded, Downloading, Ready, Failed }

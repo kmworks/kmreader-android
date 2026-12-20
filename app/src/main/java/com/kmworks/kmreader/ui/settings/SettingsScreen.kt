@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.Icon
@@ -345,6 +346,14 @@ private fun settingsGroups(
                 accent = SettingsAccent.Blue,
                 selected = selectedPage == SettingsPage.ReaderDefaults,
                 onClick = { navigate(SettingsPage.ReaderDefaults) },
+            ),
+            SettingsRow(
+                title = stringResource(R.string.manga_translation_entry_title),
+                subtitle = stringResource(R.string.manga_translation_entry_subtitle),
+                icon = Icons.Outlined.Translate,
+                accent = SettingsAccent.Purple,
+                selected = selectedPage == SettingsPage.MangaTranslation,
+                onClick = { navigate(SettingsPage.MangaTranslation) },
             ),
         ),
     ),

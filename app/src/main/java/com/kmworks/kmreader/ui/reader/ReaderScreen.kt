@@ -79,6 +79,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -140,6 +141,10 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.kmworks.kmreader.core.mangatranslation.TranslationState
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.image.BorderCropTransformation
 import com.kmworks.kmreader.core.image.upscale.EnhancementCache
@@ -1744,6 +1749,70 @@ fun ReaderScreen(
         }
     }
 
+    // Manga translation: provide the reader-scoped flows to every page cell; null when the feature is
+    // off so no overlay composes and no inference is ever triggered.
+    val translationEnabled by viewModel.translationEnabled.collectAsStateWithLifecycle()
+    // Auto-translate on page turn (iOS syncMangaTranslationPage): current page + a one-page prefetch,
+    // so reading forward needs no per-page manual tap. Gated on initialization to avoid a spurious
+    // run before the restored page settles.
+    LaunchedEffect(page, translationEnabled, pageInitialized) {
+        if (translationEnabled && pageInitialized) {
+            viewModel.syncTranslation(page)
+        }
+    }
+    // Surface translation failures as a toast: the chrome icon alone (dimmed on error) was invisible
+    // to users, so a failed translate looked like the button did nothing.
+    val pageTranslationStates by viewModel.translations.collectAsStateWithLifecycle()
+    val currentTranslationError = (pageTranslationStates[page] as? TranslationState.Error)?.reason
+    LaunchedEffect(currentTranslationError) {
+        currentTranslationError?.let { reason ->
+            android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+    var translationPanelPage by remember { mutableStateOf<Int?>(null) }
+    val translationAccess = remember(viewModel) {
+        ReaderTranslationAccess(
+            viewModel.translations,
+            viewModel.translationVisible,
+            viewModel::togglePageTranslation,
+            { translationPanelPage = it },
+            viewModel.regionColors,
+        )
+    }
+    // Long-press on the page translate button opens this panel (iOS translation tools).
+    translationPanelPage?.let { panelPage ->
+        val clipboard = LocalClipboardManager.current
+        val panelText = (pageTranslationStates[panelPage] as? TranslationState.Ready)
+            ?.translation?.translations?.joinToString("\n") { it.text }.orEmpty()
+        AlertDialog(
+            onDismissRequest = { translationPanelPage = null },
+            title = { Text("页面 $panelPage 翻译") },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        viewModel.retranslatePage(panelPage)
+                        translationPanelPage = null
+                    }) { Text("重新翻译此页") }
+                    TextButton(onClick = {
+                        viewModel.togglePageTranslation(panelPage)
+                        translationPanelPage = null
+                    }) { Text("显示 / 隐藏译文") }
+                    if (panelText.isNotBlank()) {
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(panelText))
+                            translationPanelPage = null
+                        }) { Text("复制译文") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { translationPanelPage = null }) { Text("关闭") }
+            },
+        )
+    }
+    CompositionLocalProvider(
+        LocalReaderTranslation provides (if (translationEnabled) translationAccess else null),
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1992,6 +2061,19 @@ fun ReaderScreen(
                     )
                 }
 
+                // Per-page translate action floated OVER the pager as a sibling overlay (like the
+                // page-number capsule), NOT a child inside the page. Inside the pager its hit test lost
+                // to the pager's scroll/tap gestures (tapping it turned the page); as a sibling overlay
+                // its pointer input wins, exactly like iOS where the button outranks the pager gesture.
+                if (translationEnabled && pageInitialized) {
+                    MangaTranslationButton(
+                        pageNumber = page,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(16.dp),
+                    )
+                }
+
                 // Page number (shown while the chrome is hidden, avoiding duplication with the bottom bar)
                 if (settings.showPageNumber && !chromeVisible && pageCount > 0) {
                     // Floated over arbitrary page art: put the text on a scrim capsule so it
@@ -2114,6 +2196,8 @@ fun ReaderScreen(
                         pageLayout = pageLayoutNow,
                         splitWideMode = splitWideNow,
                         rotationDegrees = rotationDegrees,
+                        translationEnabled = translationEnabled,
+                        onTranslationToggle = { viewModel.setBookTranslationEnabled(it) },
                         soloAction = soloAction,
                         soloCoverPage = soloCoverNow,
                         directionOverride = directionOverride,
@@ -2329,6 +2413,7 @@ fun ReaderScreen(
                         .fillMaxWidth()
                         .padding(top = 8.dp),
                     horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PageJumpCapsule(
                         page = page,
@@ -2363,6 +2448,7 @@ fun ReaderScreen(
                 }
             }
         }
+    }
     }
 
     if (showSettings) {
@@ -2923,6 +3009,12 @@ private fun PageImage(
                 modifier = Modifier
                     .align(badgeAlignment)
                     .padding(10.dp),
+            )
+            // Manga translation overlay sits above the page bitmap (and above the waifu2x badge),
+            // matching iOS where the overlay is a sibling of the page image inside the cell.
+            PageTranslationOverlay(
+                pageNumber = page.number,
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }
