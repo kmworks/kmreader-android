@@ -66,6 +66,9 @@ import com.kmworks.kmreader.ui.components.AppModalDialog
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.kmworks.kmreader.ui.settings.MangaTranslationSettingsScreen
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -1779,36 +1782,18 @@ fun ReaderScreen(
             viewModel.regionColors,
         )
     }
-    // Long-press on the page translate button opens this panel (iOS translation tools).
-    translationPanelPage?.let { panelPage ->
-        val clipboard = LocalClipboardManager.current
-        val panelText = (pageTranslationStates[panelPage] as? TranslationState.Ready)
-            ?.translation?.translations?.joinToString("\n") { it.text }.orEmpty()
-        AlertDialog(
+    // Long-press on the page translate button opens the FULL manga-translation settings as an
+    // in-reader panel: the user can switch the BYOK service, edit its model/thinking, and change
+    // source/target languages without leaving the reader (mirrors the settings page content).
+    if (translationPanelPage != null) {
+        Dialog(
             onDismissRequest = { translationPanelPage = null },
-            title = { Text("页面 $panelPage 翻译") },
-            text = {
-                Column {
-                    TextButton(onClick = {
-                        viewModel.retranslatePage(panelPage)
-                        translationPanelPage = null
-                    }) { Text("重新翻译此页") }
-                    TextButton(onClick = {
-                        viewModel.togglePageTranslation(panelPage)
-                        translationPanelPage = null
-                    }) { Text("显示 / 隐藏译文") }
-                    if (panelText.isNotBlank()) {
-                        TextButton(onClick = {
-                            clipboard.setText(AnnotatedString(panelText))
-                            translationPanelPage = null
-                        }) { Text("复制译文") }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { translationPanelPage = null }) { Text("关闭") }
-            },
-        )
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                MangaTranslationSettingsScreen(onBack = { translationPanelPage = null })
+            }
+        }
     }
     CompositionLocalProvider(
         LocalReaderTranslation provides (if (translationEnabled) translationAccess else null),
