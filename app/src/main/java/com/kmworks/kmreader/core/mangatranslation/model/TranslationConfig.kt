@@ -46,7 +46,7 @@ data class TranslationPreferences(
     val detectorModelId: String? = null,
     val recognizerModelId: String? = null,
     val sourceLanguage: String = "ja",
-    val targetLanguage: String = "zh",
+    val targetLanguage: String = "zh-CN",
     /** Include series title/author/genres in the prompt (mirrors iOS includeMetadata). */
     val includeMetadata: Boolean = false,
 )

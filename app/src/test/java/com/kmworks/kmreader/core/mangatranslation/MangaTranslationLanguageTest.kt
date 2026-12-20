@@ -65,6 +65,10 @@ class MangaTranslationLanguageTest {
         assertTrue(codes.size >= 42) // full catalogue, not just five
         assertTrue(codes.contains("zh-TW")) // current selection kept
         assertTrue(codes.contains("ja")) // system target (Japan)
+        val legacy = MangaTranslationLanguage.pickerCodes("zh", Locale.SIMPLIFIED_CHINESE)
+        assertTrue(legacy.contains("zh"))
+        assertTrue(legacy.contains("zh-CN"))
+        assertTrue(legacy.contains("zh-TW"))
         assertEquals(codes.distinct().size, codes.size) // de-duplicated
     }
 
@@ -73,8 +77,8 @@ class MangaTranslationLanguageTest {
         assertEquals("中文", MangaTranslationLanguage.displayName("zh", Locale.SIMPLIFIED_CHINESE))
         assertEquals("日语", MangaTranslationLanguage.displayName("ja", Locale.SIMPLIFIED_CHINESE))
         assertEquals("Japanese", MangaTranslationLanguage.displayName("ja", Locale.ENGLISH))
-        assertEquals("简体中文", MangaTranslationLanguage.displayName("zh-CN", Locale.SIMPLIFIED_CHINESE))
-        assertEquals("繁体中文", MangaTranslationLanguage.displayName("zh-TW", Locale.SIMPLIFIED_CHINESE))
+        assertEquals("中文（简体）", MangaTranslationLanguage.displayName("zh-CN", Locale.SIMPLIFIED_CHINESE))
+        assertEquals("中文（繁体）", MangaTranslationLanguage.displayName("zh-TW", Locale.SIMPLIFIED_CHINESE))
         assertEquals("Chinese (Traditional)", MangaTranslationLanguage.displayName("zh-TW", Locale.ENGLISH))
         assertEquals("", MangaTranslationLanguage.displayName("", Locale.ENGLISH))
     }

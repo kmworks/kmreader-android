@@ -368,7 +368,8 @@ private fun modelSubtitle(info: MangaModelInfo): String {
     } else {
         listOf("ja")
     }
-    val languages = languageCodes.map { languageLabel(it) }
+    val locale = LocalConfiguration.current.locales[0]
+    val languages = languageCodes.map { MangaTranslationLanguage.displayName(it, locale) }
     return languages.joinToString(" / ") + " · " + details
 }
 
