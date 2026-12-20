@@ -31,12 +31,15 @@ class TranslationNetworkTest {
     }
 
     @Test
-    fun `parser rejects id mismatch`() {
+    fun `parser maps renumbered ids by position when every segment is present`() {
         val result = TranslationResponseParser.parse(
             """{"translations":[{"id":0,"text":"a"},{"id":5,"text":"b"}]}""",
             setOf(0, 1),
         )
-        assertTrue(result is ParseResult.Failure)
+        assertTrue(result is ParseResult.Success)
+        result as ParseResult.Success
+        assertEquals(listOf(0, 1), result.blocks.map { it.id })
+        assertEquals(listOf("a", "b"), result.blocks.map { it.text })
     }
 
     @Test
