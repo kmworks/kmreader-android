@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
+import com.kmworks.kmreader.core.mangatranslation.model.MangaModelEngine
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelFile
 
@@ -44,6 +45,7 @@ object BuiltInModels {
         license = "Apache-2.0",
         capability = "detection",
         role = "detector",
+        engine = MangaModelEngine.RtDetrV2,
         files = listOf(
             ModelFile(
                 fileName = "detector-v4-s_int8.onnx",
@@ -66,6 +68,8 @@ object BuiltInModels {
         license = "Apache-2.0",
         capability = "ocr",
         role = "recognizer",
+        engine = MangaModelEngine.MangaOcrTransformer,
+        languageCodes = listOf("ja"),
         files = listOf(
             ModelFile(
                 fileName = "mocr_2025_encoder_float16.tflite",
@@ -103,6 +107,8 @@ object BuiltInModels {
         license = "CC-BY-SA-4.0",
         capability = "ocr",
         role = "recognizer",
+        engine = MangaModelEngine.KemolateOcr,
+        languageCodes = listOf("ja", "ko", "zh", "en"),
         files = listOf(
             ModelFile(
                 fileName = "encoder_model_quantized.onnx",

@@ -17,7 +17,6 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * Kemolate OCR recognizer (azeranex/kemolate-ocr): a manga-ocr retrain whose vocabulary is extended
@@ -27,7 +26,6 @@ import javax.inject.Singleton
  * PAD=0 greedy autoregressive over integer input_ids. Only the runtime (ONNX), the NCHW input layout
  * and the tokenizer.json vocabulary differ from the TFLite path.
  */
-@Singleton
 class OnnxKemolateRecognizer @Inject constructor(
     @ApplicationContext private val context: Context,
     private val modelManager: ModelManager,

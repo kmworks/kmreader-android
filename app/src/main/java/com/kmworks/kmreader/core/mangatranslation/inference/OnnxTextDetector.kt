@@ -22,7 +22,7 @@ import java.nio.LongBuffer
 class OnnxTextDetector(
     modelPath: String,
     private val inputSize: Int = 640,
-) : AutoCloseable {
+) : TextDetector {
 
     private val environment = OrtEnvironment.getEnvironment()
     private val session: OrtSession = environment.createSession(
@@ -36,7 +36,7 @@ class OnnxTextDetector(
     private val inferenceLock = Mutex()
 
     /** Run detection on a bitmap. Returns page-normalized regions ready for OCR. */
-    suspend fun detect(bitmap: Bitmap, baseThreshold: Float = 0.35f): List<DetectedRegion> =
+    override suspend fun detect(bitmap: Bitmap, baseThreshold: Float): List<DetectedRegion> =
         inferenceLock.withLock {
             val w = bitmap.width
             val h = bitmap.height

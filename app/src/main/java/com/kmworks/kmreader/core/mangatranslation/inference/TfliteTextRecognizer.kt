@@ -16,7 +16,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * On-device manga-ocr recognizer backed by the LiteRT conversion of kha-white/manga-ocr
@@ -37,7 +36,6 @@ import javax.inject.Singleton
  * unrotated (matching iOS, which only rotates for *page* rotation, not text direction). [orientation]
  * is retained on the interface for the reading-order/typesetting layer, not for image rotation.
  */
-@Singleton
 class TfliteTextRecognizer @Inject constructor(
     @ApplicationContext private val context: Context,
     private val modelManager: ModelManager,

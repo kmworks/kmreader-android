@@ -1,15 +1,14 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
+import com.kmworks.kmreader.core.mangatranslation.model.MangaModelEngine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
 
-/**
- * Selects the on-device OCR engine for the currently chosen recognition model (multi-engine support).
- * manga-ocr (TFLite) is the default; Kemolate (ONNX) covers ja/ko/zh/en. Kept behind the shared
- * [TextRecognizer] interface so the pipeline is engine-agnostic.
- */
+/** Selects and owns the single active OCR engine, releasing the previous large runtime on a switch. */
 @Singleton
 class RecognizerFactory @Inject constructor(
     private val tflite: Provider<TfliteTextRecognizer>,
@@ -17,11 +16,30 @@ class RecognizerFactory @Inject constructor(
     private val settings: TranslationSettingsStore,
     private val modelManager: ModelManager,
 ) {
-    /** Resolve only a downloaded, explicitly selected (or legacy fallback) recognizer package. */
-    suspend fun forCurrentModel(): TextRecognizer {
+    private val lifecycleMutex = Mutex()
+    private var activeSignature: String? = null
+    private var activeRecognizer: TextRecognizer? = null
+
+    suspend fun forCurrentModel(): TextRecognizer = lifecycleMutex.withLock {
         val selectedId = settings.currentPreferences().recognizerModelId
         val model = MangaModelLibrary.selectedModel(selectedId, "recognizer", modelManager::isReady)
-            ?: error("识别模型尚未下载")
-        return if (model.id == BuiltInModels.KEMOLATE_ID) kemolate.get() else tflite.get()
+        if (model == null) {
+            activeRecognizer?.close()
+            activeRecognizer = null
+            activeSignature = null
+            error("识别模型尚未下载")
+        }
+        val signature = model.id + ":" + model.files.joinToString(",") { it.sha256 }
+        activeRecognizer?.takeIf { activeSignature == signature }?.let { return@withLock it }
+
+        activeRecognizer?.close()
+        val created = when (model.engine) {
+            MangaModelEngine.MangaOcrTransformer -> tflite.get()
+            MangaModelEngine.KemolateOcr -> kemolate.get()
+            else -> error("不支持的识别引擎: ${model.engine}")
+        }
+        activeRecognizer = created
+        activeSignature = signature
+        created
     }
 }
