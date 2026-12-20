@@ -1787,7 +1787,9 @@ fun ReaderScreen(
         Dialog(onDismissRequest = { translationPanelPage = null }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                tonalElevation = 6.dp,
+                // Darker dialog backdrop so each SettingsSection card (colorScheme.surface) reads as a
+                // distinct raised group; a surface-on-surface dialog would blur the group boundaries.
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .fillMaxHeight(0.85f),
