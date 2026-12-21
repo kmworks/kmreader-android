@@ -84,9 +84,8 @@ class MangaTranslationService @Inject constructor(
                 ?: error("未配置翻译服务")
             val bitmap = loadBitmap()
             AppLog.i(APP_TAG, "translate page ${key.pageNumber}: bitmap ${bitmap.width}x${bitmap.height}, detecting…")
-            val regions = detectorFactory.forCurrentModel().use { detector ->
-                detector.detect(bitmap)
-            }
+            // The factory owns the shared session and serializes inference across pages.
+            val regions = detectorFactory.forCurrentModel().detect(bitmap)
             val ordered = ReadingOrder.order(regions, rightToLeft = true)
             AppLog.i(APP_TAG, "page ${key.pageNumber}: ${ordered.size} regions, recognizing…")
             val recognizer = recognizerFactory.forCurrentModel()

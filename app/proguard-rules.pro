@@ -27,6 +27,16 @@
 -keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,Signature
 -keep,allowshrinking interface com.kmworks.kmreader.core.api.** { *; }
 
+# ---- ONNX Runtime ----------------------------------------------------------
+# libonnxruntime4j_jni.so looks up ai.onnxruntime.* classes (TensorInfo,
+# MapInfo, SequenceInfo, OnnxTensor, ...) by name with FindClass/GetMethodID
+# and caches the IDs. R8 cannot see those reflective JNI references and the
+# library's own consumer rules only cover telemetry, so without this rule
+# release builds abort with "JNI DETECTED ERROR IN APPLICATION:
+# java_class == null in call to GetMethodID" on the first OrtSession.run().
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
+
 # ---- OkHttp ----------------------------------------------------------------
 # Optional TLS providers probed at runtime; safe to be absent.
 -dontwarn org.conscrypt.**

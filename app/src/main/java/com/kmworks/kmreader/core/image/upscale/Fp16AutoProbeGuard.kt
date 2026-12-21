@@ -21,8 +21,9 @@ internal enum class Fp16AutoStart {
  * BLOCKED_CRASH remains on disk; consuming the marker once would merely crash again on a later launch.
  *
  * The app version and OS fingerprint are part of [fingerprint], so an update gets one fresh probe.
- * Forced FP16 bypasses this guard, while a successful forced-FP16 initialization can clear a stale
- * quarantine through [recordForcedFp16Success]. Forced FP32 never changes the recorded capability.
+ * Explicit FP16 requests enter the same guarded path as Auto, so a quarantined forced FP16 is
+ * downgraded to FP32 instead of crashing every launch. Forced FP32 never changes the recorded
+ * capability.
  */
 internal class Fp16AutoProbeGuard(
     private val stateFile: File,
@@ -70,12 +71,6 @@ internal class Fp16AutoProbeGuard(
             return
         }
         writeState(if (isFp16) State.SUPPORTED else State.BLOCKED_REJECTION)
-    }
-
-    /** A successful explicit request is fresh evidence that Auto may probe this build again. */
-    @Synchronized
-    fun recordForcedFp16Success() {
-        writeState(State.SUPPORTED)
     }
 
     private fun startProbe(): Fp16AutoStart {
