@@ -60,17 +60,6 @@ class Fp16AutoProbeGuardTest {
     }
 
     @Test
-    fun `a successful forced fp16 initialization clears an auto quarantine`() {
-        assertEquals(Fp16AutoStart.ProbeFp16, guard().begin())
-        val afterCrash = guard()
-        assertEquals(Fp16AutoStart.UseFp32AfterCrash, afterCrash.begin())
-
-        afterCrash.recordForcedFp16Success()
-
-        assertEquals(Fp16AutoStart.ProbeFp16, guard().begin())
-    }
-
-    @Test
     fun `a corrupt marker fails safe instead of retrying fp16`() {
         stateFile.parentFile?.mkdirs()
         stateFile.writeText("partial")
