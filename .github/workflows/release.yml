@@ -111,7 +111,7 @@ jobs:
           echo "SIGNED=true" >> "$GITHUB_ENV"
           echo "::notice::building a release-signed APK"
 
-      - name: Build APK
+      - name: Build APKs
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -124,26 +124,46 @@ jobs:
             ./gradlew :app:assembleDebug --console=plain
           fi
 
-      - name: Name and checksum the APK
+      - name: Name and checksum the APKs
         run: |
           set -euo pipefail
           if [ "$SIGNED" = "true" ]; then
-            SRC=$(find app/build/outputs/apk/release -name '*.apk' ! -name '*unsigned*' | head -n1)
-            OUT="kmreader-android-$VERSION.apk"
+            DIR="app/build/outputs/apk/release"
+            SUFFIX=""
           else
-            SRC=$(find app/build/outputs/apk/debug -name '*.apk' | head -n1)
-            OUT="kmreader-android-$VERSION-debug.apk"
+            DIR="app/build/outputs/apk/debug"
+            SUFFIX="-debug"
           fi
-          [ -n "$SRC" ] || { echo "::error::no APK produced"; exit 1; }
-          cp "$SRC" "$OUT"
-          sha256sum "$OUT" > "$OUT.sha256"
+          : > release-assets.txt
+          while IFS= read -r SRC; do
+            case "$SRC" in
+              # ABI assets deliberately do not start with "kmreader-android": updaters before
+              # ABI-aware selection pick the first asset with that prefix and must see only
+              # the universal APK. New updaters recognize these names and prefer the device ABI.
+              *arm64-v8a*) STEM="kmreader-arm64-v8a-$VERSION" ;;
+              *armeabi-v7a*) STEM="kmreader-armeabi-v7a-$VERSION" ;;
+              *universal*) STEM="kmreader-android-$VERSION" ;;
+              *) echo "::error::unexpected APK name: $SRC"; exit 1 ;;
+            esac
+            OUT="$STEM$SUFFIX.apk"
+            cp "$SRC" "$OUT"
+            sha256sum "$OUT" > "$OUT.sha256"
+            printf '%s\n' "$OUT" "$OUT.sha256" >> release-assets.txt
+          done < <(find "$DIR" -name '*.apk' ! -name '*unsigned*' | sort)
+          [ -s release-assets.txt ] || { echo "::error::no APK produced"; exit 1; }
+          ASSET="kmreader-android-$VERSION$SUFFIX.apk"
+          [ -f "$ASSET" ] || { echo "::error::universal APK missing"; exit 1; }
           if [ "$SIGNED" = "true" ]; then
             APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort | tail -n1)
-            "$APKSIGNER" verify --print-certs "$OUT"
+            while IFS= read -r FILE; do
+              case "$FILE" in
+                *.apk) "$APKSIGNER" verify --print-certs "$FILE" ;;
+              esac
+            done < release-assets.txt
           fi
-          echo "ASSET=$OUT" >> "$GITHUB_ENV"
-          echo "ASSET_SUM=$OUT.sha256" >> "$GITHUB_ENV"
-          ls -l "$OUT" "$OUT.sha256"
+          echo "ASSET=$ASSET" >> "$GITHUB_ENV"
+          echo "SUFFIX=$SUFFIX" >> "$GITHUB_ENV"
+          xargs ls -l < release-assets.txt
 
       - name: Write release notes
         run: |
@@ -156,8 +176,12 @@ jobs:
           - Komga 1.20.0+; trackers, smart-list editing, client settings sync and
             reading stats additionally need a kmrs server
 
-          Install with \`adb install $ASSET\`, or sideload it on the device. Verify
-          the download with \`sha256sum -c $ASSET.sha256\`.
+          APK assets: \`kmreader-arm64-v8a-$VERSION$SUFFIX.apk\` for most current devices,
+          \`kmreader-armeabi-v7a-$VERSION$SUFFIX.apk\` for 32-bit ARM, or the universal
+          \`$ASSET\`. The in-app updater selects the matching ABI automatically.
+
+          Install with \`adb install <apk>\`, or sideload it on the device. Verify a download
+          with \`sha256sum -c <apk>.sha256\`.
           EOF
 
           # Append auto-generated notes built from the commits and merged PRs
@@ -175,12 +199,12 @@ jobs:
       - name: Create release
         run: |
           set -euo pipefail
+          mapfile -t ASSETS < release-assets.txt
           gh release create "$TAG" \
             --title "$TAG" \
             --notes-file notes.md \
             --target "$GITHUB_SHA" \
-            "$ASSET" \
-            "$ASSET_SUM"
+            "${ASSETS[@]}"
 
       # `gh release create` does not guarantee the new release becomes "Latest"
       # (v0.1.2 was published as a prerelease, leaving /releases/latest on 404),
