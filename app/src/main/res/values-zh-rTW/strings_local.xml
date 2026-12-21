@@ -8,7 +8,44 @@
     <string name="local_empty_title">還沒有書籍</string>
     <string name="local_empty_body">CBZ、CBR、ZIP、PDF 與 EPUB 會保存在本機，不會上傳到任何地方。</string>
     <string name="local_import_unsupported">暫不支援該檔案類型。</string>
+    <string name="local_import_queued">正在匯入到本機…</string>
     <string name="local_login_entry">使用本機模式</string>
     <string name="local_import_failed">匯入失敗：%1$d 個</string>
     <string name="local_instance_subtitle">儲存在本機的書籍</string>
+
+    <!-- 本機書庫：已匯入的本機書架 + 每個連結的資料夾 -->
+    <string name="settings_local_libraries_title">本機書庫</string>
+    <string name="settings_local_libraries_subtitle">本機上的資料夾</string>
+    <string name="local_libraries_intro">書籍會留在你選擇的資料夾中。在此移除只會忘記該資料夾，不會刪除任何檔案。</string>
+    <string name="local_libraries_add">新增資料夾</string>
+    <string name="local_libraries_not_a_folder">這不是資料夾。請選擇資料夾，而不是單一檔案。</string>
+    <string name="local_libraries_rescan">重新掃描</string>
+    <string name="local_libraries_oneshot">子資料夾按單本處理</string>
+    <string name="local_libraries_oneshot_subtitle">每個檔案各自成書，包括子資料夾中的檔案。關閉時，一層子資料夾各自成為一個系列。</string>
+    <string name="local_libraries_remove">移除</string>
+    <string name="local_libraries_remove_title">移除「%1$s」？</string>
+    <string name="local_libraries_remove_body">其中的書籍會從 KMReader 中移除，資料夾與檔案本身不會被更動。</string>
+    <string name="local_libraries_scanning">正在掃描…</string>
+    <string name="local_libraries_failed">掃描失敗：%1$s</string>
+    <string name="local_libraries_grant_lost">請重新授予此資料夾的存取權限，然後重新掃描。</string>
+    <string name="local_libraries_books">%1$d 本</string>
+    <string name="local_libraries_last_scan">上次掃描：%1$s</string>
+    <string name="local_libraries_empty">尚未連結任何資料夾。新增一個即可直接閱讀書籍。</string>
+    <string name="local_libraries_scan_result">新增 %1$d 本，移除 %2$d 本</string>
+    <string name="local_libraries_scan_skipped">略過 %1$d 個（無法讀取或不是書籍）</string>
+    <string name="local_libraries_managed">已匯入書籍</string>
+    <string name="lists_local_empty_title">本機沒有列表</string>
+    <string name="lists_local_empty_subtitle">檔案內的 ComicInfo.xml 宣告列表時會自動出現：收藏讀取 SeriesGroup，閱讀列表讀取 AlternateSeries 與 StoryArc。也可以在任意「加入收藏／加入閱讀列表」面板中直接新建。</string>
+    <string name="local_libraries_managed_subtitle">應用程式儲存空間中的副本</string>
+
+    <!-- Open-In -->
+    <string name="local_import_confirm_title">匯入到本機？</string>
+    <string name="local_import_confirm_body">書籍會被複製進 KMReader，目前連線的伺服器不會改變。</string>
+    <string name="local_import_confirm_action">匯入</string>
+    <string name="local_import_duplicate">本機已有這本書</string>
+    <string name="local_import_drm">這本 EPUB 受 DRM 保護</string>
+    <string name="local_import_open_failed">無法開啟該檔案。</string>
+
+    <!-- 從本機目錄讀取的閱讀統計 -->
+    <string name="stats_local_catalog_note">由本機書籍統計</string>
 </resources>

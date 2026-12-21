@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.ui.reader
 
 import android.content.Context
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.ViewModel
@@ -889,12 +890,18 @@ class ReaderViewModel @Inject constructor(
             val url = pageImageUrl(pageNumber)
             if (url == null) {
                 AppLog.w("MTReader", "translatePage($pageNumber): no page image url")
-                _translations.update { it + (pageNumber to TranslationState.Error("页面图像不可用")) }
+                _translations.update {
+                    it + (pageNumber to TranslationState.Error(
+                        appContext.getString(R.string.manga_translation_error_page_image_unavailable),
+                    ))
+                }
                 return@launch
             }
             val (source, target) = resolvedLanguages()
             val state = mangaTranslationService.ensure(key, source, target) {
-                loadPageBitmap(url) ?: error("无法解码页面图像")
+                loadPageBitmap(url) ?: error(
+                    appContext.getString(R.string.manga_translation_error_page_image_decode),
+                )
             }
             _translations.update { it + (pageNumber to state) }
             if (state is TranslationState.Ready) {

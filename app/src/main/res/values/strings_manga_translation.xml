@@ -70,4 +70,45 @@
     <string name="manga_translation_delete_model">Delete Model</string>
     <string name="manga_translation_delete">Delete</string>
     <string name="manga_translation_close">Close</string>
+
+    <!-- Failures and status messages surfaced to the user -->
+    <string name="manga_translation_error_unknown">Unknown error</string>
+    <string name="manga_translation_error_translate_failed">Translation failed</string>
+    <string name="manga_translation_error_page_image_unavailable">Page image unavailable</string>
+    <string name="manga_translation_error_page_image_decode">Could not decode the page image</string>
+    <string name="manga_translation_error_recognizer_not_downloaded">OCR model not downloaded</string>
+    <string name="manga_translation_error_unsupported_recognizer_engine">Unsupported OCR engine: %1$s</string>
+    <string name="manga_translation_error_detector_not_downloaded">Detection model not downloaded</string>
+    <string name="manga_translation_error_unsupported_detector_engine">Unsupported detection engine: %1$s</string>
+    <string name="manga_translation_error_download_http">Download failed: HTTP %1$d (%2$s)</string>
+    <string name="manga_translation_error_write_model_file">Could not write model file: %1$s</string>
+    <string name="manga_translation_error_model_size_mismatch">Model size mismatch for %1$s: expected %2$d bytes, got %3$d bytes</string>
+    <string name="manga_translation_error_model_checksum_mismatch">Model checksum mismatch for %1$s (sha256)</string>
+    <string name="manga_translation_error_ocr_file_missing">OCR model file missing or not downloaded: %1$s</string>
+    <string name="manga_translation_error_vocab_invalid">vocab.csv is empty or malformed</string>
+    <string name="manga_translation_error_tokenizer_invalid">tokenizer.json is empty or malformed</string>
+    <string name="manga_translation_error_ocr_failed">On-device OCR failed: %1$s</string>
+    <string name="manga_translation_error_kemolate_encoder_output">Kemolate encoder is missing last_hidden_state</string>
+    <string name="manga_translation_error_kemolate_decoder_output">Kemolate decoder is missing logits</string>
+    <string name="manga_translation_error_hayai_missing_output">Hayai output is missing: %1$s</string>
+    <string name="manga_translation_error_hayai_non_finite_logits">Hayai logits contain a non-finite value</string>
+    <string name="manga_translation_error_hayai_empty_logits">Hayai logits are empty</string>
+    <string name="manga_translation_error_hayai_invalid_logits_type">Unexpected Hayai logits type: %1$s</string>
+    <string name="manga_translation_error_hayai_invalid_vis_valid_type">Unexpected Hayai vis_valid type: %1$s</string>
+    <string name="manga_translation_error_network">Network request failed: %1$s</string>
+    <string name="manga_translation_error_http">HTTP %1$d: %2$s</string>
+    <string name="manga_translation_error_missing_content">Response is missing the translated content</string>
+    <string name="manga_translation_error_api_key_required">Enter an API key first</string>
+    <string name="manga_translation_error_invalid_model_list">Response is not a valid model list</string>
+    <string name="manga_translation_error_missing_model_data">Response is missing the data array</string>
+    <string name="manga_translation_parse_invalid_envelope">Response is not a valid JSON envelope</string>
+    <string name="manga_translation_parse_no_entries">Response has no translation entries</string>
+    <string name="manga_translation_parse_id_not_number">Translation id is not a number</string>
+    <string name="manga_translation_parse_duplicate_ids">Duplicate translation ids</string>
+    <string name="manga_translation_parse_id_mismatch">Translation ids do not match the source</string>
+    <string name="manga_translation_fetch_models_empty_success">Connected, but no models were returned</string>
+    <string name="manga_translation_fetch_models_success">Connected; loaded %1$d models</string>
+    <string name="manga_translation_fetch_models_failed">Connection failed</string>
+    <string name="manga_translation_test_empty_success">Translation succeeded but returned nothing</string>
+    <string name="manga_translation_test_failed">Test failed</string>
 </resources>

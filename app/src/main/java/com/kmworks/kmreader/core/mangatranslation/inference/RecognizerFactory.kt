@@ -1,5 +1,7 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
+import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.mangatranslation.MangaTranslationException
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
 import com.kmworks.kmreader.core.mangatranslation.inference.hayai.OnnxHayaiRecognizer
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelEngine
@@ -29,7 +31,7 @@ class RecognizerFactory @Inject constructor(
             activeRecognizer?.close()
             activeRecognizer = null
             activeSignature = null
-            error("识别模型尚未下载")
+            throw MangaTranslationException(R.string.manga_translation_error_recognizer_not_downloaded)
         }
         val signature = model.id + ":" + model.files.joinToString(",") { it.sha256 }
         activeRecognizer?.takeIf { activeSignature == signature }?.let { return@withLock it }
@@ -39,7 +41,10 @@ class RecognizerFactory @Inject constructor(
             MangaModelEngine.MangaOcrTransformer -> tflite.get()
             MangaModelEngine.KemolateOcr -> kemolate.get()
             MangaModelEngine.HayaiOcr -> hayai.get()
-            else -> error("不支持的识别引擎: ${model.engine}")
+            else -> throw MangaTranslationException(
+                R.string.manga_translation_error_unsupported_recognizer_engine,
+                listOf(model.engine),
+            )
         }
         activeRecognizer = created
         activeSignature = signature

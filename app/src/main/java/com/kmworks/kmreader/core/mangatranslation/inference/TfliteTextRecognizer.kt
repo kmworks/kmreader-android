@@ -8,6 +8,9 @@ import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.Environment
 import com.google.ai.edge.litert.JniHandle
 import com.google.ai.edge.litert.TensorBuffer
+import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.mangatranslation.MangaTranslationException
+import com.kmworks.kmreader.core.mangatranslation.asLocalizedArgument
 import com.kmworks.kmreader.core.mangatranslation.model.TextOrientation
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.runBlocking
@@ -48,14 +51,17 @@ class TfliteTextRecognizer @Inject constructor(
         session?.let { return it }
         val info = BuiltInModels.recognizer
         fun fileOf(name: String): File = modelManager.verifiedFileNamed(info, name)
-            ?: throw IllegalStateException("OCR 模型文件缺失或未下载: $name")
+            ?: throw MangaTranslationException(
+                R.string.manga_translation_error_ocr_file_missing,
+                listOf(name),
+            )
 
         val encoderPath = fileOf("mocr_2025_encoder_float16.tflite").absolutePath
         val decoderPath = fileOf("mocr_2025_decoder_float16.tflite").absolutePath
         // mocr_2025's decoder takes integer input_ids and embeds internally, so embeddings.bin is NOT
         // needed for inference (only the vocab for id->char). See Session for the verified signature.
         val vocab = MangaOcrCodec.parseVocab(fileOf("vocab.csv").readText(Charsets.UTF_8))
-        require(vocab.isNotEmpty()) { "vocab.csv 为空或格式错误" }
+        if (vocab.isEmpty()) throw MangaTranslationException(R.string.manga_translation_error_vocab_invalid)
 
         session = Session(encoderPath, decoderPath, vocab)
         return session!!
@@ -65,7 +71,11 @@ class TfliteTextRecognizer @Inject constructor(
         // One session, one inference at a time — LiteRT buffers are mutable and not thread-safe.
         runBlocking { mutex.withLock { ensureSession().recognize(crop) } }
     }.getOrElse { e ->
-        throw IllegalStateException("本地 OCR 识别失败: ${e.message}", e)
+        throw MangaTranslationException(
+            R.string.manga_translation_error_ocr_failed,
+            listOf(e.asLocalizedArgument()),
+            e,
+        )
     }
 
     override fun close() {

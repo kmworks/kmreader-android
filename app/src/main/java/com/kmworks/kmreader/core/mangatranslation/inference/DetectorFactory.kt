@@ -1,6 +1,8 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
 import android.graphics.Bitmap
+import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.mangatranslation.MangaTranslationException
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
 import com.kmworks.kmreader.core.mangatranslation.model.DetectedRegion
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelEngine
@@ -39,7 +41,7 @@ class DetectorFactory @Inject constructor(
         val model = MangaModelLibrary.selectedModel(selectedId, "detector", modelManager::isReady)
         if (model == null) {
             closeActive()
-            error("检测模型尚未下载")
+            throw MangaTranslationException(R.string.manga_translation_error_detector_not_downloaded)
         }
         val signature = model.id + ":" + model.engine +
             ":" + model.files.joinToString(",") { it.sha256 }
@@ -49,15 +51,18 @@ class DetectorFactory @Inject constructor(
         val created = when (model.engine) {
             MangaModelEngine.RtDetrV2 -> {
                 val file = modelManager.verifiedFile(model, model.files.first())
-                    ?: error("检测模型尚未下载")
+                    ?: throw MangaTranslationException(R.string.manga_translation_error_detector_not_downloaded)
                 OnnxTextDetector(file.absolutePath)
             }
             MangaModelEngine.KoharuRfDetrSeg -> {
                 val file = modelManager.verifiedFile(model, model.files.first())
-                    ?: error("Koharu 检测模型尚未下载")
+                    ?: throw MangaTranslationException(R.string.manga_translation_error_detector_not_downloaded)
                 OnnxKoharuDetector(file.absolutePath)
             }
-            else -> error("不支持的检测引擎: ${model.engine}")
+            else -> throw MangaTranslationException(
+                R.string.manga_translation_error_unsupported_detector_engine,
+                listOf(model.engine),
+            )
         }
         activeDetector = created
         activeSignature = signature

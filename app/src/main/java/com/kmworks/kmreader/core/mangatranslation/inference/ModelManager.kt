@@ -1,7 +1,9 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
 import android.content.Context
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.mangatranslation.ModelDownloadException
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelFile
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
@@ -109,7 +111,10 @@ class ModelManager @Inject constructor(
                 val request = Request.Builder().url(file.url).build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
-                        throw IOException("下载失败 HTTP ${response.code}: ${file.fileName}")
+                        throw ModelDownloadException(
+                            R.string.manga_translation_error_download_http,
+                            listOf(response.code, file.fileName),
+                        )
                     }
                     val body = response.body
                     val total = body.contentLength()
@@ -135,7 +140,16 @@ class ModelManager @Inject constructor(
                 if (error != null) {
                     AppLog.e(APP_TAG, "integrity failed for ${file.fileName}: $error (downloaded=${bytes.size})")
                     tmp.delete()
-                    throw IOException("$error (${file.fileName})")
+                    throw when (error) {
+                        ModelIntegrityError.SIZE_MISMATCH -> ModelDownloadException(
+                            R.string.manga_translation_error_model_size_mismatch,
+                            listOf(file.fileName, file.bytes, bytes.size.toLong()),
+                        )
+                        ModelIntegrityError.CHECKSUM_MISMATCH -> ModelDownloadException(
+                            R.string.manga_translation_error_model_checksum_mismatch,
+                            listOf(file.fileName),
+                        )
+                    }
                 }
                 // renameTo onto an existing file fails on some devices/filesystems; remove the stale
                 // target first so a re-download after a previous attempt always lands.
@@ -145,7 +159,10 @@ class ModelManager @Inject constructor(
                 if (!tmp.renameTo(target)) {
                     AppLog.e(APP_TAG, "renameTo failed: ${tmp.absolutePath} -> ${target.absolutePath}")
                     tmp.delete()
-                    throw IOException("无法写入模型文件: ${file.fileName}")
+                    throw ModelDownloadException(
+                        R.string.manga_translation_error_write_model_file,
+                        listOf(file.fileName),
+                    )
                 }
                 AppLog.i(APP_TAG, "downloaded ${info.id}/${file.fileName} (${bytes.size} bytes)")
             }

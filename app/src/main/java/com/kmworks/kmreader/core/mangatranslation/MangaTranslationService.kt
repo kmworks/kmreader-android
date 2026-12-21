@@ -1,6 +1,8 @@
 package com.kmworks.kmreader.core.mangatranslation
 
+import android.content.Context
 import android.graphics.Bitmap
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationStore
@@ -13,6 +15,7 @@ import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
 import com.kmworks.kmreader.core.mangatranslation.network.MangaTranslationPrompt
 import com.kmworks.kmreader.core.mangatranslation.network.TranslationProviderClient
 import dagger.Lazy
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +49,7 @@ class MangaTranslationService @Inject constructor(
     private val providerClient: TranslationProviderClient,
     private val detectorFactory: DetectorFactory,
     private val recognizerFactory: RecognizerFactory,
+    @ApplicationContext private val context: Context,
 ) {
     private val generations = ConcurrentHashMap<String, Long>()
     private val stateFlows = ConcurrentHashMap<String, MutableStateFlow<TranslationState>>()
@@ -81,7 +85,7 @@ class MangaTranslationService @Inject constructor(
         try {
             val prefs: TranslationPreferences = settings.currentPreferences()
             val provider = settings.currentProvider()
-                ?: error("未配置翻译服务")
+                ?: throw MangaTranslationException(R.string.manga_translation_no_provider)
             val bitmap = loadBitmap()
             AppLog.i(APP_TAG, "translate page ${key.pageNumber}: bitmap ${bitmap.width}x${bitmap.height}, detecting…")
             // The factory owns the shared session and serializes inference across pages.
@@ -122,9 +126,10 @@ class MangaTranslationService @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AppLog.e(APP_TAG, "translate page ${key.pageNumber} failed: ${e.message}", e)
+            val reason = context.localizedFailureMessage(e, R.string.manga_translation_error_translate_failed)
+            AppLog.e(APP_TAG, "translate page ${key.pageNumber} failed: $reason", e)
             if (generations[cacheKey] == generation) {
-                flow.value = TranslationState.Error(e.message ?: "翻译失败")
+                flow.value = TranslationState.Error(reason)
             }
             flow.value
         }

@@ -1,6 +1,10 @@
 package com.kmworks.kmreader.core.mangatranslation.network
 
+import androidx.annotation.StringRes
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.mangatranslation.LocalizedFailure
+import com.kmworks.kmreader.core.mangatranslation.asLocalizedArgument
 import com.kmworks.kmreader.core.mangatranslation.model.ApiFormat
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapabilityRegistry
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
@@ -21,8 +25,12 @@ import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Failure with a user-readable reason; never leaks the API key. */
-class TranslationException(message: String, cause: Throwable? = null) : Exception(message, cause)
+/** Failure with a user-readable resource reason; never leaks the API key. */
+class TranslationException(
+    @StringRes override val messageRes: Int,
+    override val messageArgs: List<Any?> = emptyList(),
+    cause: Throwable? = null,
+) : Exception("MangaTranslationError(res=$messageRes, args=$messageArgs)", cause), LocalizedFailure
 
 /**
  * BYOK text translation provider. Sends ONLY the recognized plain-text segments — never a page image —
@@ -73,7 +81,11 @@ class TranslationProviderClient @Inject constructor() {
             val response = try {
                 client.newCall(request).execute()
             } catch (e: IOException) {
-                throw TranslationException("网络请求失败：${e.message ?: "未知错误"}", e)
+                throw TranslationException(
+                    R.string.manga_translation_error_network,
+                    listOf(e.asLocalizedArgument()),
+                    e,
+                )
             }
             var shouldRetry = false
             response.use { resp ->
@@ -95,15 +107,18 @@ class TranslationProviderClient @Inject constructor() {
                         return@use
                     }
                     // Truncate the body so an upstream HTML error page cannot flood the UI.
-                    throw TranslationException("HTTP ${resp.code}: ${text.take(200)}")
+                    throw TranslationException(
+                        R.string.manga_translation_error_http,
+                        listOf(resp.code, text.take(200)),
+                    )
                 }
                 val content = extractMessageContent(provider.format, text)
-                    ?: throw TranslationException("响应缺少译文内容")
+                    ?: throw TranslationException(R.string.manga_translation_error_missing_content)
                 return when (
                     val parsed = TranslationResponseParser.parse(content, segments.map { it.first }.toSet())
                 ) {
                     is ParseResult.Success -> parsed.blocks
-                    is ParseResult.Failure -> throw TranslationException(parsed.reason)
+                    is ParseResult.Failure -> throw TranslationException(parsed.reasonRes)
                 }
             }
             if (shouldRetry) {
@@ -188,7 +203,9 @@ class TranslationProviderClient @Inject constructor() {
      * Throws [TranslationException] with a readable reason on failure.
      */
     fun fetchModels(provider: TranslationProvider): List<String> {
-        if (provider.apiKey.isBlank()) throw TranslationException("请先填写 API Key")
+        if (provider.apiKey.isBlank()) {
+            throw TranslationException(R.string.manga_translation_error_api_key_required)
+        }
         val endpoint = buildModelsEndpoint(provider)
         val request = Request.Builder()
             .url(endpoint)
@@ -199,12 +216,19 @@ class TranslationProviderClient @Inject constructor() {
         val response = try {
             client.newCall(request).execute()
         } catch (e: IOException) {
-            throw TranslationException("网络请求失败：${e.message ?: "未知错误"}", e)
+            throw TranslationException(
+                R.string.manga_translation_error_network,
+                listOf(e.asLocalizedArgument()),
+                e,
+            )
         }
         response.use { resp ->
             val text = resp.body.string()
             if (!resp.isSuccessful) {
-                throw TranslationException("HTTP ${resp.code}: ${text.take(200)}")
+                throw TranslationException(
+                    R.string.manga_translation_error_http,
+                    listOf(resp.code, text.take(200)),
+                )
             }
             return parseModelIds(text)
         }
@@ -213,9 +237,9 @@ class TranslationProviderClient @Inject constructor() {
     /** Parse `{ "data": [ { "id": "..." }, ... ] }`, returning distinct sorted ids. */
     private fun parseModelIds(text: String): List<String> {
         val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
-            ?: throw TranslationException("响应不是有效的模型列表")
+            ?: throw TranslationException(R.string.manga_translation_error_invalid_model_list)
         val data = root["data"] as? kotlinx.serialization.json.JsonArray
-            ?: throw TranslationException("响应缺少 data 数组")
+            ?: throw TranslationException(R.string.manga_translation_error_missing_model_data)
         return data.mapNotNull { item ->
             (item as? kotlinx.serialization.json.JsonObject)
                 ?.get("id")?.let { it as? kotlinx.serialization.json.JsonPrimitive }
