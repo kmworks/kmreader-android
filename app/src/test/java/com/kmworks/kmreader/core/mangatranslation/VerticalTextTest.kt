@@ -43,6 +43,8 @@ class VerticalTextTest {
     fun `ascii apostrophe is preserved but standalone quote becomes vertical form`() {
         assertEquals("don’t", VerticalText.normalize("don’t"))
         assertEquals("﹂", VerticalText.normalize("’"))
+        assertEquals(listOf("don’t"), VerticalText.columns("don’t", 10))
+        assertEquals(listOf("﹂"), VerticalText.columns("’", 10))
     }
 
     @Test
@@ -77,6 +79,47 @@ class VerticalTextTest {
         val smallBubble = VerticalText.fittedFontSize(long, 60f, 120f)
         assertTrue(smallBubble <= bigBubble)
         assertTrue(smallBubble >= 8f)
+    }
+
+    @Test
+    fun `closing punctuation hangs from previous glyph instead of opening a column`() {
+        assertEquals(
+            listOf("テス", "ト︑次"),
+            VerticalText.columns("テスト、次", 3),
+        )
+        val oneRow = VerticalText.breakText("要。次", 1)
+        assertEquals(listOf("要︒", "次"), VerticalText.columns("要。次", 1))
+        assertEquals(2, oneRow.usedRows)
+    }
+
+    @Test
+    fun `opening brackets travel with following glyph`() {
+        assertEquals(listOf("テス", "ト", "﹁甲"), VerticalText.columns("テスト「甲", 2))
+        assertEquals(listOf("﹁﹃甲"), VerticalText.columns("「『甲", 2))
+    }
+
+    @Test
+    fun `latin words numbers and combining marks stay in one column`() {
+        assertEquals(listOf("甲", "ABC"), VerticalText.columns("甲ABC", 3))
+        assertEquals(listOf("価格は", "1︐200", "円"), VerticalText.columns("価格は1,200円", 3))
+        val combined = VerticalText.breakText("か\u3099き", 1)
+        assertEquals(listOf("か\u3099", "き"), combined.glyphs.map { it.text })
+    }
+
+    @Test
+    fun `word clusters stay whole at every row budget`() {
+        for (rows in 1..8) {
+            val result = VerticalText.breakText("ABCDEF。", rows)
+            assertEquals(1, result.columns)
+            assertEquals(7, result.usedRows)
+        }
+    }
+
+    @Test
+    fun `final containment scale is uniform and never enlarges`() {
+        assertEquals(0.5f, VerticalText.containmentScale(100f, 80f, 200f, 100f))
+        assertEquals(1f, VerticalText.containmentScale(100f, 80f, 50f, 40f))
+        assertEquals(1f, VerticalText.containmentScale(100f, 80f, 0f, 0f))
     }
 
     @Test
