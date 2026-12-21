@@ -70,4 +70,45 @@
     <string name="manga_translation_delete_model">刪除模型</string>
     <string name="manga_translation_delete">刪除</string>
     <string name="manga_translation_close">關閉</string>
+
+    <!-- Failures and status messages surfaced to the user -->
+    <string name="manga_translation_error_unknown">未知錯誤</string>
+    <string name="manga_translation_error_translate_failed">翻譯失敗</string>
+    <string name="manga_translation_error_page_image_unavailable">頁面影像無法使用</string>
+    <string name="manga_translation_error_page_image_decode">無法解碼頁面影像</string>
+    <string name="manga_translation_error_recognizer_not_downloaded">辨識模型尚未下載</string>
+    <string name="manga_translation_error_unsupported_recognizer_engine">不支援的辨識引擎：%1$s</string>
+    <string name="manga_translation_error_detector_not_downloaded">偵測模型尚未下載</string>
+    <string name="manga_translation_error_unsupported_detector_engine">不支援的偵測引擎：%1$s</string>
+    <string name="manga_translation_error_download_http">下載失敗：HTTP %1$d（%2$s）</string>
+    <string name="manga_translation_error_write_model_file">無法寫入模型檔案：%1$s</string>
+    <string name="manga_translation_error_model_size_mismatch">模型大小不符（%1$s）：預期 %2$d 位元組，實際 %3$d 位元組</string>
+    <string name="manga_translation_error_model_checksum_mismatch">模型校驗失敗（%1$s）：sha256 不符</string>
+    <string name="manga_translation_error_ocr_file_missing">OCR 模型檔案缺失或未下載：%1$s</string>
+    <string name="manga_translation_error_vocab_invalid">vocab.csv 為空或格式錯誤</string>
+    <string name="manga_translation_error_tokenizer_invalid">tokenizer.json 為空或格式錯誤</string>
+    <string name="manga_translation_error_ocr_failed">本機 OCR 辨識失敗：%1$s</string>
+    <string name="manga_translation_error_kemolate_encoder_output">Kemolate encoder 缺少 last_hidden_state</string>
+    <string name="manga_translation_error_kemolate_decoder_output">Kemolate decoder 缺少 logits</string>
+    <string name="manga_translation_error_hayai_missing_output">Hayai 輸出缺失：%1$s</string>
+    <string name="manga_translation_error_hayai_non_finite_logits">Hayai logits 含非有限值</string>
+    <string name="manga_translation_error_hayai_empty_logits">Hayai logits 為空</string>
+    <string name="manga_translation_error_hayai_invalid_logits_type">Hayai logits 類型異常：%1$s</string>
+    <string name="manga_translation_error_hayai_invalid_vis_valid_type">Hayai vis_valid 類型異常：%1$s</string>
+    <string name="manga_translation_error_network">網路請求失敗：%1$s</string>
+    <string name="manga_translation_error_http">HTTP %1$d：%2$s</string>
+    <string name="manga_translation_error_missing_content">回應缺少譯文內容</string>
+    <string name="manga_translation_error_api_key_required">請先填寫 API Key</string>
+    <string name="manga_translation_error_invalid_model_list">回應不是有效的模型列表</string>
+    <string name="manga_translation_error_missing_model_data">回應缺少 data 陣列</string>
+    <string name="manga_translation_parse_invalid_envelope">回應不是有效的 JSON 信封</string>
+    <string name="manga_translation_parse_no_entries">回應沒有譯文項目</string>
+    <string name="manga_translation_parse_id_not_number">譯文 id 不是數字</string>
+    <string name="manga_translation_parse_duplicate_ids">譯文 id 有重複</string>
+    <string name="manga_translation_parse_id_mismatch">譯文 id 與原文不符</string>
+    <string name="manga_translation_fetch_models_empty_success">連線成功，但未回傳模型</string>
+    <string name="manga_translation_fetch_models_success">連線成功，已載入 %1$d 個模型</string>
+    <string name="manga_translation_fetch_models_failed">連線失敗</string>
+    <string name="manga_translation_test_empty_success">翻譯成功，但回傳為空</string>
+    <string name="manga_translation_test_failed">測試失敗</string>
 </resources>

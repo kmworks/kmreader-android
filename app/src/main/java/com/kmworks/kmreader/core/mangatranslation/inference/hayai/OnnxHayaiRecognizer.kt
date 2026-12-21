@@ -5,7 +5,10 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import android.graphics.Bitmap
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.logging.AppLog
+import com.kmworks.kmreader.core.mangatranslation.MangaTranslationException
+import com.kmworks.kmreader.core.mangatranslation.asLocalizedArgument
 import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
 import com.kmworks.kmreader.core.mangatranslation.inference.TextRecognizer
@@ -31,7 +34,10 @@ class OnnxHayaiRecognizer @Inject constructor(
         session?.let { return it }
         val info = BuiltInModels.hayaiRecognizer
         fun file(name: String) = modelManager.verifiedFileNamed(info, name)
-            ?: throw IllegalStateException("Hayai 模型文件缺失或未下载: $name")
+            ?: throw MangaTranslationException(
+                R.string.manga_translation_error_ocr_file_missing,
+                listOf(name),
+            )
         val created = HayaiOnnxSession(
             prefillPath = file("hayai_prefill_int4.onnx").absolutePath,
             decodePath = file("hayai_decode_int8.onnx").absolutePath,
@@ -48,7 +54,11 @@ class OnnxHayaiRecognizer @Inject constructor(
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        throw IllegalStateException("Hayai OCR 识别失败: ${e.message}", e)
+        throw MangaTranslationException(
+            R.string.manga_translation_error_ocr_failed,
+            listOf(e.asLocalizedArgument()),
+            e,
+        )
     }
 
     override fun recognizePage(bitmap: Bitmap, regions: List<DetectedRegion>): List<OcrBlock> {
@@ -173,12 +183,18 @@ class OnnxHayaiRecognizer @Inject constructor(
         }
 
         private fun required(result: OrtSession.Result, name: String): OnnxTensor =
-            result.get(name).orElse(null) as? OnnxTensor ?: error("Hayai 输出缺失: $name")
+            result.get(name).orElse(null) as? OnnxTensor ?: throw MangaTranslationException(
+                R.string.manga_translation_error_hayai_missing_output,
+                listOf(name),
+            )
 
         private fun cache(result: OrtSession.Result, prefix: String): OnnxTensor {
             val output = result.get("${prefix}_cache_out").orElse(null)
                 ?: result.get("${prefix}_cache").orElse(null)
-            return output as? OnnxTensor ?: error("Hayai 输出缺失: ${prefix}_cache")
+            return output as? OnnxTensor ?: throw MangaTranslationException(
+                R.string.manga_translation_error_hayai_missing_output,
+                listOf("${prefix}_cache"),
+            )
         }
 
         private fun argmax(value: Any): Int {
@@ -188,13 +204,15 @@ class OnnxHayaiRecognizer @Inject constructor(
             var index = -1
             for (i in values.indices) {
                 val item = values[i]
-                if (!item.isFinite()) throw IllegalStateException("Hayai logits 含非有限值")
+                if (!item.isFinite()) {
+                    throw MangaTranslationException(R.string.manga_translation_error_hayai_non_finite_logits)
+                }
                 if (item > best) {
                     best = item
                     index = i
                 }
             }
-            if (index < 0) error("Hayai logits 为空")
+            if (index < 0) throw MangaTranslationException(R.string.manga_translation_error_hayai_empty_logits)
             return index
         }
 
@@ -202,7 +220,10 @@ class OnnxHayaiRecognizer @Inject constructor(
             when (value) {
                 is FloatArray -> value.forEach(output::add)
                 is Array<*> -> value.forEach { flatten(it, output) }
-                else -> error("Hayai logits 类型异常: ${value?.javaClass}")
+                else -> throw MangaTranslationException(
+                    R.string.manga_translation_error_hayai_invalid_logits_type,
+                    listOf(value?.javaClass?.name ?: "null"),
+                )
             }
         }
 
@@ -211,7 +232,10 @@ class OnnxHayaiRecognizer @Inject constructor(
             is IntArray -> LongArray(value.size) { value[it].toLong() }
             is FloatArray -> LongArray(value.size) { value[it].toLong() }
             is Array<*> -> longValues(value.firstOrNull())
-            else -> error("Hayai vis_valid 类型异常: ${value?.javaClass}")
+            else -> throw MangaTranslationException(
+                R.string.manga_translation_error_hayai_invalid_vis_valid_type,
+                listOf(value?.javaClass?.name ?: "null"),
+            )
         }
 
         override fun close() {

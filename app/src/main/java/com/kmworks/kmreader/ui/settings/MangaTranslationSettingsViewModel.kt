@@ -1,9 +1,12 @@
 package com.kmworks.kmreader.ui.settings
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
 import com.kmworks.kmreader.core.mangatranslation.data.TranslationStore
+import com.kmworks.kmreader.core.mangatranslation.localizedFailureMessage
 import com.kmworks.kmreader.core.mangatranslation.inference.BuiltInModels
 import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
@@ -19,6 +22,7 @@ import com.kmworks.kmreader.core.mangatranslation.network.TranslationProviderCli
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.network.instanceStorageKey
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +45,7 @@ class MangaTranslationSettingsViewModel @Inject constructor(
     private val sessionManager: SessionManager,
     private val providerClient: TranslationProviderClient,
     private val modelsDevDirectory: ModelsDevDirectory,
+    @ApplicationContext private val context: Context,
 ) : ViewModel() {
 
     val preferences: StateFlow<TranslationPreferences> = settings.preferences
@@ -101,7 +106,12 @@ class MangaTranslationSettingsViewModel @Inject constructor(
                 // iOS "Download & Use": a successful package becomes active for its role immediately.
                 selectModelNow(info)
             }
-            .onFailure { _modelError.value = it.message }
+            .onFailure {
+                _modelError.value = context.localizedFailureMessage(
+                    it,
+                    R.string.manga_translation_model_failed,
+                )
+            }
         modelManager.refreshStatus()
     }
 
@@ -151,11 +161,18 @@ class MangaTranslationSettingsViewModel @Inject constructor(
         runCatching { withContext(Dispatchers.IO) { providerClient.fetchModels(provider) } }
             .onSuccess { models ->
                 _availableModels.value = models
-                _fetchMessage.value = if (models.isEmpty()) "连接成功，但未返回模型" else "连接成功，已加载 ${models.size} 个模型"
+                _fetchMessage.value = if (models.isEmpty()) {
+                    context.getString(R.string.manga_translation_fetch_models_empty_success)
+                } else {
+                    context.getString(R.string.manga_translation_fetch_models_success, models.size)
+                }
             }
             .onFailure { e ->
                 _availableModels.value = emptyList()
-                _fetchMessage.value = e.message ?: "连接失败"
+                _fetchMessage.value = context.localizedFailureMessage(
+                    e,
+                    R.string.manga_translation_fetch_models_failed,
+                )
             }
         _fetchingModels.value = false
     }
@@ -203,9 +220,13 @@ class MangaTranslationSettingsViewModel @Inject constructor(
                 )
             }
         }.onSuccess { blocks ->
-            _testMessage.value = blocks.joinToString(" / ") { it.text }.ifEmpty { "翻译成功，但返回为空" }
+            _testMessage.value = blocks.joinToString(" / ") { it.text }
+                .ifEmpty { context.getString(R.string.manga_translation_test_empty_success) }
         }.onFailure { e ->
-            _testMessage.value = e.message ?: "测试失败"
+            _testMessage.value = context.localizedFailureMessage(
+                e,
+                R.string.manga_translation_test_failed,
+            )
         }
         _testing.value = false
     }

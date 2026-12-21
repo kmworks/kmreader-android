@@ -1,5 +1,7 @@
 package com.kmworks.kmreader.core.mangatranslation.network
 
+import androidx.annotation.StringRes
+import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.mangatranslation.model.TranslatedBlock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -14,7 +16,7 @@ private data class EnvelopeItem(val id: kotlinx.serialization.json.JsonPrimitive
 /** Result of parsing a provider response, including why it failed (for UI diagnostics). */
 sealed interface ParseResult {
     data class Success(val blocks: List<TranslatedBlock>) : ParseResult
-    data class Failure(val reason: String) : ParseResult
+    data class Failure(@StringRes val reasonRes: Int) : ParseResult
 }
 
 /**
@@ -33,13 +35,17 @@ object TranslationResponseParser {
     fun parse(content: String, expectedIds: Set<Int>): ParseResult {
         val candidate = extractJsonObject(content)
         val envelope = runCatching { json.decodeFromString<TranslationEnvelope>(candidate) }
-            .getOrElse { return ParseResult.Failure("响应不是有效的 JSON 信封") }
+            .getOrElse { return ParseResult.Failure(R.string.manga_translation_parse_invalid_envelope) }
         val items = envelope.translations
-        if (items.isEmpty()) return ParseResult.Failure("响应没有译文条目")
+        if (items.isEmpty()) return ParseResult.Failure(R.string.manga_translation_parse_no_entries)
 
         // Accept ids as either a JSON number or a numeric string (some models emit "id":"1").
-        val ids = items.map { it.id.intOrNull ?: return ParseResult.Failure("译文 id 不是数字") }
-        if (ids.size != ids.toSet().size) return ParseResult.Failure("译文 id 有重复")
+        val ids = items.map {
+            it.id.intOrNull ?: return ParseResult.Failure(R.string.manga_translation_parse_id_not_number)
+        }
+        if (ids.size != ids.toSet().size) {
+            return ParseResult.Failure(R.string.manga_translation_parse_duplicate_ids)
+        }
         if (ids.toSet() == expectedIds) {
             return ParseResult.Success(items.map { TranslatedBlock(it.id.intOrNull!!, it.text) })
         }
@@ -52,7 +58,7 @@ object TranslationResponseParser {
                 TranslatedBlock(expectedSorted[index], item.text)
             })
         }
-        return ParseResult.Failure("译文 id 与原文不匹配")
+        return ParseResult.Failure(R.string.manga_translation_parse_id_mismatch)
     }
 
     /** Take the substring from the first `{` to its matching `}`, ignoring braces inside strings. */

@@ -6,6 +6,9 @@ import androidx.core.graphics.scale
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
+import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.mangatranslation.MangaTranslationException
+import com.kmworks.kmreader.core.mangatranslation.asLocalizedArgument
 import com.kmworks.kmreader.core.mangatranslation.model.DetectedRegion
 import com.kmworks.kmreader.core.mangatranslation.model.TextOrientation
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -37,19 +40,30 @@ class OnnxKemolateRecognizer @Inject constructor(
         session?.let { return it }
         val info = BuiltInModels.kemolateRecognizer
         fun fileOf(name: String) = modelManager.verifiedFileNamed(info, name)
-            ?: throw IllegalStateException("Kemolate 模型文件缺失或未下载: $name")
+            ?: throw MangaTranslationException(
+                R.string.manga_translation_error_ocr_file_missing,
+                listOf(name),
+            )
         val encoderPath = fileOf("encoder_model_quantized.onnx").absolutePath
         val decoderPath = fileOf("decoder_model_quantized.onnx").absolutePath
         // tokenizer.json model.vocab is {token: id}; invert to id -> token for decoding.
         val vocab = parseTokenizerVocab(fileOf("tokenizer.json").readText(Charsets.UTF_8))
-        require(vocab.isNotEmpty()) { "Kemolate tokenizer.json 为空或格式错误" }
+        if (vocab.isEmpty()) {
+            throw MangaTranslationException(R.string.manga_translation_error_tokenizer_invalid)
+        }
         session = Session(encoderPath, decoderPath, vocab)
         return session!!
     }
 
     override fun recognize(crop: Bitmap, orientation: TextOrientation): String = runCatching {
         runBlocking { mutex.withLock { ensureSession().recognize(crop) } }
-    }.getOrElse { e -> throw IllegalStateException("Kemolate OCR 识别失败: ${e.message}", e) }
+    }.getOrElse { e ->
+        throw MangaTranslationException(
+            R.string.manga_translation_error_ocr_failed,
+            listOf(e.asLocalizedArgument()),
+            e,
+        )
+    }
 
     override fun close() {
         runBlocking { mutex.withLock { session?.close(); session = null } }
@@ -88,7 +102,9 @@ class OnnxKemolateRecognizer @Inject constructor(
                 encoder.run(mapOf("pixel_values" to pv)).use { result ->
                     // last_hidden_state [1,197,768] (nested array); flatten for encoder_hidden_states.
                     val t = result.get("last_hidden_state").orElse(null) as? OnnxTensor
-                        ?: throw IllegalStateException("Kemolate encoder 缺少 last_hidden_state")
+                        ?: throw MangaTranslationException(
+                            R.string.manga_translation_error_kemolate_encoder_output,
+                        )
                     flatten3d(t.value)
                 }
             }
@@ -107,7 +123,9 @@ class OnnxKemolateRecognizer @Inject constructor(
                         decoder.run(mapOf("input_ids" to idsT, "encoder_hidden_states" to hiddenT)).use { result ->
                             // logits [1, count, 11331]: argmax at the last real position.
                             val t = result.get("logits").orElse(null) as? OnnxTensor
-                                ?: throw IllegalStateException("Kemolate decoder 缺少 logits")
+                                ?: throw MangaTranslationException(
+                                    R.string.manga_translation_error_kemolate_decoder_output,
+                                )
                             argmaxLast(t.value, count)
                         }
                     }
