@@ -42,6 +42,8 @@ data class ModelThinkingCapability(
 @Serializable
 data class TranslationPreferences(
     val enabled: Boolean = false,
+    /** Default true preserves the pre-split enabled/auto behavior for existing installs. */
+    val autoTranslate: Boolean = true,
     val providerId: String? = null,
     val detectorModelId: String? = null,
     val recognizerModelId: String? = null,

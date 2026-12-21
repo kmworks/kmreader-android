@@ -7,6 +7,8 @@
 
     <string name="manga_translation_enable_title">Enable Manga Translation</string>
     <string name="manga_translation_enable_subtitle">Show the translation control in the comic reader</string>
+    <string name="manga_translation_auto_title">Automatic Translation</string>
+    <string name="manga_translation_auto_subtitle">Translate visible pages and prefetch the next page while reading</string>
 
     <string name="manga_translation_section_service">Translation Service</string>
     <string name="manga_translation_service_footer">Only the recognized text is sent to the configured endpoint. Page images never leave the device.</string>

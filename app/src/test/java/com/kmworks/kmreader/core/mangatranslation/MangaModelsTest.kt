@@ -2,11 +2,14 @@ package com.kmworks.kmreader.core.mangatranslation
 
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslationKey
 import com.kmworks.kmreader.core.mangatranslation.model.RegionLabel
+import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
 import com.kmworks.kmreader.core.mangatranslation.model.modelSignature
 import com.kmworks.kmreader.core.mangatranslation.model.providerSignature
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** JVM unit tests for the cache-identity contract — no Android/Room needed. */
@@ -133,6 +136,14 @@ class MangaModelsTest {
                 baseUrl = " https://api.example.com/v1/ ", customPrompt = "  Keep honorifics  ",
             ),
         )
+    }
+
+    @Test
+    fun `legacy preferences preserve automatic translation behavior`() {
+        val decoded = Json.Default.decodeFromString<TranslationPreferences>(
+            """{"enabled":true,"sourceLanguage":"ja","targetLanguage":"zh-CN"}""",
+        )
+        assertTrue(decoded.autoTranslate)
     }
 
     @Test

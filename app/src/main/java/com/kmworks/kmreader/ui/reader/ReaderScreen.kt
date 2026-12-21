@@ -1755,12 +1755,13 @@ fun ReaderScreen(
     // Manga translation: provide the reader-scoped flows to every page cell; null when the feature is
     // off so no overlay composes and no inference is ever triggered.
     val translationEnabled by viewModel.translationEnabled.collectAsStateWithLifecycle()
+    val autoTranslationEnabled by viewModel.autoTranslationEnabled.collectAsStateWithLifecycle()
     val translationConfiguration by viewModel.translationConfiguration.collectAsStateWithLifecycle()
     // Auto-translate on page turn (iOS syncMangaTranslationPage): current page + a one-page prefetch,
     // so reading forward needs no per-page manual tap. Gated on initialization to avoid a spurious
     // run before the restored page settles.
-    LaunchedEffect(page, translationEnabled, translationConfiguration, pageInitialized) {
-        if (translationEnabled && pageInitialized) {
+    LaunchedEffect(page, autoTranslationEnabled, translationConfiguration, pageInitialized) {
+        if (autoTranslationEnabled && pageInitialized) {
             // Translate the whole visible range (both pages of a dual spread), then prefetch the next.
             val visiblePages = items.firstOrNull { page in it.pages }?.pages ?: listOf(page)
             viewModel.syncTranslation(visiblePages)

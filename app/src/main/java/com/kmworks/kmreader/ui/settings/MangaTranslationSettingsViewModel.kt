@@ -69,6 +69,8 @@ class MangaTranslationSettingsViewModel @Inject constructor(
 
     fun setEnabled(enabled: Boolean) = launch { settings.setEnabled(enabled) }
 
+    fun setAutoTranslate(enabled: Boolean) = launch { settings.setAutoTranslate(enabled) }
+
     fun setProvider(id: String?) = launch { settings.setProvider(id) }
 
     fun setLanguages(source: String, target: String) = launch { settings.setLanguages(source, target) }

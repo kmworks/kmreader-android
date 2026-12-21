@@ -183,6 +183,13 @@ class ReaderViewModel @Inject constructor(
     ) { global, override -> override ?: global }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /** Manual page translation follows translationEnabled; automatic scheduling has its own gate. */
+    val autoTranslationEnabled: StateFlow<Boolean> = combine(
+        translationEnabled,
+        translationSettings.preferences.map { it.autoTranslate },
+    ) { enabled, automatic -> enabled && automatic }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     /** Restarts visible-page scheduling when any translation-affecting setting or metadata changes. */
     val translationConfiguration: StateFlow<ReaderTranslationConfiguration> = combine(
         translationSettings.preferences,
@@ -891,7 +898,7 @@ class ReaderViewModel @Inject constructor(
      * spread's first page is not skipped), then prefetch the page after the visible range.
      */
     fun syncTranslation(visiblePages: List<Int>) {
-        if (!translationEnabled.value) return
+        if (!autoTranslationEnabled.value) return
         viewModelScope.launch {
             // Same source/target language (incl. variants) means nothing to translate; skip detection/OCR.
             if (languagesMatch()) return@launch

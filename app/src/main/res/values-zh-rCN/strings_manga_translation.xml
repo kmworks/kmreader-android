@@ -7,6 +7,8 @@
 
     <string name="manga_translation_enable_title">启用漫画翻译</string>
     <string name="manga_translation_enable_subtitle">在漫画阅读器中显示翻译控件</string>
+    <string name="manga_translation_auto_title">自动翻译</string>
+    <string name="manga_translation_auto_subtitle">阅读时翻译可见页面并预取下一页</string>
 
     <string name="manga_translation_section_service">翻译服务</string>
     <string name="manga_translation_service_footer">仅将识别出的文字发送到配置的服务端点，页面图像不会离开设备。</string>

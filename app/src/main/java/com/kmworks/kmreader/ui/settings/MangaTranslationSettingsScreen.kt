@@ -115,6 +115,14 @@ fun MangaTranslationSettingsContent(
                         checked = prefs.enabled,
                         onCheckedChange = viewModel::setEnabled,
                     )
+                    SettingsRowDivider()
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.manga_translation_auto_title),
+                        subtitle = stringResource(R.string.manga_translation_auto_subtitle),
+                        checked = prefs.autoTranslate,
+                        onCheckedChange = viewModel::setAutoTranslate,
+                        enabled = prefs.enabled,
+                    )
                 }
             }
 
