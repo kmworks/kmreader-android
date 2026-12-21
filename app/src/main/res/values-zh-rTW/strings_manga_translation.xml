@@ -22,6 +22,8 @@
     <string name="manga_translation_provider_name_hint">例如 OpenAI</string>
     <string name="manga_translation_provider_base_url_hint">https://api.openai.com/v1</string>
     <string name="manga_translation_provider_model_hint">例如 gpt-4o-mini</string>
+    <string name="manga_translation_provider_prompt_override">附加指令（可選）</string>
+    <string name="manga_translation_provider_prompt_override_hint">例如：保留敬稱，並保持角色名稱譯法一致</string>
     <string name="manga_translation_save">儲存</string>
     <string name="manga_translation_cancel">取消</string>
     <string name="manga_translation_selected">已選</string>
@@ -74,6 +76,8 @@
     <!-- Failures and status messages surfaced to the user -->
     <string name="manga_translation_error_unknown">未知錯誤</string>
     <string name="manga_translation_error_translate_failed">翻譯失敗</string>
+    <string name="manga_translation_error_stale">翻譯結果已被較新的請求取代</string>
+    <string name="manga_translation_error_config_changed">翻譯設定已變更，請重試</string>
     <string name="manga_translation_error_page_image_unavailable">頁面影像無法使用</string>
     <string name="manga_translation_error_page_image_decode">無法解碼頁面影像</string>
     <string name="manga_translation_error_recognizer_not_downloaded">辨識模型尚未下載</string>

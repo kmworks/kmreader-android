@@ -1,66 +1,68 @@
 package com.kmworks.kmreader.core.mangatranslation.inference
 
 import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.mangatranslation.ModelDownloadException
+import com.kmworks.kmreader.core.mangatranslation.data.TranslationSettingsStore
+import com.kmworks.kmreader.core.mangatranslation.localizedFailureMessage
 import com.kmworks.kmreader.core.mangatranslation.model.MangaModelInfo
 import com.kmworks.kmreader.core.mangatranslation.model.ModelFile
 import com.kmworks.kmreader.core.mangatranslation.model.ModelStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
-import java.io.IOException
-import java.util.concurrent.TimeUnit
-import javax.inject.Inject
-import javax.inject.Singleton
 
-/**
- * Downloads, verifies and locates local OCR models.
- *
- * Mirrors iOS `MangaModelManager` + `MangaModelDownloader`: files live under noBackupFilesDir (rebuildable
- * derived data, excluded from backup), each is verified by sha256 + size before it is marked ready,
- * and a failed/partial download is written to a `.tmp` file that is discarded on the next attempt.
- */
+/** Verified, rebuildable model storage with process-death-safe WorkManager downloads. */
 @Singleton
 class ModelManager @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val settings: TranslationSettingsStore,
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
+    private val workManager get() = WorkManager.getInstance(context)
+    private val downloadMutex = Mutex()
+    private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
 
     private val _status = MutableStateFlow<Map<String, ModelStatus>>(emptyMap())
     val status: StateFlow<Map<String, ModelStatus>> = _status.asStateFlow()
-
     private val _progress = MutableStateFlow<Map<String, Float>>(emptyMap())
     val progress: StateFlow<Map<String, Float>> = _progress.asStateFlow()
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
 
     private val root: File
         get() = File(context.noBackupFilesDir, "manga-models").apply { mkdirs() }
 
-    /** Directory holding the model's files, or null when not downloaded. */
     fun modelDir(info: MangaModelInfo): File = File(root, info.id)
+    private fun downloadMarker(info: MangaModelInfo): File = File(modelDir(info), ".download")
 
-    /**
-     * Returns the model file if present with the exact expected size.
-     *
-     * The full sha256 is verified once at download time ([download]); re-hashing a ~170 MB file on
-     * every status refresh would blow the heap, so subsequent checks use the (equally tamper-evident
-     * for our purposes) exact byte length. A corrupted same-size file is vanishingly unlikely and would
-     * fail at session creation anyway, where we surface an error rather than crash.
-     */
+    /** Normal runtime checks use exact size; download/retry performs the full streaming SHA-256. */
     fun verifiedFile(info: MangaModelInfo, file: ModelFile): File? {
         val target = File(modelDir(info), file.fileName)
-        // Not downloaded is a normal state, not a warning. Only an existing file with the wrong size
-        // indicates a partial/corrupt installation worth surfacing in the field log.
         if (!target.exists()) return null
         if (target.length() != file.bytes) {
             AppLog.w(
@@ -73,41 +75,74 @@ class ModelManager @Inject constructor(
         return target
     }
 
-    fun isReady(info: MangaModelInfo): Boolean = info.files.all { verifiedFile(info, it) != null }
-
-    /**
-     * Locate a verified file of [info] by name, keeping the declared size/sha256 from the catalog.
-     * Used by runtimes that need concrete file paths (LiteRT / ORT) without inventing placeholder
-     * [ModelFile] values.
-     */
     fun verifiedFileNamed(info: MangaModelInfo, fileName: String): File? {
         val declared = info.files.firstOrNull { it.fileName == fileName } ?: return null
         return verifiedFile(info, declared)
     }
 
-    /** Refresh the Ready/NotDownloaded status of every built-in model (fast: exact-size check). */
+    fun isReady(info: MangaModelInfo): Boolean = info.files.all { verifiedFile(info, it) != null }
+
+    /** The marker preserves Downloading across process death while WorkManager owns the retry. */
     fun refreshStatus() {
+        val previous = _status.value
         _status.value = BuiltInModels.all.associate { info ->
-            info.id to if (isReady(info)) ModelStatus.Ready else ModelStatus.NotDownloaded
+            info.id to when {
+                isReady(info) -> ModelStatus.Ready
+                downloadMarker(info).exists() || previous[info.id] == ModelStatus.Downloading ->
+                    ModelStatus.Downloading
+                previous[info.id] == ModelStatus.Failed -> ModelStatus.Failed
+                else -> ModelStatus.NotDownloaded
+            }
         }
     }
 
-    /**
-     * Download and verify every file of [info]. Safe to re-call: verified files are skipped.
-     * Returns the directory on success; throws [IOException] with a readable reason on failure.
-     */
-    suspend fun download(info: MangaModelInfo): File = withContext(Dispatchers.IO) {
-        _status.value = _status.value + (info.id to ModelStatus.Downloading)
-        val dir = modelDir(info).apply { mkdirs() }
-        try {
+    /** Enqueue one unique job per package; KEEP deduplicates repeated taps and process restarts. */
+    fun enqueueDownload(info: MangaModelInfo) {
+        cancelledIds.remove(info.id)
+        clearError()
+        if (isReady(info)) {
+            _status.value += info.id to ModelStatus.Ready
+            return
+        }
+        downloadMarker(info).apply { parentFile?.mkdirs() }.createNewFile()
+        _status.value += info.id to ModelStatus.Downloading
+        _progress.value += info.id to 0f
+        val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
+            .setInputData(workDataOf(ModelDownloadWorker.KEY_MODEL_ID to info.id))
+            .setConstraints(
+                Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+            )
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .build()
+        workManager.enqueueUniqueWork(
+            ModelDownloadWorker.workName(info.id),
+            ExistingWorkPolicy.KEEP,
+            request,
+        )
+    }
+
+    /** Called by the worker. Existing files are hash-verified once, then skipped on later retries. */
+    suspend fun download(info: MangaModelInfo): File = downloadMutex.withLock {
+        withContext(Dispatchers.IO) {
+            checkNotCancelled(info)
+            val directory = modelDir(info).apply { mkdirs() }
+            downloadMarker(info).createNewFile()
+            _status.value += info.id to ModelStatus.Downloading
+            _progress.value += info.id to 0f
+            val totalBytes = info.files.sumOf { it.bytes }.coerceAtLeast(1L)
+            var completedBytes = 0L
+
+            checkNotCancelled(info)
             info.files.forEach { file ->
-                val target = File(dir, file.fileName)
-                val existing = if (target.exists()) target.readBytes() else null
-                if (existing != null && ModelIntegrity.verify(existing, file.sha256, file.bytes) == null) {
-                    return@forEach // already downloaded and valid
+                val target = File(directory, file.fileName)
+                if (target.isFile && ModelIntegrity.verify(target, file.sha256, file.bytes) == null) {
+                    completedBytes += file.bytes
+                    updateProgress(info.id, completedBytes, totalBytes)
+                    return@forEach
                 }
 
-                val tmp = File(dir, "${file.fileName}.tmp")
+                val temporary = File(directory, "${file.fileName}.tmp")
+                if (temporary.exists()) temporary.delete()
                 val request = Request.Builder().url(file.url).build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
@@ -117,33 +152,33 @@ class ModelManager @Inject constructor(
                         )
                     }
                     val body = response.body
-                    val total = body.contentLength()
-                    val buffer = ByteArray(64 * 1024)
-                    val output = tmp.outputStream()
                     var downloaded = 0L
                     body.byteStream().use { input ->
-                        output.use { out ->
+                        temporary.outputStream().buffered().use { output ->
+                            val buffer = ByteArray(64 * 1024)
                             while (true) {
                                 val read = input.read(buffer)
                                 if (read < 0) break
-                                out.write(buffer, 0, read)
+                                output.write(buffer, 0, read)
                                 downloaded += read
-                                if (total > 0) {
-                                    _progress.value = _progress.value + (file.fileName to (downloaded.toFloat() / total))
-                                }
+                                updateProgress(info.id, completedBytes + downloaded, totalBytes)
                             }
                         }
                     }
                 }
-                val bytes = tmp.readBytes()
-                val error = ModelIntegrity.verify(bytes, file.sha256, file.bytes)
-                if (error != null) {
-                    AppLog.e(APP_TAG, "integrity failed for ${file.fileName}: $error (downloaded=${bytes.size})")
-                    tmp.delete()
-                    throw when (error) {
+                checkNotCancelled(info)
+                val integrityError = ModelIntegrity.verify(temporary, file.sha256, file.bytes)
+                if (integrityError != null) {
+                    val actualBytes = temporary.length()
+                    AppLog.e(
+                        APP_TAG,
+                        "integrity failed for ${file.fileName}: $integrityError ($actualBytes bytes)",
+                    )
+                    temporary.delete()
+                    throw when (integrityError) {
                         ModelIntegrityError.SIZE_MISMATCH -> ModelDownloadException(
                             R.string.manga_translation_error_model_size_mismatch,
-                            listOf(file.fileName, file.bytes, bytes.size.toLong()),
+                            listOf(file.fileName, file.bytes, actualBytes),
                         )
                         ModelIntegrityError.CHECKSUM_MISMATCH -> ModelDownloadException(
                             R.string.manga_translation_error_model_checksum_mismatch,
@@ -151,33 +186,79 @@ class ModelManager @Inject constructor(
                         )
                     }
                 }
-                // renameTo onto an existing file fails on some devices/filesystems; remove the stale
-                // target first so a re-download after a previous attempt always lands.
                 if (target.exists() && !target.delete()) {
-                    AppLog.w(APP_TAG, "could not delete stale target before rename: ${target.absolutePath}")
-                }
-                if (!tmp.renameTo(target)) {
-                    AppLog.e(APP_TAG, "renameTo failed: ${tmp.absolutePath} -> ${target.absolutePath}")
-                    tmp.delete()
                     throw ModelDownloadException(
                         R.string.manga_translation_error_write_model_file,
                         listOf(file.fileName),
                     )
                 }
-                AppLog.i(APP_TAG, "downloaded ${info.id}/${file.fileName} (${bytes.size} bytes)")
+                if (!temporary.renameTo(target)) {
+                    temporary.delete()
+                    throw ModelDownloadException(
+                        R.string.manga_translation_error_write_model_file,
+                        listOf(file.fileName),
+                    )
+                }
+                AppLog.i(APP_TAG, "downloaded ${info.id}/${file.fileName} (${target.length()} bytes)")
+                completedBytes += file.bytes
+                updateProgress(info.id, completedBytes, totalBytes)
             }
+            checkNotCancelled(info)
+            downloadMarker(info).delete()
+            _status.value += info.id to ModelStatus.Ready
+            _progress.value += info.id to 1f
+            clearError()
             AppLog.i(APP_TAG, "model ready: ${info.id}")
-            _status.value = _status.value + (info.id to ModelStatus.Ready)
-            dir
-        } catch (e: IOException) {
-            _status.value = _status.value + (info.id to ModelStatus.Failed)
-            throw e
+            // Preserve the existing Download & Use behavior even when the UI process was recreated.
+            runCatching { selectDownloaded(info) }.onFailure {
+                AppLog.w(APP_TAG, "downloaded model could not be auto-selected: ${it.message}")
+            }
+            directory
         }
     }
 
+    fun markRetry(info: MangaModelInfo) {
+        _status.value += info.id to ModelStatus.Downloading
+        clearError()
+    }
+
+    fun markFailed(info: MangaModelInfo, error: Throwable) {
+        downloadMarker(info).delete()
+        _status.value += info.id to ModelStatus.Failed
+        _error.value = context.localizedFailureMessage(error, R.string.manga_translation_model_failed)
+    }
+
+    fun clearError() {
+        _error.value = null
+    }
+
     fun delete(info: MangaModelInfo) {
+        cancelledIds += info.id
+        workManager.cancelUniqueWork(ModelDownloadWorker.workName(info.id))
         modelDir(info).deleteRecursively()
-        _status.value = _status.value + (info.id to ModelStatus.NotDownloaded)
+        _status.value += info.id to ModelStatus.NotDownloaded
+        _progress.value -= info.id
+        clearError()
+    }
+
+    private suspend fun selectDownloaded(info: MangaModelInfo) {
+        val current = settings.currentPreferences()
+        if (info.role == "detector") {
+            settings.setModels(info.id, current.recognizerModelId)
+        } else {
+            settings.setModels(current.detectorModelId, info.id)
+        }
+    }
+
+    private fun updateProgress(modelId: String, completedBytes: Long, totalBytes: Long) {
+        _progress.value += modelId to (completedBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
+    }
+
+    private fun checkNotCancelled(info: MangaModelInfo) {
+        if (info.id in cancelledIds) {
+            modelDir(info).deleteRecursively()
+            throw CancellationException("Model download cancelled")
+        }
     }
 
     companion object {

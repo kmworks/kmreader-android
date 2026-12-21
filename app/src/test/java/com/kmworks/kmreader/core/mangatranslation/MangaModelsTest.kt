@@ -62,6 +62,80 @@ class MangaModelsTest {
     }
 
     @Test
+    fun `provider signature includes every translation-affecting setting`() {
+        val base = providerSignature(
+            "openai", "gpt-4o", "ja", "zh",
+            baseUrl = "https://api.example.com/v1",
+            format = "OpenAICompatible",
+            contextSignature = "Title: A",
+            customPrompt = "Keep honorifics",
+            enableThinking = true,
+            thinkingLength = "high",
+        )
+        assertNotEquals(base, providerSignature("openai", "gpt-4o", "ja", "zh"))
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://other.example.com/v1", format = "OpenAICompatible",
+                contextSignature = "Title: A", customPrompt = "Keep honorifics",
+                enableThinking = true, thinkingLength = "high",
+            ),
+        )
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://api.example.com/v1", format = "OpenAIResponses",
+                contextSignature = "Title: A", customPrompt = "Keep honorifics",
+                enableThinking = true, thinkingLength = "high",
+            ),
+        )
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://api.example.com/v1", format = "OpenAICompatible",
+                contextSignature = "Title: B", customPrompt = "Keep honorifics",
+                enableThinking = true, thinkingLength = "high",
+            ),
+        )
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://api.example.com/v1", format = "OpenAICompatible",
+                contextSignature = "Title: A", customPrompt = "Use different names",
+                enableThinking = true, thinkingLength = "high",
+            ),
+        )
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://api.example.com/v1", format = "OpenAICompatible",
+                contextSignature = "Title: A", customPrompt = "Keep honorifics",
+                enableThinking = false, thinkingLength = "high",
+            ),
+        )
+    }
+
+    @Test
+    fun `provider signature normalizes endpoint and prompt whitespace`() {
+        val base = providerSignature(
+            "openai", "gpt-4o", "ja", "zh",
+            baseUrl = "https://api.example.com/v1", customPrompt = "Keep honorifics",
+        )
+        assertEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = " https://api.example.com/v1/ ", customPrompt = "  Keep honorifics  ",
+            ),
+        )
+    }
+
+    @Test
     fun `region label maps raw detector ids and rejects unknowns`() {
         assertEquals(RegionLabel.Bubble, RegionLabel.fromRaw(0))
         assertEquals(RegionLabel.TextBubble, RegionLabel.fromRaw(1))

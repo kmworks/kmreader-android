@@ -80,8 +80,7 @@ class TranslationStore @Inject constructor(
         val total = dao.count()
         if (total <= MAX_PAGES) return
         val overflow = total - MAX_PAGES
-        val cutoff = System.currentTimeMillis() - MAX_AGE_MS
-        val victims = dao.staleKeys(cutoff).take(overflow)
+        val victims = dao.oldestKeys(overflow)
         if (victims.isEmpty()) return
         dao.deleteMany(victims)
         dao.deleteAccessMany(victims)
@@ -89,6 +88,5 @@ class TranslationStore @Inject constructor(
 
     companion object {
         private const val MAX_PAGES = 240
-        private const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
     }
 }

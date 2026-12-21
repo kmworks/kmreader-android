@@ -2,6 +2,8 @@ package com.kmworks.kmreader.ui.reader
 
 import android.content.Context
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.api.model.BookDto
+import com.kmworks.kmreader.core.api.model.SeriesDto
 import com.kmworks.kmreader.core.data.ContentChangeBus
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.lifecycle.ViewModel
@@ -28,6 +30,9 @@ import com.kmworks.kmreader.core.mangatranslation.inference.MangaModelLibrary
 import com.kmworks.kmreader.core.mangatranslation.inference.ModelManager
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslationKey
 import com.kmworks.kmreader.core.mangatranslation.model.MangaTranslationLanguage
+import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
+import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
+import com.kmworks.kmreader.core.mangatranslation.model.cacheSignature
 import com.kmworks.kmreader.core.mangatranslation.model.modelSignature
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
@@ -63,6 +68,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -73,6 +79,14 @@ import kotlinx.coroutines.sync.withPermit
 
 /** Three-state page list (no fake-data fallback; failures go to the error state with retry). */
 enum class ReaderPagesStatus { Loading, Ready, Error }
+
+data class ReaderTranslationConfiguration(
+    val preferences: TranslationPreferences = TranslationPreferences(),
+    /** Credentials are blanked: key rotation alone must not force retranslation of identical output config. */
+    val providers: List<TranslationProvider> = emptyList(),
+    val seriesLanguage: String? = null,
+    val metadataLines: List<String> = emptyList(),
+)
 
 data class ReaderUiState(
     val status: ReaderPagesStatus = ReaderPagesStatus.Loading,
@@ -98,6 +112,8 @@ data class ReaderUiState(
     val seriesDirection: String? = null,
     /** Series' own language metadata, preferred as the OCR/translation source language (iOS parity). */
     val seriesLanguage: String? = null,
+    /** Bounded title/author/genre context, sent only when includeMetadata is enabled. */
+    val translationMetadataLines: List<String> = emptyList(),
     /** Series unread count (`SeriesDto.booksUnreadCount`) for the end-page "N unread left" line. */
     val unreadCount: Int? = null,
     /** The read list this session continues in (null when it reads in series order). */
@@ -166,6 +182,24 @@ class ReaderViewModel @Inject constructor(
         _translationOverride,
     ) { global, override -> override ?: global }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    /** Restarts visible-page scheduling when any translation-affecting setting or metadata changes. */
+    val translationConfiguration: StateFlow<ReaderTranslationConfiguration> = combine(
+        translationSettings.preferences,
+        translationSettings.providers,
+        _uiState.map { it.seriesLanguage to it.translationMetadataLines }.distinctUntilChanged(),
+    ) { preferences, providers, seriesContext ->
+        ReaderTranslationConfiguration(
+            preferences = preferences,
+            providers = providers.map { it.copy(apiKey = "") },
+            seriesLanguage = seriesContext.first,
+            metadataLines = seriesContext.second,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        ReaderTranslationConfiguration(),
+    )
 
     /** Per-page translation state, keyed by server page number. */
     private val _translations = MutableStateFlow<Map<Int, TranslationState>>(emptyMap())
@@ -497,6 +531,7 @@ class ReaderViewModel @Inject constructor(
                             !resolved.completed,
                         seriesDirection = seriesDirection,
                         seriesLanguage = series?.metadata?.language,
+                        translationMetadataLines = mangaTranslationMetadataLines(series, detail),
                         unreadCount = unreadCount,
                     )
                 }
@@ -572,6 +607,8 @@ class ReaderViewModel @Inject constructor(
                 else state.copy(
                     seriesDirection = series?.metadata?.readingDirection ?: state.seriesDirection,
                     seriesLanguage = series?.metadata?.language ?: state.seriesLanguage,
+                    translationMetadataLines = mangaTranslationMetadataLines(series, detail)
+                        .ifEmpty { state.translationMetadataLines },
                     unreadCount = series?.booksUnreadCount ?: state.unreadCount,
                 )
             }
@@ -756,12 +793,20 @@ class ReaderViewModel @Inject constructor(
         _uiState.value.bookDtoId?.let { readerRepository.pageUrl(it, pageNumber) }
 
     /** Build the cache key for a page: instance + book + page + model/provider signatures. */
-    private suspend fun translationKey(pageNumber: Int): PageTranslationKey? {
+    private suspend fun translationKey(
+        pageNumber: Int,
+        metadataLines: List<String>? = null,
+    ): PageTranslationKey? {
         val dtoId = _uiState.value.bookDtoId ?: return null
         val instanceKey = sessionManager.activeSession.value.instanceStorageKey()
         val (source, target) = resolvedLanguages()
         val provider = translationSettings.currentProvider()
         val prefs = translationSettings.currentPreferences()
+        val contextLines = metadataLines ?: if (prefs.includeMetadata) {
+            _uiState.value.translationMetadataLines
+        } else {
+            emptyList()
+        }
         val detector = MangaModelLibrary.selectedModel(prefs.detectorModelId, "detector", mangaModelManager::isReady)
         val recognizer = MangaModelLibrary.selectedModel(
             prefs.recognizerModelId, "recognizer", mangaModelManager::isReady,
@@ -778,12 +823,7 @@ class ReaderViewModel @Inject constructor(
             ),
             // Sign with the RESOLVED languages (series metadata included) so a series whose language
             // differs from the global default gets its own cache entries, not the default's.
-            providerSignature = com.kmworks.kmreader.core.mangatranslation.model.providerSignature(
-                providerId = provider?.id ?: "none",
-                model = provider?.model ?: "none",
-                sourceLanguage = source,
-                targetLanguage = target,
-            ),
+            providerSignature = provider.cacheSignature(source, target, contextLines),
         )
     }
 
@@ -808,7 +848,16 @@ class ReaderViewModel @Inject constructor(
         }
         val existing = _translations.value[pageNumber]
         if (existing is TranslationState.Ready) {
-            _translationVisible.update { it + pageNumber }
+            viewModelScope.launch {
+                val key = translationKey(pageNumber)
+                if (key != null && existing.translation.modelSignature == key.modelSignature &&
+                    existing.translation.providerSignature == key.providerSignature
+                ) {
+                    _translationVisible.update { it + pageNumber }
+                } else {
+                    translatePage(pageNumber)
+                }
+            }
             return
         }
         translatePage(pageNumber)
@@ -818,7 +867,8 @@ class ReaderViewModel @Inject constructor(
      * Auto-translate on a page turn (mirrors iOS `syncMangaTranslationPage` + `desiredQueueKeys`):
      * the current page plus a one-page prefetch, skipping anything already translated or in flight.
      * Called by the reader when the visible page changes, so reading forward never needs a manual tap
-     * per page. Only the page being viewed reports errors; prefetch stays silent.
+     * per page. Only the page being viewed reports errors; prefetch stays silent. Automatic failures
+     * stay failed until a manual retry so page changes cannot repeat paid requests indefinitely.
      */
     /**
      * Resolve source/target languages with series metadata priority (iOS resolvedLanguages): the series'
@@ -852,13 +902,21 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    private fun maybeAutoTranslate(pageNumber: Int) {
+    private suspend fun maybeAutoTranslate(pageNumber: Int) {
         if (pageNumber < 1 || pageImageUrl(pageNumber) == null) return
-        // Skip pages already translated or currently translating; retry only idle/failed pages.
-        when (_translations.value[pageNumber]) {
-            is TranslationState.Ready, is TranslationState.Loading -> return
-            else -> translatePage(pageNumber)
+        val expectedKey = translationKey(pageNumber) ?: return
+        // Ready is reusable only for the current model/provider/prompt context. Loading is left alone;
+        // Error requires a manual retry. translatePage() rechecks its key before publishing.
+        when (val state = _translations.value[pageNumber]) {
+            is TranslationState.Ready -> {
+                if (state.translation.modelSignature == expectedKey.modelSignature &&
+                    state.translation.providerSignature == expectedKey.providerSignature
+                ) return
+            }
+            is TranslationState.Loading, is TranslationState.Error -> return
+            else -> Unit
         }
+        translatePage(pageNumber)
     }
 
     /** Force a fresh translation of a page: drop its cached result first so ensure() re-runs the pipeline. */
@@ -879,7 +937,12 @@ class ReaderViewModel @Inject constructor(
         }
         translationJobs[pageNumber]?.cancel()
         translationJobs[pageNumber] = viewModelScope.launch {
-            val key = translationKey(pageNumber)
+            val metadataLines = if (translationSettings.currentPreferences().includeMetadata) {
+                _uiState.value.translationMetadataLines
+            } else {
+                emptyList()
+            }
+            val key = translationKey(pageNumber, metadataLines)
             if (key == null) {
                 AppLog.w("MTReader", "translatePage($pageNumber): no cache key, aborting")
                 return@launch
@@ -898,10 +961,18 @@ class ReaderViewModel @Inject constructor(
                 return@launch
             }
             val (source, target) = resolvedLanguages()
-            val state = mangaTranslationService.ensure(key, source, target) {
+            val state = mangaTranslationService.ensure(key, source, target, metadataLines) {
                 loadPageBitmap(url) ?: error(
                     appContext.getString(R.string.manga_translation_error_page_image_decode),
                 )
+            }
+            val latestKey = translationKey(pageNumber)
+            if (latestKey?.cacheKey() != key.cacheKey()) {
+                // Settings changed while detect/OCR/the paid request was running. Discard this UI
+                // state and restart under the new identity; the old cache row remains namespaced.
+                _translations.update { it - pageNumber }
+                translatePage(pageNumber)
+                return@launch
             }
             _translations.update { it + (pageNumber to state) }
             if (state is TranslationState.Ready) {
@@ -913,7 +984,7 @@ class ReaderViewModel @Inject constructor(
                 }
             }
         }.also { job ->
-            job.invokeOnCompletion { translationJobs.remove(pageNumber) }
+            job.invokeOnCompletion { translationJobs.remove(pageNumber, job) }
         }
     }
 
@@ -1303,6 +1374,23 @@ class ReaderViewModel @Inject constructor(
          * the visible page's own derivation (which never takes a permit).
          */
         const val PROBE_CONCURRENCY_NON_PDF = 5
+    }
+}
+
+/** Build bounded, non-instructional context for the translation prompt; no server HTML or summaries. */
+private fun mangaTranslationMetadataLines(series: SeriesDto?, book: BookDto?): List<String> {
+    fun clean(value: String): String = value.replace(Regex("\\s+"), " ").trim().take(200)
+
+    val title = series?.let { dto -> dto.metadata.title.ifBlank { dto.name } }.orEmpty()
+        .ifBlank { book?.seriesTitle.orEmpty() }
+        .ifBlank { book?.metadata?.title.orEmpty() }
+    val authors = series?.booksMetadata?.authors.orEmpty().map { it.name }
+        .ifEmpty { book?.metadata?.authors.orEmpty().map { it.name } }
+    val genres = series?.metadata?.genres.orEmpty().sorted()
+    return buildList {
+        clean(title).takeIf { it.isNotEmpty() }?.let { add("Title: $it") }
+        clean(authors.joinToString(", ")).takeIf { it.isNotEmpty() }?.let { add("Authors: $it") }
+        clean(genres.joinToString(", ")).takeIf { it.isNotEmpty() }?.let { add("Genres: $it") }
     }
 }
 

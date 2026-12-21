@@ -36,4 +36,39 @@ class BubbleOverlayGeometryTest {
         assertEquals(5f, geometry.textInsetXDp, 0.0001f)
         assertEquals(4f, geometry.textInsetYDp, 0.0001f)
     }
+
+    @Test
+    fun `fit geometry centers letterboxed image`() {
+        val rect = displayedImageRect(
+            containerWidth = 400f,
+            containerHeight = 400f,
+            imageWidth = 200f,
+            imageHeight = 100f,
+            crop = false,
+        )
+        assertEquals(0f, rect.left, 0.0001f)
+        assertEquals(100f, rect.top, 0.0001f)
+        assertEquals(400f, rect.width, 0.0001f)
+        assertEquals(200f, rect.height, 0.0001f)
+    }
+
+    @Test
+    fun `split crop geometry offsets full page toward selected half`() {
+        val left = displayedImageRect(200f, 400f, 400f, 200f, crop = true, horizontalBias = 0f)
+        val right = displayedImageRect(200f, 400f, 400f, 200f, crop = true, horizontalBias = 1f)
+        assertEquals(0f, left.left, 0.0001f)
+        assertEquals(-600f, right.left, 0.0001f)
+        assertEquals(800f, right.width, 0.0001f)
+        assertEquals(400f, right.height, 0.0001f)
+        assertEquals(0f, right.top, 0.0001f)
+    }
+
+    @Test
+    fun `invalid image geometry paints no overlay`() {
+        val rect = displayedImageRect(400f, 400f, 0f, 100f, crop = false)
+        val unspecified = displayedImageRect(400f, 400f, Float.NaN, 100f, crop = false)
+        assertEquals(0f, rect.width, 0.0001f)
+        assertEquals(0f, rect.height, 0.0001f)
+        assertEquals(0f, unspecified.width, 0.0001f)
+    }
 }

@@ -44,6 +44,7 @@ import com.kmworks.kmreader.core.mangatranslation.model.ModelThinkingCapability
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapability
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingCapabilityRegistry
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingLength
+import com.kmworks.kmreader.core.mangatranslation.network.MangaTranslationPrompt
 import com.kmworks.kmreader.core.mangatranslation.model.ThinkingProviderKey
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -254,6 +255,7 @@ private fun ModelManagementDialog(
 ) {
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val statuses by viewModel.modelStatus.collectAsStateWithLifecycle()
+    val downloadProgress by viewModel.modelProgress.collectAsStateWithLifecycle()
     val roleModels = remember(role) { MangaModelLibrary.models(role) }
     val downloaded = roleModels.filter { statuses[it.id] == ModelStatus.Ready }
     val available = roleModels.filter { statuses[it.id] != ModelStatus.Ready }
@@ -322,7 +324,10 @@ private fun ModelManagementDialog(
                             onClick = { if (status != ModelStatus.Downloading) viewModel.downloadModel(info) },
                         )
                         if (status == ModelStatus.Downloading) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            LinearProgressIndicator(
+                                progress = { downloadProgress[info.id] ?: 0f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
                 }
@@ -381,6 +386,7 @@ private fun ProviderDialog(
     var baseUrl by rememberSaveable { mutableStateOf(initial?.baseUrl ?: "") }
     var apiKey by rememberSaveable { mutableStateOf(initial?.apiKey ?: "") }
     var model by rememberSaveable { mutableStateOf(initial?.model ?: "") }
+    var promptOverride by rememberSaveable { mutableStateOf(initial?.promptOverride ?: "") }
     var format by remember { mutableStateOf(initial?.format ?: ApiFormat.OpenAICompatible) }
     // Reasoning-model thinking, configured per provider/model (support differs per model).
     var enableThinking by remember { mutableStateOf(initial?.enableThinking ?: false) }
@@ -500,6 +506,17 @@ private fun ProviderDialog(
                         }
                     }
                 }
+                OutlinedTextField(
+                    value = promptOverride,
+                    onValueChange = {
+                        promptOverride = it.take(MangaTranslationPrompt.MAX_PROMPT_OVERRIDE_LENGTH)
+                    },
+                    label = { Text(stringResource(R.string.manga_translation_provider_prompt_override)) },
+                    placeholder = { Text(stringResource(R.string.manga_translation_provider_prompt_override_hint)) },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 // Fetch models (also the connectivity test) and an explicit test button.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -516,7 +533,7 @@ private fun ProviderDialog(
                     TextButton(
                         onClick = {
                             viewModel.testTranslation(
-                                baseUrl, apiKey, format, model, enableThinking, thinkingLength,
+                                baseUrl, apiKey, format, model, promptOverride, enableThinking, thinkingLength,
                                 thinkingCapability,
                             )
                         },
@@ -584,6 +601,7 @@ private fun ProviderDialog(
                             baseUrl = baseUrl.trim(),
                             apiKey = apiKey.trim(),
                             model = model.trim(),
+                            promptOverride = MangaTranslationPrompt.normalizeCustomPrompt(promptOverride),
                             enableThinking = enableThinking,
                             thinkingLength = thinkingLength,
                             thinkingCapability = thinkingCapability,

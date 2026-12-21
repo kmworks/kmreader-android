@@ -27,3 +27,39 @@ internal fun textTightBubbleGeometry(widthDp: Float, heightDp: Float): BubbleOve
         textInsetYDp = minOf(4f, maxOf(1f, heightDp * 0.03f)),
     )
 }
+
+/** Actual image bounds inside a page cell, including letterboxing or a split-page crop offset. */
+internal data class DisplayedImageRect(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+)
+
+internal fun displayedImageRect(
+    containerWidth: Float,
+    containerHeight: Float,
+    imageWidth: Float,
+    imageHeight: Float,
+    crop: Boolean,
+    horizontalBias: Float = 0.5f,
+    verticalBias: Float = 0.5f,
+): DisplayedImageRect {
+    if (containerWidth <= 0f || containerHeight <= 0f || imageWidth <= 0f || imageHeight <= 0f ||
+        !containerWidth.isFinite() || !containerHeight.isFinite() ||
+        !imageWidth.isFinite() || !imageHeight.isFinite()
+    ) {
+        return DisplayedImageRect(0f, 0f, 0f, 0f)
+    }
+    val widthRatio = containerWidth / imageWidth
+    val heightRatio = containerHeight / imageHeight
+    val scale = if (crop) maxOf(widthRatio, heightRatio) else minOf(widthRatio, heightRatio)
+    val width = imageWidth * scale
+    val height = imageHeight * scale
+    return DisplayedImageRect(
+        left = (containerWidth - width) * horizontalBias.coerceIn(0f, 1f),
+        top = (containerHeight - height) * verticalBias.coerceIn(0f, 1f),
+        width = width,
+        height = height,
+    )
+}

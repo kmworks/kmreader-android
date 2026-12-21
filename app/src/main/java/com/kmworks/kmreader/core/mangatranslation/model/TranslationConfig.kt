@@ -2,7 +2,7 @@ package com.kmworks.kmreader.core.mangatranslation.model
 
 import kotlinx.serialization.Serializable
 
-/** Wire format of the translation provider. Mirrors the iOS BYOK provider list. */
+/** BYOK wire format. Chat Completions mirrors iOS; Responses and Gemini are Android extensions. */
 enum class ApiFormat { OpenAICompatible, OpenAIResponses, Gemini }
 
 /**
