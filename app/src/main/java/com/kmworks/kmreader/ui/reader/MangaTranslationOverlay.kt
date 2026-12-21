@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.ui.reader
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -305,6 +306,11 @@ fun MangaTranslationButton(pageNumber: Int, modifier: Modifier = Modifier) {
     val isBusy = state is TranslationState.Loading
 
     val backgroundColor = if (showingTranslation) Color.Black.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.88f)
+    val borderColor = if (showingTranslation) {
+        Color.White.copy(alpha = 0.65f)
+    } else {
+        Color.Black.copy(alpha = 0.18f)
+    }
     val iconColor = when {
         state is TranslationState.Error -> Color(0xFFD32F2F)
         showingTranslation -> Color.White
@@ -317,6 +323,7 @@ fun MangaTranslationButton(pageNumber: Int, modifier: Modifier = Modifier) {
             .size(36.dp)
             .clip(CircleShape)
             .background(backgroundColor)
+            .border(1.dp, borderColor, CircleShape)
             // Consume the down in the INITIAL pass. The reader's tap-to-turn/long-press detector runs
             // awaitFirstDown(requireUnconsumed=false) in the MAIN pass; consuming in Initial (which runs
             // first) makes down.isConsumed true for it, so the pager neither turns the page on tap nor
