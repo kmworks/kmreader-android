@@ -27,6 +27,63 @@ class UpdateReleaseTest {
     }
 
     @Test
+    fun selectsThePreferredDeviceAbiRegardlessOfAssetOrder() {
+        val info = decode(
+            releaseJson(
+                assets = listOf(
+                    APK_NAME to APK_URL,
+                    ARMV7_NAME to ARMV7_URL,
+                    ARM64_NAME to ARM64_URL,
+                ),
+            ),
+        ).toUpdateInfo(supportedAbis = listOf("arm64-v8a", "armeabi-v7a"))
+
+        assertEquals(ARM64_URL, info?.downloadUrl)
+    }
+
+    @Test
+    fun legacyLookupStillSelectsUniversalWhenSplitsAreListedFirst() {
+        val info = decode(
+            releaseJson(
+                assets = listOf(
+                    ARM64_NAME to ARM64_URL,
+                    ARMV7_NAME to ARMV7_URL,
+                    APK_NAME to APK_URL,
+                ),
+            ),
+        ).toUpdateInfo()
+
+        assertEquals(APK_URL, info?.downloadUrl)
+    }
+
+    @Test
+    fun fallsBackToTheUniversalApkWhenNoAbiMatches() {
+        val info = decode(releaseJson()).toUpdateInfo(supportedAbis = listOf("x86_64"))
+
+        assertEquals(APK_URL, info?.downloadUrl)
+    }
+
+    @Test
+    fun splitAssetsDoNotBecomeAnArbitraryFallback() {
+        val info = decode(
+            releaseJson(assets = listOf(ARMV7_NAME to ARMV7_URL, ARM64_NAME to ARM64_URL)),
+        ).toUpdateInfo(supportedAbis = listOf("x86_64"))
+
+        assertNull(info?.downloadUrl)
+        assertTrue(info?.releaseUrl.orEmpty().endsWith("/tag/v1.2.0"))
+    }
+
+    @Test
+    fun selectsTheDebugApkForTheDeviceAbi() {
+        val name = "kmreader-arm64-v8a-1.2.0-debug.apk"
+        val url = "$DOWNLOAD_BASE/$name"
+        val info = decode(releaseJson(assets = listOf(name to url)))
+            .toUpdateInfo(supportedAbis = listOf("arm64-v8a"))
+
+        assertEquals(url, info?.downloadUrl)
+    }
+
+    @Test
     fun keepsTheReleasePageWhenTheApkAssetIsMissing() {
         val info = decode(releaseJson(assets = listOf(SHA256_NAME to SHA256_URL))).toUpdateInfo()
 
@@ -97,5 +154,9 @@ $assetJson
         const val SHA256_URL = "$DOWNLOAD_BASE/kmreader-android-1.2.0.apk.sha256"
         const val APK_NAME = "kmreader-android-1.2.0.apk"
         const val APK_URL = "$DOWNLOAD_BASE/kmreader-android-1.2.0.apk"
+        const val ARM64_NAME = "kmreader-arm64-v8a-1.2.0.apk"
+        const val ARM64_URL = "$DOWNLOAD_BASE/kmreader-arm64-v8a-1.2.0.apk"
+        const val ARMV7_NAME = "kmreader-armeabi-v7a-1.2.0.apk"
+        const val ARMV7_URL = "$DOWNLOAD_BASE/kmreader-armeabi-v7a-1.2.0.apk"
     }
 }

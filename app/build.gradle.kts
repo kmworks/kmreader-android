@@ -96,6 +96,16 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            // Keep the legacy universal asset for older updaters and manual installs. New updaters
+            // prefer the device ABI, so most users download only one copy of the native runtimes.
+            isUniversalApk = true
+        }
+    }
     externalNativeBuild {
         cmake {
             path = file("src/main/cpp/CMakeLists.txt")

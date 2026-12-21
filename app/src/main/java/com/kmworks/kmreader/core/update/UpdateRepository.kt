@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.core.update
 
+import android.os.Build
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -37,7 +38,7 @@ class UpdateRepository @Inject constructor() {
                 val body = response.body.string()
                 val release = UpdateJson.decodeFromString<UpdateReleaseDto>(body)
                 check(!release.draft) { "No published release" }
-                release.toUpdateInfo() ?: error("Unreadable release tag")
+                release.toUpdateInfo(Build.SUPPORTED_ABIS.toList()) ?: error("Unreadable release tag")
             }
         }
     }

@@ -39,21 +39,24 @@ data class UpdateInfo(
     val notes: String? = null,
     /** GitHub release page; the fallback when the release has no APK asset. */
     val releaseUrl: String? = null,
-    /** Direct APK download; the release publishes `kmreader-android-<version>.apk`. */
+    /** Direct APK download for the device ABI, or the universal asset when no split matches. */
     val downloadUrl: String? = null,
     val publishedAt: String? = null,
 )
 
 /** Maps a release payload to [UpdateInfo], or null when its tag is not a readable version. */
-internal fun UpdateReleaseDto.toUpdateInfo(): UpdateInfo? {
+internal fun UpdateReleaseDto.toUpdateInfo(supportedAbis: List<String> = emptyList()): UpdateInfo? {
     val version = AppVersion.parse(tagName) ?: return null
-    val apk = assets.firstOrNull { asset ->
-        asset.name.startsWith("kmreader-android", ignoreCase = true) &&
-            asset.name.endsWith(".apk", ignoreCase = true) &&
-            asset.downloadUrl.isNotBlank()
-    }
+    val versionName = tagName.trim().removePrefix("v").removePrefix("V")
+    // SUPPORTED_ABIS is ordered by device preference. Split assets intentionally use a prefix the
+    // old updater did not match: an old install must keep selecting the universal APK, never an
+    // arbitrary ABI. Exact names also prevent checksums or another version from becoming the URL.
+    val apk = supportedAbis.asSequence()
+        .mapNotNull { abi -> assets.findApk("kmreader-$abi-$versionName") }
+        .firstOrNull()
+        ?: assets.findApk("kmreader-android-$versionName")
     return UpdateInfo(
-        version = tagName.trim().removePrefix("v").removePrefix("V"),
+        version = versionName,
         title = name?.takeIf { it.isNotBlank() },
         notes = body?.takeIf { it.isNotBlank() },
         releaseUrl = htmlUrl?.takeIf { it.isNotBlank() },
@@ -61,3 +64,10 @@ internal fun UpdateReleaseDto.toUpdateInfo(): UpdateInfo? {
         publishedAt = publishedAt,
     ).takeIf { version.segments.isNotEmpty() }
 }
+
+private fun List<UpdateReleaseDto.UpdateAssetDto>.findApk(stem: String): UpdateReleaseDto.UpdateAssetDto? =
+    firstOrNull { asset ->
+        (asset.name.equals("$stem.apk", ignoreCase = true) ||
+            asset.name.equals("$stem-debug.apk", ignoreCase = true)) &&
+            asset.downloadUrl.isNotBlank()
+    }

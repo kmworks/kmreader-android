@@ -135,8 +135,8 @@ intentionally out of scope (see [Platform differences](#platform-differences)).
 - **Update check** on the About page: the app looks up the latest [GitHub
   release](https://github.com/kmworks/kmreader-android/releases) at launch, at most once a day, and
   prompts when the tag is newer than the installed build. The switch turns the automatic check off,
-  `Check Now` queries on demand, and `Download` opens the release APK in the browser (no installer
-  integration, no storage permission).
+  `Check Now` queries on demand, and `Download` opens the release APK matching the device's ABI in
+  the browser, falling back to the universal APK (no installer integration, no storage permission).
 
 ### Tracking and metadata
 
@@ -220,15 +220,18 @@ deterministic post-generation fixes for known kotlin-generator quirks (see
 
 The version lives in [`app/build.gradle.kts`](app/build.gradle.kts). Bumping `versionName` (and
 `versionCode`) on `main` makes the [`Release`](.github/workflows/release.yml) workflow build the
-APK, add a matching `sha256` file, and publish `v<versionName>`; a run for an already published
-version does nothing.
+ABI-specific and universal APKs, add matching `sha256` files, and publish `v<versionName>`; a run for
+an already published version does nothing.
 
 Release builds are minified with R8 (`isMinifyEnabled` and `isShrinkResources`) and signed with the
 configured keystore. Once the repository secrets `KEYSTORE_BASE64` (base64 of the keystore),
 `KEYSTORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` are set, the workflow publishes
-`kmreader-android-<version>.apk`. Without them it falls back to a debug-signed
-`kmreader-android-<version>-debug.apk`, so the channel keeps working before the keystore exists —
-such builds are installable but cannot upgrade a properly signed build in place.
+`kmreader-arm64-v8a-<version>.apk`, `kmreader-armeabi-v7a-<version>.apk`, and the universal
+`kmreader-android-<version>.apk`. The ABI-specific names deliberately differ from the legacy prefix
+so older in-app updaters continue to select the universal APK instead of an arbitrary architecture.
+Without signing secrets the workflow falls back to debug-signed APKs with `-debug` before `.apk`, so
+the channel keeps working before the keystore exists — such builds are installable but cannot upgrade
+a properly signed build in place.
 
 For a local release build, put the same values in an untracked `keystore.properties` at the
 repository root (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) and run
