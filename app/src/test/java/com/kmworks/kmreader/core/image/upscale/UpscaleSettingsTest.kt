@@ -1,5 +1,6 @@
 package com.kmworks.kmreader.core.image.upscale
 
+import com.kmworks.kmreader.ui.reader.UpscaleMode
 import com.kmworks.kmreader.ui.reader.UpscalePrecision
 import com.kmworks.kmreader.ui.reader.UpscalePreprocessingMode
 import com.kmworks.kmreader.ui.reader.UpscaleSettings
@@ -7,6 +8,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class UpscaleSettingsTest {
+
+    @Test
+    fun `upscaling is off by default`() {
+        assertEquals(UpscaleMode.Off, UpscaleSettings().mode)
+    }
 
     @Test
     fun `auto is the default precision`() {

@@ -163,7 +163,7 @@ enum class UpscalePreprocessingMode(@StringRes val labelRes: Int) {
 }
 
 /**
- * Waifu2x upscaling settings (default Auto + Low matches the iOS waifu2x photo noise0 model).
+ * Waifu2x upscaling settings. Upscaling is opt-in; enabling it selects Auto with Low denoise.
  *
  * [preprocessingMode] selects staged CPU tile conversion (the compatibility default) or fused GPU
  * conversion. It does not disable Vulkan model inference in CPU mode; GPU mode falls back to staged
@@ -180,7 +180,7 @@ enum class UpscalePreprocessingMode(@StringRes val labelRes: Int) {
  * the same 1.0..1.5 range the iOS slider exposes, and its default (1.05) is the iOS default too.
  */
 data class UpscaleSettings(
-    val mode: UpscaleMode = UpscaleMode.Auto,
+    val mode: UpscaleMode = UpscaleMode.Off,
     val denoise: DenoiseLevel = DenoiseLevel.Low,
     val autoTriggerScale: Float = UpscaleConfig.DEFAULT_AUTO_TRIGGER_SCALE,
     val precision: UpscalePrecision = UpscalePrecision.Auto,
