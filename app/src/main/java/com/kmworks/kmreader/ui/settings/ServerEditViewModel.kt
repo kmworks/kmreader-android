@@ -7,6 +7,7 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.UserDto
 import com.kmworks.kmreader.core.data.CoverUrlRegistry
 import com.kmworks.kmreader.core.network.ApiClients
+import com.kmworks.kmreader.core.network.CustomHttpHeader
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.ServerEndpoint
@@ -74,6 +75,7 @@ class ServerEditViewModel @Inject constructor(
                 password = password,
                 apiKey = apiKey.trim(),
                 cacheKeyUrl = original?.normalizedCacheKeyUrl.orEmpty(),
+                customHeaders = CustomHttpHeader.normalized(activeEndpoint?.customHeaders.orEmpty()),
             )
 
         /** Addresses entered twice (trailing slash ignored); iOS blocks saving until they are unique. */
@@ -95,6 +97,8 @@ class ServerEditViewModel @Inject constructor(
         val requiresVerification: Boolean
             get() = original?.let {
                 ServerEndpoint.normalizeServerUrl(activeUrl) != it.normalizedBaseUrl ||
+                    CustomHttpHeader.normalized(activeEndpoint?.customHeaders.orEmpty()) !=
+                    CustomHttpHeader.normalized(it.customHeadersFor(it.normalizedBaseUrl)) ||
                     username.trim() != it.username ||
                     password != it.password ||
                     apiKey.trim() != it.apiKey
@@ -153,6 +157,19 @@ class ServerEditViewModel @Inject constructor(
         state.copy(
             endpoints = state.endpoints.map { if (it.id == id) it.copy(url = value) else it },
             // An edited active address invalidates the validation snapshot, like the old single-URL field did.
+            verifiedConfig = if (changed && state.activeEndpointId == id) null else state.verifiedConfig,
+            error = null,
+        )
+    }
+
+    fun updateEndpointHeaders(id: String, value: List<CustomHttpHeader>) = _state.update { state ->
+        val changed = state.endpoints.any { it.id == id && it.customHeaders != value }
+        if (changed) {
+            // A proxy token can be the reason an address is reachable; the old verdict is stale.
+            healthStore.clear(id)
+        }
+        state.copy(
+            endpoints = state.endpoints.map { if (it.id == id) it.copy(customHeaders = value) else it },
             verifiedConfig = if (changed && state.activeEndpointId == id) null else state.verifiedConfig,
             error = null,
         )

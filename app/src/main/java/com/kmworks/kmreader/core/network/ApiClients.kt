@@ -74,6 +74,8 @@ class ApiClients(
         .connectTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
         .readTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
         .writeTimeout(timeoutSeconds.toLong(), TimeUnit.SECONDS)
+        // Runs for redirect follow-ups too: secrets stay on this address's host.
+        .addNetworkInterceptor(CustomHeadersInterceptor(baseUrl, config.customHeaders))
         .addInterceptor { chain ->
             // The token is read per request (not captured once at build time): a refresh issued by
             // the authenticator, or by any other in-flight call, applies to the very next request

@@ -65,6 +65,12 @@ data class ServerInstance(
     /** Host + account identity of this instance's Komga session token (see [ServerConfig.sessionIdentity]). */
     val sessionIdentity: String get() = "$normalizedBaseUrl#$username"
 
+    /** Custom headers of one address; missing legacy rows behave as an empty set. */
+    fun customHeadersFor(url: String): List<CustomHttpHeader> {
+        val normalized = ServerEndpoint.normalizeServerUrl(url)
+        return allEndpoints.firstOrNull { it.normalizedUrl == normalized }?.customHeaders.orEmpty()
+    }
+
     /** Convert to the active session configuration (written back to the ServerConfig single-value keys). */
     fun toConfig(): ServerConfig = ServerConfig(
         baseUrl = normalizedBaseUrl,
@@ -73,6 +79,7 @@ data class ServerInstance(
         apiKey = apiKey,
         isAdmin = isAdmin,
         cacheKeyUrl = normalizedCacheKeyUrl,
+        customHeaders = customHeadersFor(normalizedBaseUrl),
     )
 
     companion object {
@@ -85,8 +92,24 @@ data class ServerInstance(
             endpoints: List<ServerEndpoint> = emptyList(),
             cacheKeyUrl: String = "",
         ): ServerInstance {
-            // The address used to sign in is always part of the list; duplicates collapse in normalized().
-            val addresses = ServerEndpoint.normalized(endpoints + ServerEndpoint(url = config.normalizedBaseUrl))
+            // Refresh the login address in place: normalized() keeps the first duplicate, so simply
+            // appending a new endpoint here would silently discard newly entered custom headers.
+            val activeUrl = config.normalizedBaseUrl
+            val hasActiveAddress = endpoints.any { it.normalizedUrl == activeUrl }
+            val refreshedEndpoints = endpoints.map { endpoint ->
+                if (endpoint.normalizedUrl == activeUrl) {
+                    endpoint.copy(customHeaders = CustomHttpHeader.normalized(config.customHeaders))
+                } else {
+                    endpoint
+                }
+            }
+            val addresses = ServerEndpoint.normalized(
+                refreshedEndpoints + if (hasActiveAddress) {
+                    emptyList()
+                } else {
+                    listOf(ServerEndpoint(url = activeUrl, customHeaders = config.customHeaders))
+                },
+            )
             return ServerInstance(
                 id = existingId ?: UUID.randomUUID().toString(),
                 name = name,

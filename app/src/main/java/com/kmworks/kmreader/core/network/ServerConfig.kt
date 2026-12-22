@@ -32,6 +32,8 @@ data class ServerConfig(
      * keep their cache namespace without a migration.
      */
     val cacheKeyUrl: String = "",
+    /** Synchronous snapshot of the active address's secret HTTP headers. */
+    val customHeaders: List<CustomHttpHeader> = emptyList(),
 ) {
     val useApiKey: Boolean get() = apiKey.isNotBlank()
     val isConfigured: Boolean get() = baseUrl.isNotBlank() && (useApiKey || (username.isNotBlank() && password.isNotBlank()))
@@ -104,6 +106,8 @@ class ServerConfigStore(private val context: Context) {
         val IsAdmin = booleanPreferencesKey("is_admin")
         /** Address anchoring the instance's caches, independent of the active endpoint (blank = base_url). */
         val CacheKeyUrl = stringPreferencesKey("cache_key_url")
+        /** Active address's custom HTTP headers (JSON array; missing on legacy installs = empty). */
+        val CustomHeadersJson = stringPreferencesKey("custom_headers_json")
         /** Saved server instance list (JSON array, mirrors the iOS komga_instance table). */
         val InstancesJson = stringPreferencesKey("instances_json")
         /**
@@ -124,6 +128,13 @@ class ServerConfigStore(private val context: Context) {
     }
 
     private val json = Json { ignoreUnknownKeys = true }
+
+    private fun decodeCustomHeaders(raw: String?): List<CustomHttpHeader> =
+        raw?.takeIf { it.isNotBlank() }?.let { text ->
+            runCatching { json.decodeFromString<List<CustomHttpHeader>>(text) }
+                .getOrNull()
+                ?.let(CustomHttpHeader::normalized)
+        }.orEmpty()
 
     val config: Flow<ServerConfig?> = context.serverConfigStore.data.map(::readActiveConfig)
 
@@ -152,6 +163,7 @@ class ServerConfigStore(private val context: Context) {
             apiKey = prefs[Keys.ApiKey].orEmpty(),
             isAdmin = prefs[Keys.IsAdmin] ?: false,
             cacheKeyUrl = prefs[Keys.CacheKeyUrl].orEmpty(),
+            customHeaders = decodeCustomHeaders(prefs[Keys.CustomHeadersJson]),
         )
     }
 
@@ -169,6 +181,7 @@ class ServerConfigStore(private val context: Context) {
         prefs[Keys.ApiKey] = config.apiKey
         prefs[Keys.IsAdmin] = config.isAdmin
         prefs[Keys.CacheKeyUrl] = config.normalizedCacheKeyUrl
+        prefs[Keys.CustomHeadersJson] = json.encodeToString(CustomHttpHeader.normalized(config.customHeaders))
         markKomgaActive(prefs)
     }
 
@@ -376,6 +389,7 @@ class ServerConfigStore(private val context: Context) {
             prefs.remove(Keys.IsAdmin)
             // The cache anchor goes with the session: the next sign-in re-establishes its own.
             prefs.remove(Keys.CacheKeyUrl)
+            prefs.remove(Keys.CustomHeadersJson)
             prefs.remove(Keys.ActiveSessionKind)
             prefs.remove(Keys.ActiveSessionId)
             bumpSessionEpoch(prefs)

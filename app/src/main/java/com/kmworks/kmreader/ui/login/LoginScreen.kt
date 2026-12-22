@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Key
@@ -43,6 +45,8 @@ import com.kmworks.kmreader.R
 import com.kmworks.kmreader.ui.components.AppFormTextField
 import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
+import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.components.CustomHeadersEditor
 import com.kmworks.kmreader.ui.components.MiuixPanelCard
 import com.kmworks.kmreader.ui.components.MiuixPanelProgress
 import com.kmworks.kmreader.ui.theme.AppUiStyle
@@ -84,7 +88,9 @@ fun LoginScreen(
         ) {
             Spacer(Modifier.weight(1f))
             Column(
-                modifier = Modifier.widthIn(max = 400.dp),
+                modifier = Modifier
+                    .widthIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState()),
             ) {
                 if (miuix) {
                     MiuixText(
@@ -117,6 +123,22 @@ fun LoginScreen(
                     singleLine = true,
                     enabled = !state.loading,
                 )
+                Spacer(Modifier.height(4.dp))
+                AppTextAction(
+                    text = stringResource(R.string.custom_headers_title) +
+                        if (state.customHeadersExpanded) " −" else " +",
+                    onClick = viewModel::toggleCustomHeadersExpanded,
+                    enabled = !state.loading,
+                )
+                if (state.customHeadersExpanded) {
+                    Spacer(Modifier.height(8.dp))
+                    CustomHeadersEditor(
+                        headers = state.customHeaders,
+                        onHeadersChange = viewModel::updateCustomHeaders,
+                        enabled = !state.loading,
+                        showHint = true,
+                    )
+                }
                 Spacer(Modifier.height(12.dp))
                 // Optional instance name (mirrors iOS LoginView "Instance Name (Optional)"),
                 // persisted into the saved server row instead of falling back to the host.

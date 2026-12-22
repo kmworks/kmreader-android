@@ -111,17 +111,18 @@ internal class KomgaSessionAuthenticator(
             .header("X-Auth-Token", token)
             .build()
 
+    /** Refresh client: no authenticator/interceptors except redirect-safe custom headers. */
+    private val loginClient: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(LOGIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(LOGIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .addNetworkInterceptor(CustomHeadersInterceptor(config.normalizedBaseUrl, config.customHeaders))
+        .build()
+
     private companion object {
         const val TAG = "Auth"
 
         /** One login at a time across clients: concurrent 401s would otherwise stampede the server. */
         val LOGIN_LOCK = Any()
-
-        /** Refresh client: short timeouts, no authenticator, no interceptors (see [requestSessionToken]). */
-        val loginClient: OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(LOGIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .readTimeout(LOGIN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .build()
 
         const val LOGIN_TIMEOUT_SECONDS = 5L
     }

@@ -133,6 +133,15 @@
     <!-- Multiple addresses for one server (mirrors iOS multiple endpoints) -->
     <string name="server_endpoints_title">Server Addresses</string>
     <string name="server_endpoints_hint">The selected address is used first; the others are tried in order when it fails.</string>
+    <string name="custom_headers_title">Custom Headers</string>
+    <string name="custom_headers_hint">Sent only to this address, for example Cloudflare Access service token headers. Values are treated as secrets.</string>
+    <string name="custom_header_name">Header Name</string>
+    <string name="custom_header_value">Header Value</string>
+    <string name="custom_headers_add">Add Header</string>
+    <string name="custom_header_remove">Remove Header</string>
+    <string name="custom_header_reserved">This header is set by KMReader and cannot be overridden.</string>
+    <string name="custom_header_invalid_name">This is not a valid header name.</string>
+    <string name="custom_header_invalid_value">Header values cannot contain control characters.</string>
     <string name="server_endpoint_label">Label</string>
     <string name="server_endpoint_url">Address</string>
     <string name="server_endpoint_add">Add Address</string>

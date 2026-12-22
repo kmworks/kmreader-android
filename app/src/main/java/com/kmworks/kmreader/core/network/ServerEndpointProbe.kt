@@ -76,7 +76,7 @@ class ServerEndpointProbeService @Inject constructor(
 
         val startedAt = System.nanoTime()
         try {
-            clientFor(timeoutSeconds).newCall(request).execute().use { response ->
+            clientFor(timeoutSeconds, endpoint).newCall(request).execute().use { response ->
                 val milliseconds = ((System.nanoTime() - startedAt) / 1_000_000L).toInt().coerceAtLeast(1)
                 if (!response.isSuccessful) {
                     return@use if (response.code == 401 || response.code == 403) {
@@ -100,15 +100,17 @@ class ServerEndpointProbeService @Inject constructor(
         }
     }
 
-    private fun clientFor(timeoutSeconds: Long): OkHttpClient =
-        if (timeoutSeconds == DEFAULT_PROBE_TIMEOUT_SECONDS) {
-            client
-        } else {
-            client.newBuilder()
-                .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                .build()
-        }
+    private fun clientFor(timeoutSeconds: Long, endpoint: ServerEndpoint): OkHttpClient =
+        client.newBuilder()
+            .apply {
+                if (timeoutSeconds != DEFAULT_PROBE_TIMEOUT_SECONDS) {
+                    connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                    readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                }
+            }
+            // Each probe uses its own address's headers, including on redirect follow-ups.
+            .addNetworkInterceptor(CustomHeadersInterceptor(endpoint.normalizedUrl, endpoint.customHeaders))
+            .build()
 
     private companion object {
         const val TAG = "EndpointProbe"

@@ -17,6 +17,8 @@ data class ServerEndpoint(
     /** Optional user-facing label ("Home", "Tailscale"); blank falls back to the host. */
     val name: String = "",
     val url: String,
+    /** Secret HTTP headers sent only to this address (mirrors iOS `customHeaders`). */
+    val customHeaders: List<CustomHttpHeader> = emptyList(),
 ) {
     val normalizedUrl: String get() = normalizeServerUrl(url)
 
@@ -49,7 +51,13 @@ data class ServerEndpoint(
             for (endpoint in endpoints) {
                 val url = endpoint.normalizedUrl
                 if (url.isEmpty() || !seen.add(url)) continue
-                result.add(endpoint.copy(name = endpoint.name.trim(), url = url))
+                result.add(
+                    endpoint.copy(
+                        name = endpoint.name.trim(),
+                        url = url,
+                        customHeaders = CustomHttpHeader.normalized(endpoint.customHeaders),
+                    ),
+                )
             }
             return result
         }
