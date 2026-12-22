@@ -30,6 +30,16 @@ class CustomHttpHeaderTest {
     }
 
     @Test
+    fun `control characters and Komga claim fields are rejected`() {
+        val controls = listOf('\t', '\n', '\r', '\u0000', '\u0007', '\u0085')
+        controls.forEach { control ->
+            assertFalse(CustomHttpHeader(name = "X-Test", value = "before${control}after").hasValidValue)
+        }
+        assertTrue(CustomHttpHeader(name = "X-Komga-Email", value = "user@example.com").isReserved)
+        assertTrue(CustomHttpHeader(name = "X-Komga-Password", value = "secret").isReserved)
+    }
+
+    @Test
     fun `legacy endpoint JSON without headers decodes as empty`() {
         val endpoint = Json.decodeFromString<ServerEndpoint>(
             """{"id":"endpoint","name":"Public","url":"https://komga.example.com"}""",

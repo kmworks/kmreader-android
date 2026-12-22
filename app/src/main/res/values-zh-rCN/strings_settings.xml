@@ -141,7 +141,7 @@
     <string name="custom_header_remove">删除请求头</string>
     <string name="custom_header_reserved">此请求头由 KMReader 设置，不能覆盖。</string>
     <string name="custom_header_invalid_name">请求头名称无效。</string>
-    <string name="custom_header_invalid_value">请求头的值不能包含换行符或 NUL。</string>
+    <string name="custom_header_invalid_value">请求头的值不能包含控制字符。</string>
     <string name="server_endpoint_label">备注名</string>
     <string name="server_endpoint_url">地址</string>
     <string name="server_endpoint_add">添加地址</string>

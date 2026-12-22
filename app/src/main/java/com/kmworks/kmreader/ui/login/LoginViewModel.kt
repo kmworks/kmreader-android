@@ -10,6 +10,8 @@ import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.CustomHttpHeader
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
+import com.kmworks.kmreader.core.network.ServerEndpoint
+import com.kmworks.kmreader.core.network.ServerInstance
 import com.kmworks.kmreader.core.network.SessionTokenStore
 import com.kmworks.kmreader.core.network.awaitRawResponse
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,6 +38,7 @@ data class LoginUiState(
     val instanceName: String = "",
     /** Headers for the address being logged in to; values remain masked in the form. */
     val customHeaders: List<CustomHttpHeader> = emptyList(),
+    val customHeadersExpanded: Boolean = false,
     val authMode: AuthMode = AuthMode.Password,
     val username: String = "",
     val password: String = "",
@@ -63,15 +66,85 @@ class LoginViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(LoginUiState())
     val uiState: StateFlow<LoginUiState> = _uiState.asStateFlow()
 
-    fun updateServerUrl(value: String) = _uiState.update { it.copy(serverUrl = value, error = null) }
+    private var savedInstances: List<ServerInstance> = emptyList()
+    private var customHeadersTouched = false
+    private var prefilledHeadersUrl = ""
+    private var prefilledHeadersUsername = ""
+
+    init {
+        viewModelScope.launch {
+            configStore.instances.collect { instances ->
+                savedInstances = instances
+                prefillSavedCustomHeaders()
+            }
+        }
+    }
+
+    fun updateServerUrl(value: String) {
+        val resetHeaders = ServerEndpoint.normalizeServerUrl(value) !=
+            ServerEndpoint.normalizeServerUrl(_uiState.value.serverUrl)
+        if (resetHeaders) {
+            customHeadersTouched = false
+            prefilledHeadersUrl = ""
+            prefilledHeadersUsername = ""
+        }
+        _uiState.update {
+            it.copy(
+                serverUrl = value,
+                customHeaders = if (resetHeaders) emptyList() else it.customHeaders,
+                customHeadersExpanded = if (resetHeaders) false else it.customHeadersExpanded,
+                error = null,
+            )
+        }
+        prefillSavedCustomHeaders()
+    }
+
     fun updateInstanceName(value: String) = _uiState.update { it.copy(instanceName = value, error = null) }
-    fun updateCustomHeaders(value: List<CustomHttpHeader>) =
+
+    fun updateCustomHeaders(value: List<CustomHttpHeader>) {
+        customHeadersTouched = true
         _uiState.update { it.copy(customHeaders = value, error = null) }
-    fun updateUsername(value: String) = _uiState.update { it.copy(username = value, error = null) }
+    }
+
+    fun toggleCustomHeadersExpanded() =
+        _uiState.update { it.copy(customHeadersExpanded = !it.customHeadersExpanded) }
+
+    fun updateUsername(value: String) {
+        _uiState.update { it.copy(username = value, error = null) }
+        prefillSavedCustomHeaders()
+    }
+
     fun updatePassword(value: String) = _uiState.update { it.copy(password = value, error = null) }
     fun updateApiKey(value: String) = _uiState.update { it.copy(apiKey = value, error = null) }
 
     fun updateAuthMode(mode: AuthMode) = _uiState.update { it.copy(authMode = mode, error = null) }
+
+    /** Prefill per address/account; user edits and deliberately cleared headers always win. */
+    private fun prefillSavedCustomHeaders() {
+        val state = _uiState.value
+        val normalizedUrl = ServerEndpoint.normalizeServerUrl(state.serverUrl)
+        if (normalizedUrl.isEmpty() || customHeadersTouched ||
+            (prefilledHeadersUrl == normalizedUrl && prefilledHeadersUsername == state.username)
+        ) {
+            return
+        }
+        val headers = savedCustomHeadersForLogin(savedInstances, normalizedUrl, state.username)
+        if (headers.isEmpty()) return
+        prefilledHeadersUrl = normalizedUrl
+        prefilledHeadersUsername = state.username
+        _uiState.update { current ->
+            if (customHeadersTouched ||
+                ServerEndpoint.normalizeServerUrl(current.serverUrl) != normalizedUrl
+            ) {
+                current
+            } else {
+                current.copy(
+                    customHeaders = headers,
+                    customHeadersExpanded = current.customHeadersExpanded || current.customHeaders.isEmpty(),
+                )
+            }
+        }
+    }
 
     /** Probe login; on success persist the config (AppRoot gating enters the main UI automatically). */
     fun login() {
@@ -116,4 +189,21 @@ class LoginViewModel @Inject constructor(
             }
         }
     }
+}
+
+/** Saved headers for a login address, preferring the matching account when addresses are shared. */
+internal fun savedCustomHeadersForLogin(
+    instances: List<ServerInstance>,
+    serverUrl: String,
+    username: String,
+): List<CustomHttpHeader> {
+    val normalizedUrl = ServerEndpoint.normalizeServerUrl(serverUrl)
+    if (normalizedUrl.isEmpty()) return emptyList()
+    val candidates = instances.flatMap { instance ->
+        instance.allEndpoints
+            .filter { it.normalizedUrl == normalizedUrl && it.customHeaders.isNotEmpty() }
+            .map { instance.username to it.customHeaders }
+    }
+    val matched = candidates.firstOrNull { it.first == username } ?: candidates.firstOrNull()
+    return CustomHttpHeader.normalized(matched?.second.orEmpty())
 }

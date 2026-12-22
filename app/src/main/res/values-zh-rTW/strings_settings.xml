@@ -141,7 +141,7 @@
     <string name="custom_header_remove">刪除標頭</string>
     <string name="custom_header_reserved">此標頭由 KMReader 設定，無法覆寫。</string>
     <string name="custom_header_invalid_name">標頭名稱無效。</string>
-    <string name="custom_header_invalid_value">標頭值不能包含換行符號或 NUL。</string>
+    <string name="custom_header_invalid_value">標頭值不能包含控制字元。</string>
     <string name="server_endpoint_label">備註名稱</string>
     <string name="server_endpoint_url">位址</string>
     <string name="server_endpoint_add">新增位址</string>

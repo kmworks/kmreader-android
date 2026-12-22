@@ -33,9 +33,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -73,7 +70,6 @@ fun LoginScreen(
     onUseLocalMode: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var customHeadersExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.connectedUser) {
         if (state.connectedUser != null) onLoggedIn?.invoke()
@@ -129,11 +125,12 @@ fun LoginScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 AppTextAction(
-                    text = stringResource(R.string.custom_headers_title) + if (customHeadersExpanded) " −" else " +",
-                    onClick = { customHeadersExpanded = !customHeadersExpanded },
+                    text = stringResource(R.string.custom_headers_title) +
+                        if (state.customHeadersExpanded) " −" else " +",
+                    onClick = viewModel::toggleCustomHeadersExpanded,
                     enabled = !state.loading,
                 )
-                if (customHeadersExpanded) {
+                if (state.customHeadersExpanded) {
                     Spacer(Modifier.height(8.dp))
                     CustomHeadersEditor(
                         headers = state.customHeaders,

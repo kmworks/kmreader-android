@@ -23,9 +23,9 @@ data class CustomHttpHeader(
     val hasValidName: Boolean
         get() = trimmedName.isNotEmpty() && trimmedName.all { it in TOKEN_CHARACTERS }
 
-    /** Reject line breaks and NUL explicitly so pasted input cannot fail inside an OkHttp call. */
+    /** Reject every control character so pasted input cannot fail or be mangled inside OkHttp. */
     val hasValidValue: Boolean
-        get() = value.isNotBlank() && value.none { it == '\r' || it == '\n' || it == '\u0000' }
+        get() = value.isNotBlank() && value.none { it.isISOControl() }
 
     val isUsable: Boolean get() = hasValidName && !isReserved && hasValidValue
 
@@ -44,6 +44,8 @@ data class CustomHttpHeader(
             "user-agent",
             "x-api-key",
             "x-auth-token",
+            "x-komga-email",
+            "x-komga-password",
         )
 
         private const val TOKEN_CHARACTERS =
