@@ -60,15 +60,16 @@ class MangaTranslationSettingsViewModel @Inject constructor(
     val modelProgress: StateFlow<Map<String, Float>> = modelManager.progress
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    /** Human-readable download failure, cleared on the next attempt. */
-    private val _modelError = MutableStateFlow<String?>(null)
-    val modelError: StateFlow<String?> = _modelError
+    /** Terminal worker failure; transient retries keep the model in Downloading state. */
+    val modelError: StateFlow<String?> = modelManager.error
 
     init {
         modelManager.refreshStatus()
     }
 
     fun setEnabled(enabled: Boolean) = launch { settings.setEnabled(enabled) }
+
+    fun setAutoTranslate(enabled: Boolean) = launch { settings.setAutoTranslate(enabled) }
 
     fun setProvider(id: String?) = launch { settings.setProvider(id) }
 
@@ -100,19 +101,13 @@ class MangaTranslationSettingsViewModel @Inject constructor(
     fun deleteProvider(id: String) = launch { settings.deleteProvider(id) }
 
     fun downloadModel(info: MangaModelInfo) = launch {
-        _modelError.value = null
-        runCatching { modelManager.download(info) }
-            .onSuccess {
-                // iOS "Download & Use": a successful package becomes active for its role immediately.
-                selectModelNow(info)
-            }
-            .onFailure {
-                _modelError.value = context.localizedFailureMessage(
-                    it,
-                    R.string.manga_translation_model_failed,
-                )
-            }
-        modelManager.refreshStatus()
+        modelManager.clearError()
+        if (modelManager.isReady(info)) {
+            selectModelNow(info)
+            return@launch
+        }
+        runCatching { modelManager.enqueueDownload(info) }
+            .onFailure { modelManager.markFailed(info, it) }
     }
 
     fun deleteModel(info: MangaModelInfo) = launch {
@@ -194,6 +189,7 @@ class MangaTranslationSettingsViewModel @Inject constructor(
         apiKey: String,
         format: ApiFormat,
         model: String,
+        promptOverride: String,
         enableThinking: Boolean?,
         thinkingLength: String,
         thinkingCapability: ModelThinkingCapability,
@@ -203,12 +199,17 @@ class MangaTranslationSettingsViewModel @Inject constructor(
         val provider = TranslationProvider(
             id = "", displayName = "", format = format,
             baseUrl = baseUrl.trim(), apiKey = apiKey.trim(), model = model.trim(),
+            promptOverride = MangaTranslationPrompt.normalizeCustomPrompt(promptOverride),
             enableThinking = enableThinking, thinkingLength = thinkingLength,
             thinkingCapability = thinkingCapability,
         )
         val prefs = settings.currentPreferences()
         val testText = if (prefs.sourceLanguage.startsWith("ja")) "これはテストです。" else "This is a test."
-        val prompt = MangaTranslationPrompt.systemPrompt(prefs.sourceLanguage, prefs.targetLanguage)
+        val prompt = MangaTranslationPrompt.systemPrompt(
+            prefs.sourceLanguage,
+            prefs.targetLanguage,
+            customPrompt = provider.promptOverride,
+        )
         runCatching {
             withContext(Dispatchers.IO) {
                 providerClient.translate(

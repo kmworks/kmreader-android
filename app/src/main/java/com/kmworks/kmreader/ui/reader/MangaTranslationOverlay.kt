@@ -63,8 +63,17 @@ val LocalReaderTranslation = staticCompositionLocalOf<ReaderTranslationAccess?> 
  * overlay when the page is translated AND toggled visible; otherwise it composes nothing.
  */
 @Composable
-fun PageTranslationOverlay(pageNumber: Int, modifier: Modifier = Modifier) {
+fun PageTranslationOverlay(
+    pageNumber: Int,
+    imageWidth: Float,
+    imageHeight: Float,
+    crop: Boolean,
+    horizontalBias: Float,
+    modifier: Modifier = Modifier,
+    verticalBias: Float = 0.5f,
+) {
     val access = LocalReaderTranslation.current ?: return
+    if (imageWidth <= 0f || imageHeight <= 0f || !imageWidth.isFinite() || !imageHeight.isFinite()) return
     val translations by access.translations.collectAsStateWithLifecycle()
     val visible by access.visible.collectAsStateWithLifecycle()
     val colors by access.regionColors.collectAsStateWithLifecycle()
@@ -74,6 +83,11 @@ fun PageTranslationOverlay(pageNumber: Int, modifier: Modifier = Modifier) {
         translation = state.translation,
         showTranslation = true,
         regionColors = colors[pageNumber] ?: emptyList(),
+        imageWidth = imageWidth,
+        imageHeight = imageHeight,
+        crop = crop,
+        horizontalBias = horizontalBias,
+        verticalBias = verticalBias,
         modifier = modifier,
     )
 }
@@ -81,8 +95,8 @@ fun PageTranslationOverlay(pageNumber: Int, modifier: Modifier = Modifier) {
 /**
  * Translation overlay drawn on top of a reader page, mirroring the iOS `MangaOverlayView`: the page
  * bitmap is left untouched and each bubble is covered by a rounded, opaque plate carrying the
- * translated text. Region coordinates are normalized to the displayed page, so the overlay survives
- * FitRatioBox sizing without needing pixel dimensions.
+ * translated text. Original-page coordinates are mapped through the painter's actual Fit/Crop bounds,
+ * including letterboxing, split-page offsets and the caller's shared rotation transform.
  *
  * Horizontal blocks use a Compose [Text]; vertical blocks are drawn glyph-by-glyph on a Canvas via
  * [VerticalText] (Android has no CoreText-style vertical typesetting).
@@ -92,26 +106,41 @@ fun MangaTranslationOverlay(
     translation: PageTranslation,
     /** Show translated text; false leaves the original page unobstructed (compare mode). */
     showTranslation: Boolean,
+    imageWidth: Float,
+    imageHeight: Float,
+    crop: Boolean,
+    horizontalBias: Float,
+    verticalBias: Float,
+    modifier: Modifier = Modifier,
     /** Per-block dominant edge color (ARGB) sampled from the page; empty falls back to near-white. */
     regionColors: List<Int> = emptyList(),
-    modifier: Modifier = Modifier,
 ) {
     if (!showTranslation) return
     val translatedById = translation.translations.associateBy { it.id }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val widthPx = constraints.maxWidth.toFloat()
-        val heightPx = constraints.maxHeight.toFloat()
-        if (widthPx <= 0f || heightPx <= 0f) return@BoxWithConstraints
+        val containerWidth = constraints.maxWidth.toFloat()
+        val containerHeight = constraints.maxHeight.toFloat()
+        if (containerWidth <= 0f || containerHeight <= 0f) return@BoxWithConstraints
+        val rect = displayedImageRect(
+            containerWidth = containerWidth,
+            containerHeight = containerHeight,
+            imageWidth = imageWidth,
+            imageHeight = imageHeight,
+            crop = crop,
+            horizontalBias = horizontalBias,
+            verticalBias = verticalBias,
+        )
+        if (rect.width <= 0f || rect.height <= 0f) return@BoxWithConstraints
         val density = LocalDensity.current
 
         translation.blocks.forEachIndexed { index, block ->
             val text = translatedById[block.id]?.text?.takeIf { it.isNotBlank() } ?: block.text
             if (text.isBlank()) return@forEachIndexed
             val region = block.region
-            val left = region.left * widthPx
-            val top = region.top * heightPx
-            val boxWidth = region.width * widthPx
-            val boxHeight = region.height * heightPx
+            val left = rect.left + region.left * rect.width
+            val top = rect.top + region.top * rect.height
+            val boxWidth = region.width * rect.width
+            val boxHeight = region.height * rect.height
             if (boxWidth < 4f || boxHeight < 4f) return@forEachIndexed
 
             // Sampled bubble color with a contrasting text color (iOS MangaBubbleBackground).

@@ -2,7 +2,7 @@ package com.kmworks.kmreader.core.mangatranslation.model
 
 import kotlinx.serialization.Serializable
 
-/** Wire format of the translation provider. Mirrors the iOS BYOK provider list. */
+/** BYOK wire format. Chat Completions mirrors iOS; Responses and Gemini are Android extensions. */
 enum class ApiFormat { OpenAICompatible, OpenAIResponses, Gemini }
 
 /**
@@ -42,6 +42,8 @@ data class ModelThinkingCapability(
 @Serializable
 data class TranslationPreferences(
     val enabled: Boolean = false,
+    /** Default true preserves the pre-split enabled/auto behavior for existing installs. */
+    val autoTranslate: Boolean = true,
     val providerId: String? = null,
     val detectorModelId: String? = null,
     val recognizerModelId: String? = null,
@@ -49,6 +51,8 @@ data class TranslationPreferences(
     val targetLanguage: String = "zh-CN",
     /** Include series title/author/genres in the prompt (mirrors iOS includeMetadata). */
     val includeMetadata: Boolean = false,
+    /** Per-book automatic/feature overrides, keyed by Komga DTO id within this instance. */
+    val bookTranslationOverrides: Map<String, Boolean> = emptyMap(),
 )
 
 /** One file of a downloadable model, pinned by exact revision URL + sha256. */

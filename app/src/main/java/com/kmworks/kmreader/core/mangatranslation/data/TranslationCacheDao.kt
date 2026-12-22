@@ -63,16 +63,16 @@ interface TranslationCacheDao {
     @Query("DELETE FROM page_translations WHERE instanceKey = :instanceKey")
     suspend fun deleteInstance(instanceKey: String)
 
-    /** Keys older than [cutoffMs], oldest first, for bounded LRU eviction. */
+    /** Oldest-last-accessed keys for the strict cache-size watermark. */
     @Query(
         """
         SELECT t.key FROM page_translations t
         LEFT JOIN page_translation_access a ON t.key = a.key
-        WHERE COALESCE(a.lastAccessMs, t.createdAtMs) < :cutoffMs
         ORDER BY COALESCE(a.lastAccessMs, t.createdAtMs) ASC
+        LIMIT :count
         """,
     )
-    suspend fun staleKeys(cutoffMs: Long): List<String>
+    suspend fun oldestKeys(count: Int): List<String>
 
     /** Number of cached pages, for the eviction watermark. */
     @Query("SELECT COUNT(*) FROM page_translations")

@@ -2,11 +2,15 @@ package com.kmworks.kmreader.core.mangatranslation
 
 import com.kmworks.kmreader.core.mangatranslation.model.PageTranslationKey
 import com.kmworks.kmreader.core.mangatranslation.model.RegionLabel
+import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
 import com.kmworks.kmreader.core.mangatranslation.model.modelSignature
 import com.kmworks.kmreader.core.mangatranslation.model.providerSignature
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** JVM unit tests for the cache-identity contract — no Android/Room needed. */
@@ -59,6 +63,100 @@ class MangaModelsTest {
         val base = providerSignature("openai", "gpt-4o", "ja", "zh")
         assertNotEquals(base, providerSignature("openai", "gpt-4o", "ko", "zh"))
         assertNotEquals(base, providerSignature("openai", "gpt-4o-mini", "ja", "zh"))
+    }
+
+    @Test
+    fun `provider signature includes every translation-affecting setting`() {
+        val base = providerSignature(
+            "openai", "gpt-4o", "ja", "zh",
+            baseUrl = "https://api.example.com/v1",
+            format = "OpenAICompatible",
+            contextSignature = "Title: A",
+            customPrompt = "Keep honorifics",
+            enableThinking = true,
+            thinkingLength = "high",
+        )
+        assertNotEquals(base, providerSignature("openai", "gpt-4o", "ja", "zh"))
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://other.example.com/v1", format = "OpenAICompatible",
+                contextSignature = "Title: A", customPrompt = "Keep honorifics",
+                enableThinking = true, thinkingLength = "high",
+            ),
+        )
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://api.example.com/v1", format = "OpenAIResponses",
+                contextSignature = "Title: A", customPrompt = "Keep honorifics",
+                enableThinking = true, thinkingLength = "high",
+            ),
+        )
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://api.example.com/v1", format = "OpenAICompatible",
+                contextSignature = "Title: B", customPrompt = "Keep honorifics",
+                enableThinking = true, thinkingLength = "high",
+            ),
+        )
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://api.example.com/v1", format = "OpenAICompatible",
+                contextSignature = "Title: A", customPrompt = "Use different names",
+                enableThinking = true, thinkingLength = "high",
+            ),
+        )
+        assertNotEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = "https://api.example.com/v1", format = "OpenAICompatible",
+                contextSignature = "Title: A", customPrompt = "Keep honorifics",
+                enableThinking = false, thinkingLength = "high",
+            ),
+        )
+    }
+
+    @Test
+    fun `provider signature normalizes endpoint and prompt whitespace`() {
+        val base = providerSignature(
+            "openai", "gpt-4o", "ja", "zh",
+            baseUrl = "https://api.example.com/v1", customPrompt = "Keep honorifics",
+        )
+        assertEquals(
+            base,
+            providerSignature(
+                "openai", "gpt-4o", "ja", "zh",
+                baseUrl = " https://api.example.com/v1/ ", customPrompt = "  Keep honorifics  ",
+            ),
+        )
+    }
+
+    @Test
+    fun `legacy preferences preserve automatic translation behavior`() {
+        val decoded = Json.Default.decodeFromString<TranslationPreferences>(
+            """{"enabled":true,"sourceLanguage":"ja","targetLanguage":"zh-CN"}""",
+        )
+        assertTrue(decoded.autoTranslate)
+        assertTrue(decoded.bookTranslationOverrides.isEmpty())
+    }
+
+    @Test
+    fun `book translation overrides survive preferences serialization`() {
+        val original = TranslationPreferences(
+            bookTranslationOverrides = mapOf("book-on" to true, "book-off" to false),
+        )
+        val decoded = Json.Default.decodeFromString<TranslationPreferences>(
+            Json.Default.encodeToString(original),
+        )
+        assertEquals(original.bookTranslationOverrides, decoded.bookTranslationOverrides)
     }
 
     @Test

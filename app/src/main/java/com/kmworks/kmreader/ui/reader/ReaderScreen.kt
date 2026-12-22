@@ -1755,11 +1755,13 @@ fun ReaderScreen(
     // Manga translation: provide the reader-scoped flows to every page cell; null when the feature is
     // off so no overlay composes and no inference is ever triggered.
     val translationEnabled by viewModel.translationEnabled.collectAsStateWithLifecycle()
+    val autoTranslationEnabled by viewModel.autoTranslationEnabled.collectAsStateWithLifecycle()
+    val translationConfiguration by viewModel.translationConfiguration.collectAsStateWithLifecycle()
     // Auto-translate on page turn (iOS syncMangaTranslationPage): current page + a one-page prefetch,
     // so reading forward needs no per-page manual tap. Gated on initialization to avoid a spurious
     // run before the restored page settles.
-    LaunchedEffect(page, translationEnabled, pageInitialized) {
-        if (translationEnabled && pageInitialized) {
+    LaunchedEffect(page, autoTranslationEnabled, translationConfiguration, pageInitialized) {
+        if (autoTranslationEnabled && pageInitialized) {
             // Translate the whole visible range (both pages of a dual spread), then prefetch the next.
             val visiblePages = items.firstOrNull { page in it.pages }?.pages ?: listOf(page)
             viewModel.syncTranslation(visiblePages)
@@ -2199,7 +2201,7 @@ fun ReaderScreen(
                         pageLayout = pageLayoutNow,
                         splitWideMode = splitWideNow,
                         rotationDegrees = rotationDegrees,
-                        translationEnabled = translationEnabled,
+                        translationEnabled = autoTranslationEnabled,
                         onTranslationToggle = { viewModel.setBookTranslationEnabled(it) },
                         soloAction = soloAction,
                         soloCoverPage = soloCoverNow,
@@ -3015,9 +3017,23 @@ private fun PageImage(
             )
             // Manga translation overlay sits above the page bitmap (and above the waifu2x badge),
             // matching iOS where the overlay is a sibling of the page image inside the cell.
+            // Map original-page coordinates through the same Fit/Crop geometry as the painter. Half
+            // cells keep the full image offset toward their selected side; full pages rotate with it.
+            val overlayPainter = (imageState as? AsyncImagePainter.State.Success)?.painter ?: lastPainter
+            val overlayImageSize = overlayPainter?.intrinsicSize
             PageTranslationOverlay(
                 pageNumber = page.number,
-                modifier = Modifier.fillMaxSize(),
+                imageWidth = overlayImageSize?.width ?: 0f,
+                imageHeight = overlayImageSize?.height ?: 0f,
+                crop = half != null,
+                horizontalBias = when {
+                    half == null -> 0.5f
+                    halfAnchorLeft -> 0f
+                    else -> 1f
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (half == null) rotationModifier else Modifier),
             )
         }
     }

@@ -12,6 +12,8 @@ import com.kmworks.kmreader.core.mangatranslation.model.ThinkingProviderKey
 import com.kmworks.kmreader.core.mangatranslation.model.TranslatedBlock
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
 import kotlinx.serialization.SerialName
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -34,7 +36,8 @@ class TranslationException(
 
 /**
  * BYOK text translation provider. Sends ONLY the recognized plain-text segments — never a page image —
- * matching the iOS privacy contract. Supports the same three wire formats as the iOS app.
+ * matching the iOS privacy contract. Chat Completions mirrors the iOS custom provider; Responses and
+ * Gemini are Android extensions.
  */
 @Singleton
 class TranslationProviderClient @Inject constructor() {
@@ -52,12 +55,22 @@ class TranslationProviderClient @Inject constructor() {
      * Translate [segments] with [provider]. Returns one [TranslatedBlock] per input id.
      * Throws [TranslationException] on HTTP/network errors; ID validation is done by [TranslationResponseParser].
      */
-    fun translate(
+    suspend fun translate(
         provider: TranslationProvider,
         segments: List<Pair<Int, String>>,
         systemPrompt: String,
         enableThinking: Boolean? = false,
         thinkingLength: ThinkingLength = ThinkingLength.DEFAULT,
+    ): List<TranslatedBlock> = withContext(Dispatchers.IO) {
+        translateLocked(provider, segments, systemPrompt, enableThinking, thinkingLength)
+    }
+
+    private fun translateLocked(
+        provider: TranslationProvider,
+        segments: List<Pair<Int, String>>,
+        systemPrompt: String,
+        enableThinking: Boolean?,
+        thinkingLength: ThinkingLength,
     ): List<TranslatedBlock> {
         if (segments.isEmpty()) return emptyList()
         val capabilityKey = ThinkingProviderKey(provider.baseUrl.trim(), provider.format, provider.model.trim())
@@ -73,7 +86,7 @@ class TranslationProviderClient @Inject constructor() {
         while (true) {
             val request = Request.Builder()
                 .url(endpoint)
-                .addHeader("Authorization", "Bearer ${provider.apiKey}")
+                .authorize(provider)
                 .addHeader("Content-Type", "application/json")
                 .addHeader("Accept", "application/json")
                 .post(body.toRequestBody(JSON_MEDIA))
@@ -165,8 +178,8 @@ class TranslationProviderClient @Inject constructor() {
         }
     }
 
-    private fun buildEndpoint(provider: TranslationProvider): String {
-        val base = provider.baseUrl.trimEnd('/')
+    internal fun buildEndpoint(provider: TranslationProvider): String {
+        val base = normalizedBase(provider.baseUrl)
         return when (provider.format) {
             ApiFormat.OpenAICompatible -> when {
                 base.endsWith("/chat/completions") -> base
@@ -182,18 +195,32 @@ class TranslationProviderClient @Inject constructor() {
             }
             ApiFormat.Gemini -> {
                 val model = provider.model
-                "$base/v1beta/models/$model:generateContent?key=${provider.apiKey}"
+                val prefix = if (base.endsWith("/v1beta")) base else "$base/v1beta"
+                "$prefix/models/$model:generateContent"
             }
         }
     }
 
     /** Endpoint for the models list, mirroring iOS `endpoint("models")` with the same /v1 handling. */
-    private fun buildModelsEndpoint(provider: TranslationProvider): String {
-        val base = provider.baseUrl.trimEnd('/')
+    internal fun buildModelsEndpoint(provider: TranslationProvider): String {
+        val base = normalizedBase(provider.baseUrl)
         return when {
             base.endsWith("/models") -> base
             base.endsWith("/v1") -> "$base/models"
+            base.endsWith("/v1beta") && provider.format == ApiFormat.Gemini -> "$base/models"
+            provider.format == ApiFormat.Gemini -> "$base/v1beta/models"
             else -> "$base/v1/models"
+        }
+    }
+
+    /** HTTP remains supported for explicitly configured LAN/local model gateways. */
+    private fun normalizedBase(baseUrl: String): String = baseUrl.trim().trimEnd('/')
+
+    internal fun Request.Builder.authorize(provider: TranslationProvider) = apply {
+        if (provider.format == ApiFormat.Gemini) {
+            addHeader("x-goog-api-key", provider.apiKey)
+        } else {
+            addHeader("Authorization", "Bearer ${provider.apiKey}")
         }
     }
 
@@ -209,7 +236,7 @@ class TranslationProviderClient @Inject constructor() {
         val endpoint = buildModelsEndpoint(provider)
         val request = Request.Builder()
             .url(endpoint)
-            .addHeader("Authorization", "Bearer ${provider.apiKey}")
+            .authorize(provider)
             .addHeader("Accept", "application/json")
             .get()
             .build()
@@ -230,20 +257,22 @@ class TranslationProviderClient @Inject constructor() {
                     listOf(resp.code, text.take(200)),
                 )
             }
-            return parseModelIds(text)
+            return parseModelIds(text, provider.format)
         }
     }
 
-    /** Parse `{ "data": [ { "id": "..." }, ... ] }`, returning distinct sorted ids. */
-    private fun parseModelIds(text: String): List<String> {
+    /** Parse OpenAI `data[].id` or Gemini `models[].name`, returning distinct sorted model ids. */
+    internal fun parseModelIds(text: String, format: ApiFormat): List<String> {
         val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
             ?: throw TranslationException(R.string.manga_translation_error_invalid_model_list)
-        val data = root["data"] as? kotlinx.serialization.json.JsonArray
+        val arrayName = if (format == ApiFormat.Gemini) "models" else "data"
+        val data = root[arrayName] as? kotlinx.serialization.json.JsonArray
             ?: throw TranslationException(R.string.manga_translation_error_missing_model_data)
+        val field = if (format == ApiFormat.Gemini) "name" else "id"
         return data.mapNotNull { item ->
             (item as? kotlinx.serialization.json.JsonObject)
-                ?.get("id")?.let { it as? kotlinx.serialization.json.JsonPrimitive }
-                ?.content?.trim()
+                ?.get(field)?.let { it as? kotlinx.serialization.json.JsonPrimitive }
+                ?.content?.trim()?.removePrefix("models/")
         }.filter { it.isNotEmpty() }.distinct().sorted()
     }
 

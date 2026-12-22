@@ -7,6 +7,8 @@
 
     <string name="manga_translation_enable_title">Enable Manga Translation</string>
     <string name="manga_translation_enable_subtitle">Show the translation control in the comic reader</string>
+    <string name="manga_translation_auto_title">Automatic Translation</string>
+    <string name="manga_translation_auto_subtitle">Translate visible pages and prefetch the next page while reading</string>
 
     <string name="manga_translation_section_service">Translation Service</string>
     <string name="manga_translation_service_footer">Only the recognized text is sent to the configured endpoint. Page images never leave the device.</string>
@@ -22,6 +24,8 @@
     <string name="manga_translation_provider_name_hint">e.g. OpenAI</string>
     <string name="manga_translation_provider_base_url_hint">https://api.openai.com/v1</string>
     <string name="manga_translation_provider_model_hint">e.g. gpt-4o-mini</string>
+    <string name="manga_translation_provider_prompt_override">Additional instructions (optional)</string>
+    <string name="manga_translation_provider_prompt_override_hint">e.g. Keep honorifics and character names consistent</string>
     <string name="manga_translation_save">Save</string>
     <string name="manga_translation_cancel">Cancel</string>
     <string name="manga_translation_selected">Selected</string>
@@ -74,6 +78,8 @@
     <!-- Failures and status messages surfaced to the user -->
     <string name="manga_translation_error_unknown">Unknown error</string>
     <string name="manga_translation_error_translate_failed">Translation failed</string>
+    <string name="manga_translation_error_stale">Translation was superseded by a newer request</string>
+    <string name="manga_translation_error_config_changed">Translation settings changed; try again</string>
     <string name="manga_translation_error_page_image_unavailable">Page image unavailable</string>
     <string name="manga_translation_error_page_image_decode">Could not decode the page image</string>
     <string name="manga_translation_error_recognizer_not_downloaded">OCR model not downloaded</string>

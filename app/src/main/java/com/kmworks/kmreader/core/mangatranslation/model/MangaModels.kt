@@ -127,10 +127,50 @@ data class PageTranslationKey(
 fun modelSignature(detectorSha256: String, recognizerSha256: String): String =
     listOf(detectorSha256, recognizerSha256, "android-4").joinToString(":")
 
-/** Source/target languages plus provider identity, mirroring iOS `providerSignature`. */
+/** Complete translation-affecting provider identity. API keys are deliberately never signed. */
 fun providerSignature(
     providerId: String,
     model: String,
     sourceLanguage: String,
     targetLanguage: String,
-): String = listOf(providerId, model, sourceLanguage, targetLanguage).joinToString("|")
+    baseUrl: String = "",
+    format: String = "",
+    contextSignature: String = "",
+    customPrompt: String = "",
+    enableThinking: Boolean? = false,
+    thinkingLength: String = ThinkingLength.DEFAULT.prefValue,
+    thinkingCapability: ModelThinkingCapability = ModelThinkingCapability(),
+): String = listOf(
+    providerId,
+    model,
+    baseUrl.trim().trimEnd('/'),
+    format,
+    sourceLanguage,
+    targetLanguage,
+    contextSignature,
+    "provider-v2",
+    customPrompt.trim(),
+    enableThinking?.toString().orEmpty(),
+    thinkingLength,
+    thinkingCapability.reasoning?.toString().orEmpty(),
+    thinkingCapability.efforts.joinToString(","),
+).joinToString("|")
+
+/** Resolve the exact signature used by both the reader key and the translation service. */
+fun TranslationProvider?.cacheSignature(
+    sourceLanguage: String,
+    targetLanguage: String,
+    metadataLines: List<String> = emptyList(),
+): String = providerSignature(
+    providerId = this?.id ?: "none",
+    model = this?.model ?: "none",
+    sourceLanguage = sourceLanguage,
+    targetLanguage = targetLanguage,
+    baseUrl = this?.baseUrl ?: "none",
+    format = this?.format?.name ?: "none",
+    contextSignature = metadataLines.joinToString("\n"),
+    customPrompt = this?.promptOverride.orEmpty(),
+    enableThinking = this?.enableThinking,
+    thinkingLength = this?.thinkingLength ?: "none",
+    thinkingCapability = this?.thinkingCapability ?: ModelThinkingCapability(),
+)

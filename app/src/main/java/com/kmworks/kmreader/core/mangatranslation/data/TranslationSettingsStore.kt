@@ -19,6 +19,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
+import com.kmworks.kmreader.core.mangatranslation.model.cacheSignature
 
 private val Context.mangaTranslationSettings by preferencesDataStore(name = "manga_translation")
 
@@ -36,6 +37,7 @@ private val Context.mangaTranslationSettings by preferencesDataStore(name = "man
 class TranslationSettingsStore @Inject constructor(
     @ApplicationContext context: Context,
     private val serverConfig: ServerConfigStore,
+    private val secrets: TranslationSecretStore,
 ) {
     private val store = context.mangaTranslationSettings
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -62,6 +64,7 @@ class TranslationSettingsStore @Inject constructor(
         val raw = prefs[stringPreferencesKey(PROVIDERS_KEY)] ?: return@map emptyList()
         runCatching { json.decodeFromString<List<TranslationProvider>>(raw) }
             .getOrDefault(emptyList())
+            .map { provider -> provider.copy(apiKey = secrets.decrypt(provider.apiKey)) }
     }
 
     suspend fun currentPreferences(): TranslationPreferences = preferences.first()
@@ -78,6 +81,15 @@ class TranslationSettingsStore @Inject constructor(
     }
 
     suspend fun setEnabled(enabled: Boolean) = setPreferences { it.copy(enabled = enabled) }
+
+    suspend fun setAutoTranslate(enabled: Boolean) = setPreferences { it.copy(autoTranslate = enabled) }
+
+    suspend fun bookTranslationOverride(bookId: String): Boolean? =
+        currentPreferences().bookTranslationOverrides[bookId]
+
+    suspend fun setBookTranslationOverride(bookId: String, enabled: Boolean) = setPreferences { prefs ->
+        prefs.copy(bookTranslationOverrides = prefs.bookTranslationOverrides + (bookId to enabled))
+    }
 
     suspend fun setProvider(id: String?) = setPreferences { it.copy(providerId = id) }
 
@@ -105,7 +117,8 @@ class TranslationSettingsStore @Inject constructor(
                 runCatching { json.decodeFromString<List<TranslationProvider>>(raw) }.getOrNull()
             }.orEmpty().toMutableList()
             val idx = current.indexOfFirst { it.id == provider.id }
-            if (idx >= 0) current[idx] = provider else current.add(provider)
+            val secured = provider.copy(apiKey = secrets.encrypt(provider.apiKey))
+            if (idx >= 0) current[idx] = secured else current.add(secured)
             prefs[key] = json.encodeToString(current.toList())
         }
     }
@@ -136,12 +149,7 @@ class TranslationSettingsStore @Inject constructor(
     suspend fun providerSignature(): String {
         val prefs = currentPreferences()
         val provider = currentProvider()
-        return com.kmworks.kmreader.core.mangatranslation.model.providerSignature(
-            providerId = provider?.id ?: "none",
-            model = provider?.model ?: "none",
-            sourceLanguage = prefs.sourceLanguage,
-            targetLanguage = prefs.targetLanguage,
-        )
+        return provider.cacheSignature(prefs.sourceLanguage, prefs.targetLanguage)
     }
 
     companion object {
