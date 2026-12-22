@@ -2,6 +2,8 @@ package com.kmworks.kmreader.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kmworks.kmreader.core.auth.ProtectedAccessController
+import com.kmworks.kmreader.core.auth.ProtectedAccessGate
 import com.kmworks.kmreader.core.data.DetailRepository
 import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.download.DownloadRepository
@@ -68,7 +70,14 @@ class RootViewModel @Inject constructor(
     private val bookmarkRepository: EpubBookmarkRepository,
     private val localLibraries: LocalLinkedLibraryManager,
     private val progressSyncService: ProgressSyncService,
+    val protectedAccess: ProtectedAccessController,
 ) : ViewModel() {
+
+    /** Protected-server access gate: the root renders an instance only once this allows it. */
+    val protectedGate: StateFlow<ProtectedAccessGate> = protectedAccess.gate
+
+    /** Drives FLAG_SECURE while a protected server is unlocked with background-lock enabled. */
+    val maskSnapshots: StateFlow<Boolean> = protectedAccess.maskSnapshots
 
     val config: StateFlow<ServerConfig?> = configStore.config
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -184,6 +193,9 @@ class RootViewModel @Inject constructor(
      * into one of them — this app schedules no periodic scan.
      */
     fun onForeground() {
+        // The protected-server gate sees the same trip (iOS sceneDidBecomeActive): a server locked
+        // in the background either prompts once or leaves for the configured safe instance.
+        protectedAccess.onForeground()
         // The collector below opens a fresh stream after the ON_STOP disconnect. When the server was
         // unreachable, probe independently of that stream so disabling SSE does not disable recovery.
         val alreadyForeground = foreground.value
@@ -212,6 +224,9 @@ class RootViewModel @Inject constructor(
      * iOS disconnect in `scenePhase == .background`). The cursor is kept, so the return trip resumes the stream.
      */
     fun onBackground() {
+        // Lock a protected server before anything else (iOS sceneDidEnterBackground): the cover
+        // goes up and the cached authentication is revoked for the next return.
+        protectedAccess.onBackground()
         // Stop first, so the log names the lifecycle trip ("background") instead of the collector's echo of it.
         sseService.stop("background")
         foreground.value = false
@@ -232,6 +247,11 @@ class RootViewModel @Inject constructor(
         // the loop's own exponential backoff already owns the stretch and an extra dial every half minute would
         // only add noise to a real outage.
         if (!foreground.value || !sseEnabled.value || serverReachability.offline.value) {
+            notConnectedSince = 0L
+            return
+        }
+        // A locked (or still unlocking) protected instance stays silent: no dial until the gate opens.
+        if (protectedAccess.gate.value !is ProtectedAccessGate.Unlocked) {
             notConnectedSince = 0L
             return
         }
@@ -303,9 +323,16 @@ class RootViewModel @Inject constructor(
         failoverCoordinator.start()
         // SSE: hold the long connection only while a session exists, the switch is on and the app
         // is foregrounded. In particular, a failover/client rebuild during ON_STOP must not dial again.
+        // The protected-server gate joins the same condition (iOS activates the instance only after
+        // the unlock): a locked or not-yet-unlocked instance keeps no live connection at all.
         viewModelScope.launch {
-            combine(sessionManager.clients, appSettings.sseEnabled, foreground) { clients, enabled, isForeground ->
-                Triple(clients, enabled, isForeground)
+            combine(
+                sessionManager.clients,
+                appSettings.sseEnabled,
+                foreground,
+                protectedAccess.gate,
+            ) { clients, enabled, isForeground, gate ->
+                Triple(clients, enabled, isForeground && gate is ProtectedAccessGate.Unlocked)
             }
                 .distinctUntilChanged()
                 .collect { (clients, enabled, isForeground) ->
@@ -397,6 +424,7 @@ class RootViewModel @Inject constructor(
         }
         viewModelScope.launch {
             if (identity.isNotEmpty()) sessionTokens.clear(identity)
+            protectedAccess.onExplicitLogout()
             configStore.clearActiveSession()
         }
         // The session ends here: drop the resume cursor too, so the next sign-in starts from a live stream instead of

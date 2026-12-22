@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -472,6 +473,28 @@ fun ServerEditScreen(
             state.error?.let { error ->
                 Spacer(Modifier.height(12.dp))
                 ServerEditHint(error, error = true)
+            }
+
+            // Privacy (mirrors the iOS ServerEditView Privacy section): a protected server hides
+            // from the normal list and requires device authentication before switching to it.
+            // Enabling needs a device that can authenticate; changing the flag authenticates on save.
+            Spacer(Modifier.height(16.dp))
+            SettingsSection(
+                title = stringResource(R.string.protected_privacy_title),
+                footer = if (!state.canAuthenticate && !state.protected) {
+                    stringResource(R.string.protected_requires_auth)
+                } else {
+                    null
+                },
+            ) {
+                SettingsSwitchRow(
+                    title = stringResource(R.string.protected_server_toggle),
+                    subtitle = stringResource(R.string.protected_server_toggle_hint),
+                    checked = state.protected,
+                    onCheckedChange = viewModel::updateProtected,
+                    icon = Icons.Outlined.Lock,
+                    enabled = state.canAuthenticate || state.protected,
+                )
             }
             Spacer(Modifier.height(24.dp))
         }

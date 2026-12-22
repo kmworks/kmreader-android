@@ -29,6 +29,12 @@ data class ServerInstance(
     val password: String = "",
     val apiKey: String = "",
     val isAdmin: Boolean = false,
+    /**
+     * Protected server (mirrors iOS KomgaInstance.protected): hidden from the normal server list
+     * and gated behind device authentication before the app may switch to it or render it.
+     * Missing on rows written before the flag existed, which behave as unprotected.
+     */
+    val protected: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val lastUsedAt: Long = System.currentTimeMillis(),
 ) {
@@ -91,6 +97,7 @@ data class ServerInstance(
             name: String = "",
             endpoints: List<ServerEndpoint> = emptyList(),
             cacheKeyUrl: String = "",
+            protected: Boolean = false,
         ): ServerInstance {
             // Refresh the login address in place: normalized() keeps the first duplicate, so simply
             // appending a new endpoint here would silently discard newly entered custom headers.
@@ -120,6 +127,7 @@ data class ServerInstance(
                 password = config.password,
                 apiKey = config.apiKey,
                 isAdmin = config.isAdmin,
+                protected = protected,
                 createdAt = createdAt ?: System.currentTimeMillis(),
                 lastUsedAt = System.currentTimeMillis(),
             )
