@@ -184,7 +184,7 @@ fun ReaderOptionsMenu(
     onOpenPreviousBook: (() -> Unit)? = null,
     /** Opens the next book; null when there is none (the entry is hidden, mirroring canOpenNextBook). */
     onOpenNextBook: (() -> Unit)? = null,
-    /** Effective translation state for THIS book (global default or per-book override), for the toggle. */
+    /** Effective automatic state for THIS book (global policy or per-book override), for the toggle. */
     translationEnabled: Boolean = false,
     /** Force-enable/disable translation for this book only (iOS menu "Translate"). */
     onTranslationToggle: (Boolean) -> Unit = {},

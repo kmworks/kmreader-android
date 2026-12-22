@@ -13,8 +13,6 @@ import com.kmworks.kmreader.core.mangatranslation.model.TranslatedBlock
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationProvider
 import kotlinx.serialization.SerialName
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -52,8 +50,6 @@ class TranslationProviderClient @Inject constructor() {
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
-    /** Bound paid requests across visible pages, prefetch, retries and settings probes. */
-    private val requestSlots = Semaphore(CLOUD_TRANSLATION_CONCURRENCY)
 
     /**
      * Translate [segments] with [provider]. Returns one [TranslatedBlock] per input id.
@@ -65,10 +61,8 @@ class TranslationProviderClient @Inject constructor() {
         systemPrompt: String,
         enableThinking: Boolean? = false,
         thinkingLength: ThinkingLength = ThinkingLength.DEFAULT,
-    ): List<TranslatedBlock> = requestSlots.withPermit {
-        withContext(Dispatchers.IO) {
-            translateLocked(provider, segments, systemPrompt, enableThinking, thinkingLength)
-        }
+    ): List<TranslatedBlock> = withContext(Dispatchers.IO) {
+        translateLocked(provider, segments, systemPrompt, enableThinking, thinkingLength)
     }
 
     private fun translateLocked(
@@ -383,7 +377,6 @@ class TranslationProviderClient @Inject constructor() {
     }.getOrNull()
 
     companion object {
-        private const val CLOUD_TRANSLATION_CONCURRENCY = 2
         private val JSON_MEDIA = "application/json".toMediaType()
         private val unsupportedEffortPattern = Regex(
             "reasoning(?:[._]|\\s+)effort\\s+value\\s+[\"']([^\"']+)[\"']\\s+is\\s+not\\s+supported",

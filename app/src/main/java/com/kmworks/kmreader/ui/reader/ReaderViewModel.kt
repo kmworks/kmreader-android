@@ -88,6 +88,17 @@ data class ReaderTranslationConfiguration(
     val metadataLines: List<String> = emptyList(),
 )
 
+/** A per-book reader override outranks both global switches; null inherits their automatic policy. */
+internal fun resolveAutoTranslationEnabled(
+    globallyEnabled: Boolean,
+    automatic: Boolean,
+    bookOverride: Boolean?,
+): Boolean = when (bookOverride) {
+    true -> true
+    false -> false
+    null -> globallyEnabled && automatic
+}
+
 data class ReaderUiState(
     val status: ReaderPagesStatus = ReaderPagesStatus.Loading,
     /** The book these pages belong to (the reader stays open across books, so the screen keeps them apart). */
@@ -183,12 +194,13 @@ class ReaderViewModel @Inject constructor(
     ) { global, override -> override ?: global }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    /** Manual page translation follows translationEnabled; automatic scheduling has its own gate. */
+    /** Per-book Translate outranks the global automatic preference; manual translation uses translationEnabled. */
     val autoTranslationEnabled: StateFlow<Boolean> = combine(
-        translationEnabled,
-        translationSettings.preferences.map { it.autoTranslate },
-    ) { enabled, automatic -> enabled && automatic }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+        translationSettings.preferences,
+        _translationOverride,
+    ) { preferences, override ->
+        resolveAutoTranslationEnabled(preferences.enabled, preferences.autoTranslate, override)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Restarts visible-page scheduling when any translation-affecting setting or metadata changes. */
     val translationConfiguration: StateFlow<ReaderTranslationConfiguration> = combine(
