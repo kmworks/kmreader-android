@@ -84,6 +84,13 @@ class TranslationSettingsStore @Inject constructor(
 
     suspend fun setAutoTranslate(enabled: Boolean) = setPreferences { it.copy(autoTranslate = enabled) }
 
+    suspend fun bookTranslationOverride(bookId: String): Boolean? =
+        currentPreferences().bookTranslationOverrides[bookId]
+
+    suspend fun setBookTranslationOverride(bookId: String, enabled: Boolean) = setPreferences { prefs ->
+        prefs.copy(bookTranslationOverrides = prefs.bookTranslationOverrides + (bookId to enabled))
+    }
+
     suspend fun setProvider(id: String?) = setPreferences { it.copy(providerId = id) }
 
     suspend fun setModels(detectorId: String?, recognizerId: String?) =

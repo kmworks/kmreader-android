@@ -93,10 +93,14 @@ internal fun resolveAutoTranslationEnabled(
     globallyEnabled: Boolean,
     automatic: Boolean,
     bookOverride: Boolean?,
-): Boolean = when (bookOverride) {
-    true -> true
-    false -> false
-    null -> globallyEnabled && automatic
+    overrideResolved: Boolean = true,
+): Boolean {
+    if (!overrideResolved) return false
+    return when (bookOverride) {
+        true -> true
+        false -> false
+        null -> globallyEnabled && automatic
+    }
 }
 
 data class ReaderUiState(
@@ -182,11 +186,12 @@ class ReaderViewModel @Inject constructor(
 
     /** Whether manga translation is enabled for the active instance (settings gate for the reader control). */
     /**
-     * Per-book session override (iOS menu "Translate" toggle): null follows the global preference, a
-     * set value forces translation on/off for THIS book only. Reset when the book changes.
+     * Persisted per-book override: null follows the global policy, a set value forces translation
+     * on/off for THIS book. The resolved gate prevents auto scheduling before storage is restored.
      */
     private val _translationOverride = MutableStateFlow<Boolean?>(null)
     val translationOverride: StateFlow<Boolean?> = _translationOverride.asStateFlow()
+    private val _translationOverrideResolved = MutableStateFlow(false)
 
     val translationEnabled: StateFlow<Boolean> = combine(
         translationSettings.preferences.map { it.enabled },
@@ -198,8 +203,9 @@ class ReaderViewModel @Inject constructor(
     val autoTranslationEnabled: StateFlow<Boolean> = combine(
         translationSettings.preferences,
         _translationOverride,
-    ) { preferences, override ->
-        resolveAutoTranslationEnabled(preferences.enabled, preferences.autoTranslate, override)
+        _translationOverrideResolved,
+    ) { preferences, override, resolved ->
+        resolveAutoTranslationEnabled(preferences.enabled, preferences.autoTranslate, override, resolved)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     /** Restarts visible-page scheduling when any translation-affecting setting or metadata changes. */
@@ -334,7 +340,8 @@ class ReaderViewModel @Inject constructor(
         _translations.value = emptyMap()
         _translationVisible.value = emptySet()
         _regionColors.value = emptyMap()
-        _translationOverride.value = null // per-book override applies only to the book it was set on
+        _translationOverride.value = null
+        _translationOverrideResolved.value = false
         readingProgressNamespace = null
         val generation = ++loadGeneration
         // Local page indexes are per book; a sibling opened through the reader must not reuse them.
@@ -377,6 +384,15 @@ class ReaderViewModel @Inject constructor(
         // coroutine's remaining work stale even when the dto id matches again.
         fun isCurrent(): Boolean = generation == loadGeneration && _uiState.value.bookDtoId == dtoId
         viewModelScope.launch {
+            val restoredOverride = runCatching {
+                translationSettings.bookTranslationOverride(dtoId)
+            }.getOrDefault(null)
+            if (!isCurrent()) return@launch
+            // A user tap during restoration wins over the older stored value.
+            if (!_translationOverrideResolved.value) {
+                _translationOverride.value = restoredOverride
+                _translationOverrideResolved.value = true
+            }
             // A cold restore can compose the reader before SessionManager has finished building its
             // client: every repository answers empty while that client is missing, which used to
             // commit Error for a server book with no retry. contentSession publishes a server only
@@ -847,12 +863,16 @@ class ReaderViewModel @Inject constructor(
     }
 
     /**
-     * Force-enable or force-disable translation for the CURRENT book only (iOS reader menu "Translate").
-     * The override is session-scoped and cleared on book change, so it never affects other books. Toggling
-     * drives translationEnabled, which the reader observes to start/stop auto-translation and the overlay.
+     * Persist a per-book override in the active instance. It outranks global defaults on every future
+     * visit until changed again; toggling also updates the current reader immediately.
      */
     fun setBookTranslationEnabled(enabled: Boolean) {
+        val dtoId = _uiState.value.bookDtoId ?: return
         _translationOverride.value = enabled
+        _translationOverrideResolved.value = true
+        viewModelScope.launch {
+            translationSettings.setBookTranslationOverride(dtoId, enabled)
+        }
     }
 
     /**

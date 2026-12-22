@@ -5,6 +5,7 @@ import com.kmworks.kmreader.core.mangatranslation.model.RegionLabel
 import com.kmworks.kmreader.core.mangatranslation.model.TranslationPreferences
 import com.kmworks.kmreader.core.mangatranslation.model.modelSignature
 import com.kmworks.kmreader.core.mangatranslation.model.providerSignature
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -144,6 +145,18 @@ class MangaModelsTest {
             """{"enabled":true,"sourceLanguage":"ja","targetLanguage":"zh-CN"}""",
         )
         assertTrue(decoded.autoTranslate)
+        assertTrue(decoded.bookTranslationOverrides.isEmpty())
+    }
+
+    @Test
+    fun `book translation overrides survive preferences serialization`() {
+        val original = TranslationPreferences(
+            bookTranslationOverrides = mapOf("book-on" to true, "book-off" to false),
+        )
+        val decoded = Json.Default.decodeFromString<TranslationPreferences>(
+            Json.Default.encodeToString(original),
+        )
+        assertEquals(original.bookTranslationOverrides, decoded.bookTranslationOverrides)
     }
 
     @Test

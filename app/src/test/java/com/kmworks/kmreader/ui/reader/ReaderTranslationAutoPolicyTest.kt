@@ -26,4 +26,16 @@ class ReaderTranslationAutoPolicyTest {
     fun `book disabled overrides global automatic enabled`() {
         assertFalse(resolveAutoTranslationEnabled(globallyEnabled = true, automatic = true, bookOverride = false))
     }
+
+    @Test
+    fun `unresolved stored override blocks automatic scheduling`() {
+        assertFalse(
+            resolveAutoTranslationEnabled(
+                globallyEnabled = true,
+                automatic = true,
+                bookOverride = null,
+                overrideResolved = false,
+            ),
+        )
+    }
 }

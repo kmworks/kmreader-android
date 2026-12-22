@@ -51,6 +51,8 @@ data class TranslationPreferences(
     val targetLanguage: String = "zh-CN",
     /** Include series title/author/genres in the prompt (mirrors iOS includeMetadata). */
     val includeMetadata: Boolean = false,
+    /** Per-book automatic/feature overrides, keyed by Komga DTO id within this instance. */
+    val bookTranslationOverrides: Map<String, Boolean> = emptyMap(),
 )
 
 /** One file of a downloadable model, pinned by exact revision URL + sha256. */
