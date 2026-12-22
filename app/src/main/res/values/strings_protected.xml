@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Protected servers (mirrors the iOS protected-server feature strings) -->
+    <string name="protected_auth_prompt_title">KMReader</string>
+    <string name="protected_auth_unlock_reason">Authenticate to unlock this protected server.</string>
+    <string name="protected_auth_show_reason">Authenticate to show protected servers.</string>
+    <string name="protected_auth_change_reason">Authenticate to change protection for this server.</string>
+    <string name="protected_auth_unavailable">Device authentication is not available on this device.</string>
+    <string name="protected_auth_failed">Authentication failed.</string>
+    <string name="protected_locked_title">Server Locked</string>
+    <string name="protected_locked_message">This protected server was locked when the app went to the background. Authenticate to continue, or leave for another instance.</string>
+    <string name="protected_unlock">Unlock</string>
+    <string name="protected_leave">Leave</string>
+    <string name="protected_privacy_title">Privacy</string>
+    <string name="protected_server_toggle">Protected Server</string>
+    <string name="protected_server_toggle_hint">Hide this server from the normal server list and require device authentication before switching to it.</string>
+    <string name="protected_requires_auth">Protected servers require device authentication, which is not available on this device.</string>
+    <string name="protected_show_servers">Show Protected Servers</string>
+    <string name="protected_visibility_footer">Protected servers stay hidden until you authenticate. They are hidden again when the app goes to the background.</string>
+    <string name="protected_lock_section_title">Protected Servers</string>
+    <string name="protected_lock_in_background">Lock When Leaving the App</string>
+    <string name="protected_leave_automatically">Switch Automatically</string>
+    <string name="protected_leave_target">Switch To</string>
+    <string name="protected_lock_footer_manual">A protected server locks when the app goes to the background and asks you to authenticate when you return. After a restart, the app opens On My Device instead.</string>
+    <string name="protected_lock_footer_auto">Leaving the app always leaves a protected server. When you return, or after a restart, the app switches to the server chosen here without asking, or opens it offline if unreachable. Any other failure opens On My Device.</string>
+</resources>

@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kmworks.kmreader.core.auth.DeviceAuthenticationService
 import com.kmworks.kmreader.ui.AppRoot
 import com.kmworks.kmreader.ui.components.LocalCardDisplay
 import com.kmworks.kmreader.ui.reader.ReaderVolumeKeyDispatcher
@@ -18,9 +19,25 @@ import com.kmworks.kmreader.ui.settings.SettingsPrefsViewModel
 import com.kmworks.kmreader.ui.theme.KMReaderTheme
 import com.kmworks.kmreader.ui.theme.LocalAppUiStyle
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
+
+    // The BiometricPrompt needs a foreground FragmentActivity: hand the singleton authentication
+    // service this one while it is resumed, so the protected-server gate can prompt from anywhere.
+    @Inject lateinit var deviceAuth: DeviceAuthenticationService
+
+    override fun onResume() {
+        super.onResume()
+        deviceAuth.attach(this)
+    }
+
+    override fun onPause() {
+        deviceAuth.detach(this)
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

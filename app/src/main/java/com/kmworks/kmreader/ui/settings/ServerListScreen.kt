@@ -106,6 +106,11 @@ fun ServerListScreen(
     viewModel: ServerListViewModel = hiltViewModel(),
 ) {
     val instances by viewModel.instances.collectAsStateWithLifecycle()
+    // Protected servers stay out of the normal list until the user authenticates through the
+    // visibility toggle (iOS visibleInstances); the gate hides them again on backgrounding.
+    val visibleInstances by viewModel.visibleInstances.collectAsStateWithLifecycle()
+    val hasProtectedServers by viewModel.hasProtectedServers.collectAsStateWithLifecycle()
+    val showProtectedServers by viewModel.showProtectedServers.collectAsStateWithLifecycle()
     val activeConfig by viewModel.activeConfig.collectAsStateWithLifecycle()
     val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     // On My Device owns the session: no card is current and there is no server session to end.
@@ -119,7 +124,9 @@ fun ServerListScreen(
     var showLogoutConfirm by remember { mutableStateOf(false) }
 
     // Refresh the latency badges each time the list is shown (the store throttles repeat probes).
-    LaunchedEffect(instances) { viewModel.probeEndpoints(instances) }
+    // Hidden protected servers are not probed: their addresses must not leak into network traffic
+    // or health badges while the user has not revealed them.
+    LaunchedEffect(visibleInstances) { viewModel.probeEndpoints(visibleInstances) }
 
     val switchNotice by viewModel.switchNotice.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -198,7 +205,7 @@ fun ServerListScreen(
                 )
                 Spacer(Modifier.height(10.dp))
             }
-            items(instances, key = { it.id }) { instance ->
+            items(visibleInstances, key = { it.id }) { instance ->
                 // The active instance is the one whose session is signed in to *any* of its addresses,
                 // not necessarily the address currently configured (it may fail over later). A saved
                 // address alone does not make a card current: On My Device keeps the Komga credentials
@@ -227,6 +234,19 @@ fun ServerListScreen(
             }
             item {
                 Spacer(Modifier.height(4.dp))
+                // Visibility toggle for protected servers (iOS showProtectedServersBinding):
+                // revealing authenticates; hiding is always free.
+                if (hasProtectedServers) {
+                    SettingsSection(footer = stringResource(R.string.protected_visibility_footer)) {
+                        SettingsSwitchRow(
+                            title = stringResource(R.string.protected_show_servers),
+                            checked = showProtectedServers,
+                            onCheckedChange = viewModel::setShowProtectedServers,
+                            icon = Icons.Outlined.VerifiedUser,
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
                 if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
                     AppSecondaryButton(
                         text = stringResource(R.string.server_add),
@@ -263,6 +283,16 @@ fun ServerListScreen(
                             Text(stringResource(R.string.server_logout))
                         }
                     }
+                }
+            }
+            if (hasProtectedServers) {
+                item {
+                    Spacer(Modifier.height(8.dp))
+                    // Background lock / automatic leaving (iOS ProtectedServerLockSection).
+                    ProtectedServerLockSection(
+                        viewModel = viewModel,
+                        servers = instances.filterNot { it.protected },
+                    )
                 }
             }
         }

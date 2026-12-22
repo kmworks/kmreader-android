@@ -94,6 +94,44 @@ class AppSettingsStore @Inject constructor(
         store.edit { prefs -> prefs[Keys.UI_STYLE] = style }
     }
 
+    // --- Protected servers (mirrors the iOS AppConfig flags of the same names) -------------------
+
+    /** Whether the server list currently reveals protected instances; reset on backgrounding and logout. */
+    val showProtectedServers: Flow<Boolean> = store.data.map { prefs ->
+        prefs[Keys.SHOW_PROTECTED_SERVERS] ?: false
+    }
+
+    suspend fun setShowProtectedServers(show: Boolean) {
+        store.edit { prefs -> prefs[Keys.SHOW_PROTECTED_SERVERS] = show }
+    }
+
+    /** Lock a protected server when the app goes to the background (iOS lockProtectedServersInBackground). */
+    val lockProtectedServersInBackground: Flow<Boolean> = store.data.map { prefs ->
+        prefs[Keys.LOCK_PROTECTED_IN_BACKGROUND] ?: false
+    }
+
+    suspend fun setLockProtectedServersInBackground(lock: Boolean) {
+        store.edit { prefs -> prefs[Keys.LOCK_PROTECTED_IN_BACKGROUND] = lock }
+    }
+
+    /** Leave a locked protected server for a safe instance instead of prompting (iOS leaveProtectedServerAutomatically). */
+    val leaveProtectedServerAutomatically: Flow<Boolean> = store.data.map { prefs ->
+        prefs[Keys.LEAVE_PROTECTED_AUTOMATICALLY] ?: false
+    }
+
+    suspend fun setLeaveProtectedServerAutomatically(leave: Boolean) {
+        store.edit { prefs -> prefs[Keys.LEAVE_PROTECTED_AUTOMATICALLY] = leave }
+    }
+
+    /** Automatic-leave target instance id; blank means On My Device (iOS protectedServerLeaveInstanceId). */
+    val protectedServerLeaveInstanceId: Flow<String> = store.data.map { prefs ->
+        prefs[Keys.PROTECTED_LEAVE_INSTANCE_ID] ?: ""
+    }
+
+    suspend fun setProtectedServerLeaveInstanceId(id: String) {
+        store.edit { prefs -> prefs[Keys.PROTECTED_LEAVE_INSTANCE_ID] = id }
+    }
+
     /** True black dark theme (OLED, default on). */
     val trueBlackDark: Flow<Boolean> = store.data.map { prefs ->
         prefs[Keys.TRUE_BLACK] ?: true
@@ -587,6 +625,12 @@ class AppSettingsStore @Inject constructor(
         val SSE_NOTIFY = booleanPreferencesKey("sse_notify")
         val NETWORK_TIMEOUT_SECONDS = intPreferencesKey("network_timeout_seconds")
         val DOWNLOAD_CONCURRENCY = intPreferencesKey("download_concurrency")
+        // Protected servers (mirror the iOS UserDefaults keys of the same names). Device-level and
+        // deliberately NOT cloud-synced: privacy choices must not travel to another device.
+        val SHOW_PROTECTED_SERVERS = booleanPreferencesKey("showProtectedServers")
+        val LOCK_PROTECTED_IN_BACKGROUND = booleanPreferencesKey("lockProtectedServersInBackground")
+        val LEAVE_PROTECTED_AUTOMATICALLY = booleanPreferencesKey("leaveProtectedServerAutomatically")
+        val PROTECTED_LEAVE_INSTANCE_ID = stringPreferencesKey("protectedServerLeaveInstanceId")
         val IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
         val PAGE_CACHE_LIMIT_MB = intPreferencesKey("page_cache_limit_mb")
         val COVER_CACHE_LIMIT_MB = intPreferencesKey("cover_cache_limit_mb")

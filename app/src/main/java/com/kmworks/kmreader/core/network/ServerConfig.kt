@@ -285,6 +285,8 @@ class ServerConfigStore(private val context: Context) {
                     name = trimmedName.ifBlank { existing.name },
                     endpoints = existing.endpoints,
                     cacheKeyUrl = existing.cacheKeyUrl,
+                    // Re-logging in must not silently strip the server's privacy flag.
+                    protected = existing.protected,
                 )
             } else {
                 ServerInstance.fromConfig(config, name = trimmedName)

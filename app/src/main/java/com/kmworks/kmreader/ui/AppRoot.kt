@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -83,6 +84,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.auth.canRender
+import com.kmworks.kmreader.core.auth.isCoverPresented
+import com.kmworks.kmreader.core.auth.protectedGateKey
 import com.kmworks.kmreader.core.data.DetailIdRegistry
 import com.kmworks.kmreader.core.data.StableIds
 import com.kmworks.kmreader.core.local.session.ActiveSession
@@ -157,6 +161,13 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+/** Unwraps the activity from a Compose context (the theme wrappers sit between us and it). */
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /**
  * One full-screen page pushed above the tab skeleton.
@@ -400,6 +411,22 @@ fun AppRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Protected-server gate: collected before the session gate returns, so the lock/leave calls in
+    // the lifecycle observer above are always backed by a current state. FLAG_SECURE keeps the
+    // unlocked protected server out of the app-switcher snapshot (iOS masksAppSwitcherSnapshot).
+    val protectedGate by rootViewModel.protectedGate.collectAsStateWithLifecycle()
+    val maskSnapshots by rootViewModel.maskSnapshots.collectAsStateWithLifecycle()
+    val hostActivity = LocalContext.current.findActivity()
+    DisposableEffect(hostActivity, maskSnapshots) {
+        val window = hostActivity?.window
+        if (maskSnapshots) {
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose { window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+
     when (sessionGate) {
         SessionGate.Loading -> {
             Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
@@ -418,6 +445,16 @@ fun AppRoot(
     // out of the bar — everything there is already on the device — while Lists is offered because the
     // catalog derives collections and read lists from the ComicInfo its files declare.
     val activeSession by rootViewModel.activeSession.collectAsStateWithLifecycle()
+    // Nothing of a protected instance is composed before its gate unlocks (iOS canRender): a cold
+    // launch shows the cover instead of flashing the shelf and firing its first queries. Locked
+    // and unlocking still render here — the instance stays mounted UNDER the cover drawn at the
+    // bottom of the root, so the open reader survives the lock.
+    val gateKey = activeSession.protectedGateKey
+    if (gateKey == null || !protectedGate.canRender(gateKey)) {
+        ProtectedGateCover(gate = protectedGate, protectedAccess = rootViewModel.protectedAccess)
+        return
+    }
+
     // Instance identity changes (switch / login / local / logout) advance this epoch. Folding it into
     // each tab's saveable-state key drops the old scroll positions on a switch — including switching
     // back to a server whose ActiveSession compares equal, which is exactly what "don't restore the
@@ -1109,6 +1146,12 @@ fun AppRoot(
         // launch is announced on whatever page the user is on.
         if (updateState.dialogVisible) {
             UpdateAvailableDialog(state = updateState, onDismiss = updateViewModel::dismissDialog)
+        }
+        // The lock cover sits above everything, including the update dialog and the open reader:
+        // the instance stays composed underneath (canRender passed), but nothing is visible or
+        // tappable until authentication succeeds or the user leaves for a safe instance.
+        if (protectedGate.isCoverPresented) {
+            ProtectedGateCover(gate = protectedGate, protectedAccess = rootViewModel.protectedAccess)
         }
         }
     }

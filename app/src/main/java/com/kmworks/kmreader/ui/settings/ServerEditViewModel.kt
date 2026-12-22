@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.UserDto
+import com.kmworks.kmreader.core.auth.DeviceAuthenticator
+import com.kmworks.kmreader.core.auth.ProtectedAccessController
 import com.kmworks.kmreader.core.data.CoverUrlRegistry
 import com.kmworks.kmreader.core.network.ApiClients
 import com.kmworks.kmreader.core.network.CustomHttpHeader
@@ -42,6 +44,8 @@ class ServerEditViewModel @Inject constructor(
     private val configStore: ServerConfigStore,
     private val sessionTokens: SessionTokenStore,
     private val healthStore: ServerEndpointHealthStore,
+    private val deviceAuth: DeviceAuthenticator,
+    private val protectedAccess: ProtectedAccessController,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -56,6 +60,10 @@ class ServerEditViewModel @Inject constructor(
         val password: String = "",
         val apiKey: String = "",
         val verifying: Boolean = false,
+        /** Protected server flag (iOS ServerEditView.protected); changing it authenticates on save. */
+        val protected: Boolean = false,
+        /** Whether device authentication exists on this device (gates enabling protection). */
+        val canAuthenticate: Boolean = false,
         /** Snapshot of the last successfully validated config; any field change since requires re-validation. */
         val verifiedConfig: ServerConfig? = null,
         val verifiedUser: UserDto? = null,
@@ -135,6 +143,8 @@ class ServerEditViewModel @Inject constructor(
             username = instance.username,
             password = instance.password,
             apiKey = instance.apiKey,
+            protected = instance.protected,
+            canAuthenticate = deviceAuth.canAuthenticate(),
         )
         healthStore.probeEndpoints(instance.toConfig(), endpoints)
     }
@@ -178,6 +188,7 @@ class ServerEditViewModel @Inject constructor(
     fun updateUsername(value: String) = _state.update { it.copy(username = value, error = null) }
     fun updatePassword(value: String) = _state.update { it.copy(password = value, error = null) }
     fun updateApiKey(value: String) = _state.update { it.copy(apiKey = value, error = null) }
+    fun updateProtected(value: Boolean) = _state.update { it.copy(protected = value, error = null) }
 
     fun addEndpoint() = _state.update {
         it.copy(endpoints = it.endpoints + ServerEndpoint(url = ""), error = null)
@@ -261,6 +272,13 @@ class ServerEditViewModel @Inject constructor(
         val state = _state.value
         val original = state.original ?: return
         if (!state.canSave) return
+        // Enabling protection on a device that cannot authenticate would lock the user out without
+        // any way back in (iOS disables the toggle and blocks the save the same way).
+        val protectionChanged = state.protected != original.protected
+        if (protectionChanged && state.protected && !state.canAuthenticate) {
+            _state.update { it.copy(error = appContext.getString(R.string.protected_auth_unavailable)) }
+            return
+        }
         val activeUrl = ServerEndpoint.normalizeServerUrl(state.activeUrl)
         val endpoints = ServerEndpoint.normalized(state.endpoints + ServerEndpoint(url = activeUrl))
         // When credentials were validated, refresh the admin flag from the server roles; otherwise keep the original value
@@ -277,9 +295,21 @@ class ServerEditViewModel @Inject constructor(
             password = state.password,
             apiKey = state.apiKey.trim(),
             isAdmin = isAdmin,
+            protected = state.protected,
         )
         _state.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
+            // Changing the protection flag itself requires device authentication (iOS saveChanges):
+            // nobody gets to protect — or unprotect — a server without proving it is their device.
+            if (protectionChanged) {
+                val authenticated = deviceAuth.authenticate(
+                    appContext.getString(R.string.protected_auth_change_reason),
+                )
+                if (!authenticated) {
+                    _state.update { it.copy(saving = false) }
+                    return@launch
+                }
+            }
             // The edited instance is active when the session is signed in to any of its addresses.
             val active = configStore.config.first()
             val wasActive = active != null &&
@@ -300,6 +330,8 @@ class ServerEditViewModel @Inject constructor(
                 val identityChanged = updated.sessionIdentity != original.sessionIdentity
                 configStore.save(updated.toConfig(), bumpEpoch = identityChanged)
             }
+            // The gate keeps a synchronous copy of the active instance's flag (iOS Current.protected).
+            protectedAccess.refreshProtectionFlag()
             _state.update { it.copy(saving = false, saved = true) }
         }
     }

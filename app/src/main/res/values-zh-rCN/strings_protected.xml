@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 受保护服务器（对齐 iOS 受保护服务器功能文案） -->
+    <string name="protected_auth_prompt_title">KMReader</string>
+    <string name="protected_auth_unlock_reason">验证身份以解锁此受保护服务器。</string>
+    <string name="protected_auth_show_reason">验证身份以显示受保护的服务器。</string>
+    <string name="protected_auth_change_reason">验证身份以更改此服务器的保护设置。</string>
+    <string name="protected_auth_unavailable">此设备不支持设备身份验证。</string>
+    <string name="protected_auth_failed">身份验证失败。</string>
+    <string name="protected_locked_title">服务器已锁定</string>
+    <string name="protected_locked_message">应用进入后台时，此受保护服务器已锁定。验证身份以继续，或切换到其他实例。</string>
+    <string name="protected_unlock">解锁</string>
+    <string name="protected_leave">离开</string>
+    <string name="protected_privacy_title">隐私</string>
+    <string name="protected_server_toggle">受保护服务器</string>
+    <string name="protected_server_toggle_hint">在常规服务器列表中隐藏此服务器，切换前需要验证设备身份。</string>
+    <string name="protected_requires_auth">受保护服务器需要设备身份验证，而此设备不支持。</string>
+    <string name="protected_show_servers">显示受保护服务器</string>
+    <string name="protected_visibility_footer">受保护的服务器在验证身份前保持隐藏，应用进入后台后会重新隐藏。</string>
+    <string name="protected_lock_section_title">受保护服务器</string>
+    <string name="protected_lock_in_background">离开应用时锁定</string>
+    <string name="protected_leave_automatically">自动切换</string>
+    <string name="protected_leave_target">切换到</string>
+    <string name="protected_lock_footer_manual">受保护服务器会在应用进入后台时锁定，返回时需要验证身份。重启应用后将打开「本机」。</string>
+    <string name="protected_lock_footer_auto">离开应用时总是离开受保护服务器。返回或重启后，应用会直接切换到这里选择的服务器，无需询问，无法连接时则离线打开。其他任何失败都会打开「本机」。</string>
+</resources>
