@@ -27,7 +27,7 @@ import com.kmworks.kmreader.ui.reader.UpscalePreprocessingMode
  * Registered only on the page loader, and only for requests marked by [applyTo], so covers,
  * thumbnails and plain page loads keep the default decoder. Flow:
  *
- * 1. decode bounds only
+ * 1. use source dimensions carried by the page request, or decode bounds only when they are unknown
  * 2. [EnhancementCache] hit → return the cached enhanced bitmap (before the trigger, so a layout
  *    change cannot hide a page that was already upscaled)
  * 3. [UpscaleDecision]: not worth it → plain sampled decode of the source
@@ -54,13 +54,20 @@ class EnhancementDecoder private constructor(
     private val enhancer: ImageEnhancer,
     /** The page is cropped into its cell (a split spread half) rather than fitted; see the decision. */
     private val cover: Boolean,
+    /** Source dimensions already known from page metadata; 0 means a bounds pass is needed. */
+    private val metadataWidth: Int,
+    private val metadataHeight: Int,
 ) : Decoder {
 
     override suspend fun decode(): DecodeResult? {
-        val (srcWidth, srcHeight) = decodeBounds() ?: run {
-            // Malformed / unsupported source: leave it to the default decoder's error reporting.
-            warn("unreadable source, deferring to default decoder: $pageUrl")
-            return null
+        val (srcWidth, srcHeight) = if (metadataWidth > 0 && metadataHeight > 0) {
+            metadataWidth to metadataHeight
+        } else {
+            decodeBounds() ?: run {
+                // Malformed / unsupported source: leave it to the default decoder's error reporting.
+                warn("unreadable source, deferring to default decoder: $pageUrl")
+                return null
+            }
         }
 
         val cacheKey = EnhancementCache.cacheKey(pageUrl, config.denoise, config.precision)
@@ -296,7 +303,19 @@ class EnhancementDecoder private constructor(
             val cover = extras[KEY_COVER] == true
             Log.i(TAG, "marked for upscaling: $pageUrl (mode=${config.mode}, denoise=${config.denoise}, preprocessing=${config.preprocessingMode}, priority=$priority, cover=$cover)")
             AppLog.i(APP_TAG, "marked for upscaling (mode=${config.mode}, denoise=${config.denoise}, preprocessing=${config.preprocessingMode}, priority=$priority, cover=$cover)")
-            return EnhancementDecoder(result.source, pageUrl, config, priority, options, context, cache, enhancer, cover)
+            return EnhancementDecoder(
+                source = result.source,
+                pageUrl = pageUrl,
+                config = config,
+                priority = priority,
+                options = options,
+                context = context,
+                cache = cache,
+                enhancer = enhancer,
+                cover = cover,
+                metadataWidth = extras[KEY_SRC_WIDTH] ?: 0,
+                metadataHeight = extras[KEY_SRC_HEIGHT] ?: 0,
+            )
         }
     }
 
@@ -319,6 +338,8 @@ class EnhancementDecoder private constructor(
         private val KEY_PREPROCESSING = Extras.Key(default = UpscalePreprocessingMode.Cpu.name)
         private val KEY_PRIORITY = Extras.Key(default = ImageEnhancer.PRIORITY_VISIBLE)
         private val KEY_COVER = Extras.Key(default = false)
+        private val KEY_SRC_WIDTH = Extras.Key(default = 0)
+        private val KEY_SRC_HEIGHT = Extras.Key(default = 0)
 
         private inline fun <reified T : Enum<T>> enumExtra(name: String?, fallback: T): T =
             if (name == null) fallback else enumValues<T>().firstOrNull { it.name == name } ?: fallback
@@ -329,7 +350,8 @@ class EnhancementDecoder private constructor(
          * [cover] tells the decision that the page is painted with `ContentScale.Crop` (one half of
          * a split spread), where the cell is half the page's aspect and the page is enlarged until
          * it covers the cell: the painted scale is then the larger of the two ratios, not the
-         * smaller one.
+         * smaller one. [srcWidth]/[srcHeight] are dimensions already reported for the page; pass
+         * 0/0 when unknown and the decoder will read the image header instead.
          */
         fun applyTo(
             builder: ImageRequest.Builder,
@@ -337,6 +359,8 @@ class EnhancementDecoder private constructor(
             pageUrl: String,
             priority: Int,
             cover: Boolean = false,
+            srcWidth: Int = 0,
+            srcHeight: Int = 0,
         ) {
             builder.extras.set(KEY_ENABLED, true)
             builder.extras.set(KEY_PAGE_URL, pageUrl)
@@ -347,6 +371,8 @@ class EnhancementDecoder private constructor(
             builder.extras.set(KEY_PREPROCESSING, config.preprocessingMode.name)
             builder.extras.set(KEY_PRIORITY, priority)
             builder.extras.set(KEY_COVER, cover)
+            builder.extras.set(KEY_SRC_WIDTH, srcWidth)
+            builder.extras.set(KEY_SRC_HEIGHT, srcHeight)
         }
     }
 }

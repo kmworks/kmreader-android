@@ -70,6 +70,11 @@ object Waifu2xBridge {
     @Volatile
     private var activePreprocessingMode: UpscalePreprocessingMode? = null
 
+    /** False when the native library is absent or cannot be loaded on this build/device. */
+    @Volatile
+    var available: Boolean = false
+        private set
+
     @Volatile
     var isVulkan: Boolean = false
         private set
@@ -87,7 +92,15 @@ object Waifu2xBridge {
     val isReady: Boolean get() = handle != 0L
 
     init {
-        System.loadLibrary("waifu2x-jni")
+        available = runCatching { System.loadLibrary("waifu2x-jni") }
+            .onFailure { error ->
+                Log.w(TAG, "waifu2x-jni not loadable on this build/device; upscaling unavailable", error)
+                AppLog.w(
+                    EnhancementDecoder.APP_TAG,
+                    "native library unavailable (${error::class.simpleName}: ${error.message}); using source pages",
+                )
+            }
+            .isSuccess
     }
 
     /**
@@ -101,6 +114,7 @@ object Waifu2xBridge {
         precision: UpscalePrecision = UpscalePrecision.Auto,
         preprocessingMode: UpscalePreprocessingMode = UpscalePreprocessingMode.Cpu,
     ): Boolean = mutex.withLock {
+        if (!available) return@withLock false
         if (handle != 0L && activeModel == model && activePrecision == precision &&
             activePreprocessingMode == preprocessingMode
         ) return@withLock true
@@ -228,11 +242,13 @@ object Waifu2xBridge {
      * after the reader has disappeared.
      */
     fun cancelInFlight() {
+        if (!available) return
         runCatching { nativeAdvanceGeneration() }
     }
 
     /** Park/resume the native tile loop while the user is actively scrolling. */
     fun setPaused(paused: Boolean) {
+        if (!available) return
         runCatching { nativeSetPaused(paused) }
     }
 

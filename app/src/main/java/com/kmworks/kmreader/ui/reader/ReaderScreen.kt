@@ -980,14 +980,21 @@ fun ReaderScreen(
                 // dual-page layout the window is 2 spreads (4 pages) — never one spread plus half of
                 // the next — because the queued work cannot cover "half a spread" in any useful way.
                 val enhancedPages = HashSet<Int>()
-                val windowRequests = LinkedHashMap<String, Pair<String, Int>>()
+                val windowRequests = LinkedHashMap<String, EnhancementWindowRequest>()
+                val pagesByNumber = uiState.pages.associateBy { it.number }
                 if (upscale != null) {
                     fun offerWindowItem(itemIndex: Int, priority: Int) {
                         items.getOrNull(itemIndex)?.pages?.forEach { number ->
                             viewModel.pageImageUrl(number)?.let { url ->
                                 val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
-                                val previous = windowRequests[key]?.second
-                                windowRequests[key] = url to EnhancementSchedulingPolicy.mergePriority(previous, priority)
+                                val previous = windowRequests[key]?.priority
+                                val page = pagesByNumber[number] ?: return@let
+                                windowRequests[key] = EnhancementWindowRequest(
+                                    url = url,
+                                    priority = EnhancementSchedulingPolicy.mergePriority(previous, priority),
+                                    srcWidth = page.width,
+                                    srcHeight = page.height,
+                                )
                             }
                         }
                     }
@@ -1004,9 +1011,15 @@ fun ReaderScreen(
                         for (number in pages) {
                             viewModel.pageImageUrl(number)?.let { url ->
                                 val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
-                                windowRequests[key] = url to EnhancementSchedulingPolicy.mergePriority(
-                                    windowRequests[key]?.second,
-                                    ImageEnhancer.PRIORITY_PRELOAD,
+                                val page = pagesByNumber[number] ?: return@let
+                                windowRequests[key] = EnhancementWindowRequest(
+                                    url = url,
+                                    priority = EnhancementSchedulingPolicy.mergePriority(
+                                        windowRequests[key]?.priority,
+                                        ImageEnhancer.PRIORITY_PRELOAD,
+                                    ),
+                                    srcWidth = page.width,
+                                    srcHeight = page.height,
                                 )
                                 enhancedPages += number
                             }
@@ -1020,13 +1033,22 @@ fun ReaderScreen(
                 imageEnhancer.retainWindow(windowRequests.keys)
                 val networkPreloadAllowed = !wifiOnlyPreload || isWifiConnected(context)
                 if (upscale != null) {
-                    windowRequests.values.forEach { (url, priority) ->
+                    windowRequests.values.forEach { request ->
+                        val url = request.url
+                        val priority = request.priority
                         if (priority > ImageEnhancer.PRIORITY_PRELOAD ||
                             (!readerPanelsOpen && networkPreloadAllowed)
                         ) {
                             val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
                             if (!imageEnhancer.boostIfScheduled(key, priority)) {
-                                imageLoader.enhancedPreload(context, url, upscale, priority)
+                                imageLoader.enhancedPreload(
+                                    context = context,
+                                    url = url,
+                                    upscale = upscale,
+                                    priority = priority,
+                                    srcWidth = request.srcWidth,
+                                    srcHeight = request.srcHeight,
+                                )
                             }
                         }
                     }
@@ -1155,14 +1177,21 @@ fun ReaderScreen(
                 // Same forward-only, page-budgeted split as the paged reader (webtoon items are
                 // single pages, so no rounding is involved here).
                 val enhancedPages = HashSet<Int>()
-                val windowRequests = LinkedHashMap<String, Pair<String, Int>>()
+                val windowRequests = LinkedHashMap<String, EnhancementWindowRequest>()
+                val pagesByNumber = uiState.pages.associateBy { it.number }
                 if (upscale != null) {
                     fun offerWindowItem(itemIndex: Int, priority: Int) {
                         items.getOrNull(itemIndex)?.pages?.forEach { number ->
                             viewModel.pageImageUrl(number)?.let { url ->
                                 val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
-                                val previous = windowRequests[key]?.second
-                                windowRequests[key] = url to EnhancementSchedulingPolicy.mergePriority(previous, priority)
+                                val previous = windowRequests[key]?.priority
+                                val page = pagesByNumber[number] ?: return@let
+                                windowRequests[key] = EnhancementWindowRequest(
+                                    url = url,
+                                    priority = EnhancementSchedulingPolicy.mergePriority(previous, priority),
+                                    srcWidth = page.width,
+                                    srcHeight = page.height,
+                                )
                             }
                         }
                     }
@@ -1188,9 +1217,15 @@ fun ReaderScreen(
                         for (number in pages) {
                             viewModel.pageImageUrl(number)?.let { url ->
                                 val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
-                                windowRequests[key] = url to EnhancementSchedulingPolicy.mergePriority(
-                                    windowRequests[key]?.second,
-                                    ImageEnhancer.PRIORITY_PRELOAD,
+                                val page = pagesByNumber[number] ?: return@let
+                                windowRequests[key] = EnhancementWindowRequest(
+                                    url = url,
+                                    priority = EnhancementSchedulingPolicy.mergePriority(
+                                        windowRequests[key]?.priority,
+                                        ImageEnhancer.PRIORITY_PRELOAD,
+                                    ),
+                                    srcWidth = page.width,
+                                    srcHeight = page.height,
                                 )
                                 enhancedPages += number
                             }
@@ -1202,13 +1237,22 @@ fun ReaderScreen(
                 imageEnhancer.retainWindow(windowRequests.keys)
                 val networkPreloadAllowed = !wifiOnlyPreload || isWifiConnected(context)
                 if (upscale != null) {
-                    windowRequests.values.forEach { (url, priority) ->
+                    windowRequests.values.forEach { request ->
+                        val url = request.url
+                        val priority = request.priority
                         if (priority > ImageEnhancer.PRIORITY_PRELOAD ||
                             (!readerPanelsOpen && networkPreloadAllowed)
                         ) {
                             val key = EnhancementCache.cacheKey(url, upscale.denoise, upscale.precision)
                             if (!imageEnhancer.boostIfScheduled(key, priority)) {
-                                imageLoader.enhancedPreload(context, url, upscale, priority)
+                                imageLoader.enhancedPreload(
+                                    context = context,
+                                    url = url,
+                                    upscale = upscale,
+                                    priority = priority,
+                                    srcWidth = request.srcWidth,
+                                    srcHeight = request.srcHeight,
+                                )
                             }
                         }
                     }
@@ -2872,7 +2916,7 @@ private fun PageImage(
     } else {
         null
     }
-    val request = remember(context, url, crop, upscaleConfig, enhancementReady, half) {
+    val request = remember(context, url, crop, upscaleConfig, enhancementReady, half, page.width, page.height) {
         url?.let {
             ImageRequest.Builder(context).data(it).apply {
                 if (crop != BorderCropMode.Disabled) {
@@ -2893,6 +2937,8 @@ private fun PageImage(
                         // A split half is a crop: the page is enlarged until it covers the cell, so
                         // the trigger has to compare against the painted scale (see UpscaleDecision).
                         cover = half != null,
+                        srcWidth = page.width,
+                        srcHeight = page.height,
                     )
                     // Coil's default compose equality compares memoryCacheKeyExtras but NOT typed
                     // extras. The ready flag and the upscale config must therefore live here, or a
@@ -3351,6 +3397,14 @@ private fun coil3.ImageLoader.enqueueDiskPreload(context: Context, url: String) 
     )
 }
 
+/** One request in the active enhancement window, including any already-known source geometry. */
+private data class EnhancementWindowRequest(
+    val url: String,
+    val priority: Int,
+    val srcWidth: Int,
+    val srcHeight: Int,
+)
+
 /**
  * Enhancement-aware page preload: runs the full decode path
  * so a page that passes the trigger is enhanced through [ImageEnhancer] at the requested priority
@@ -3364,6 +3418,8 @@ private suspend fun coil3.ImageLoader.enhancedPreload(
     url: String,
     upscale: UpscaleSettings,
     priority: Int = ImageEnhancer.PRIORITY_PRELOAD,
+    srcWidth: Int = 0,
+    srcHeight: Int = 0,
 ) {
     execute(
         ImageRequest.Builder(context)
@@ -3380,6 +3436,8 @@ private suspend fun coil3.ImageLoader.enhancedPreload(
                     ),
                     pageUrl = url,
                     priority = priority,
+                    srcWidth = srcWidth,
+                    srcHeight = srcHeight,
                 )
             }
             .memoryCachePolicy(CachePolicy.DISABLED)
