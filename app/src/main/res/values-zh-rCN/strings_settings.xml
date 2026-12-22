@@ -133,6 +133,15 @@
     <!-- Multiple addresses for one server (mirrors iOS multiple endpoints) -->
     <string name="server_endpoints_title">服务器地址</string>
     <string name="server_endpoints_hint">优先使用选中的地址；无法连接时按顺序尝试其他地址</string>
+    <string name="custom_headers_title">自定义请求头</string>
+    <string name="custom_headers_hint">仅发送到此地址，例如 Cloudflare Access 服务令牌请求头。请求头的值会按秘密信息处理。</string>
+    <string name="custom_header_name">请求头名称</string>
+    <string name="custom_header_value">请求头的值</string>
+    <string name="custom_headers_add">添加请求头</string>
+    <string name="custom_header_remove">删除请求头</string>
+    <string name="custom_header_reserved">此请求头由 KMReader 设置，不能覆盖。</string>
+    <string name="custom_header_invalid_name">请求头名称无效。</string>
+    <string name="custom_header_invalid_value">请求头的值不能包含换行符或 NUL。</string>
     <string name="server_endpoint_label">备注名</string>
     <string name="server_endpoint_url">地址</string>
     <string name="server_endpoint_add">添加地址</string>

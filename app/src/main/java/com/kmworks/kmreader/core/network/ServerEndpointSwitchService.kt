@@ -67,7 +67,13 @@ class ServerEndpointSwitchService @Inject constructor(
         if (current.username != instance.username || !instance.containsUrl(current.normalizedBaseUrl)) {
             return@withLock EndpointSwitchResult.NotActiveInstance
         }
-        if (current.normalizedBaseUrl == target) return@withLock EndpointSwitchResult.Switched
+        if (current.normalizedBaseUrl == target) {
+            val headers = CustomHttpHeader.normalized(endpoint.customHeaders)
+            if (current.customHeaders == headers) return@withLock EndpointSwitchResult.Switched
+            // A same-address selection can still repair an active snapshot after the saved row changed.
+            val synced = configStore.saveIfCurrent(current, current.copy(customHeaders = headers))
+            return@withLock if (synced) EndpointSwitchResult.Switched else EndpointSwitchResult.NotActiveInstance
+        }
 
         if (validate) {
             when (val status = probeService.probe(current, endpoint, PROBE_TIMEOUT_SECONDS)) {
@@ -85,6 +91,7 @@ class ServerEndpointSwitchService @Inject constructor(
             config = current.copy(
                 baseUrl = target,
                 cacheKeyUrl = instance.normalizedCacheKeyUrl,
+                customHeaders = CustomHttpHeader.normalized(endpoint.customHeaders),
             ),
         )
         if (!switched) return@withLock EndpointSwitchResult.NotActiveInstance

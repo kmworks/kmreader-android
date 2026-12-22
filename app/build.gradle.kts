@@ -222,6 +222,7 @@ dependencies {
     implementation(libs.litert)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
     // A real XmlPullParser on the JVM: the platform one is an Android stub, and `LocalEpub` parses
     // the OPF package document in its comic-detection tests.
     testImplementation(libs.xpp3)

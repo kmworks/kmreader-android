@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.api.model.UserDto
 import com.kmworks.kmreader.core.network.ApiClients
+import com.kmworks.kmreader.core.network.CustomHttpHeader
 import com.kmworks.kmreader.core.network.ServerConfig
 import com.kmworks.kmreader.core.network.ServerConfigStore
 import com.kmworks.kmreader.core.network.SessionTokenStore
@@ -33,6 +34,8 @@ data class LoginUiState(
     val serverUrl: String = "",
     /** Optional custom display name for the saved instance (blank = fall back to the server host). */
     val instanceName: String = "",
+    /** Headers for the address being logged in to; values remain masked in the form. */
+    val customHeaders: List<CustomHttpHeader> = emptyList(),
     val authMode: AuthMode = AuthMode.Password,
     val username: String = "",
     val password: String = "",
@@ -62,6 +65,8 @@ class LoginViewModel @Inject constructor(
 
     fun updateServerUrl(value: String) = _uiState.update { it.copy(serverUrl = value, error = null) }
     fun updateInstanceName(value: String) = _uiState.update { it.copy(instanceName = value, error = null) }
+    fun updateCustomHeaders(value: List<CustomHttpHeader>) =
+        _uiState.update { it.copy(customHeaders = value, error = null) }
     fun updateUsername(value: String) = _uiState.update { it.copy(username = value, error = null) }
     fun updatePassword(value: String) = _uiState.update { it.copy(password = value, error = null) }
     fun updateApiKey(value: String) = _uiState.update { it.copy(apiKey = value, error = null) }
@@ -77,6 +82,7 @@ class LoginViewModel @Inject constructor(
             username = state.username.trim(),
             password = state.password,
             apiKey = state.apiKey.trim(),
+            customHeaders = CustomHttpHeader.normalized(state.customHeaders),
         )
         if (!config.isConfigured) return
         _uiState.update { it.copy(loading = true, error = null) }

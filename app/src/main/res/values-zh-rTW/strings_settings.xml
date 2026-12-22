@@ -133,6 +133,15 @@
     <!-- Multiple addresses for one server (mirrors iOS multiple endpoints) -->
     <string name="server_endpoints_title">伺服器位址</string>
     <string name="server_endpoints_hint">優先使用選取的位址；無法連線時依序嘗試其他位址</string>
+    <string name="custom_headers_title">自訂標頭</string>
+    <string name="custom_headers_hint">僅傳送至此位址，例如 Cloudflare Access 服務權杖標頭。標頭值會視為秘密資訊。</string>
+    <string name="custom_header_name">標頭名稱</string>
+    <string name="custom_header_value">標頭值</string>
+    <string name="custom_headers_add">新增標頭</string>
+    <string name="custom_header_remove">刪除標頭</string>
+    <string name="custom_header_reserved">此標頭由 KMReader 設定，無法覆寫。</string>
+    <string name="custom_header_invalid_name">標頭名稱無效。</string>
+    <string name="custom_header_invalid_value">標頭值不能包含換行符號或 NUL。</string>
     <string name="server_endpoint_label">備註名稱</string>
     <string name="server_endpoint_url">位址</string>
     <string name="server_endpoint_add">新增位址</string>

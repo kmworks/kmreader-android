@@ -59,6 +59,7 @@ import com.kmworks.kmreader.ui.components.AppDropdownField
 import com.kmworks.kmreader.ui.components.AppPrimaryButton
 import com.kmworks.kmreader.ui.components.AppSecondaryButton
 import com.kmworks.kmreader.ui.components.AppTextAction
+import com.kmworks.kmreader.ui.components.CustomHeadersEditor
 import com.kmworks.kmreader.ui.components.MiuixPanelCard
 import com.kmworks.kmreader.ui.components.MiuixPanelProgress
 import com.kmworks.kmreader.ui.theme.AppUiStyle
@@ -187,6 +188,8 @@ fun ServerEditScreen(
             ServerEditLabel(stringResource(R.string.server_endpoints_title))
             Spacer(Modifier.height(4.dp))
             ServerEditHint(stringResource(R.string.server_endpoints_hint))
+            Spacer(Modifier.height(4.dp))
+            ServerEditHint(stringResource(R.string.custom_headers_hint))
             Spacer(Modifier.height(8.dp))
 
             val statuses by viewModel.endpointStatuses.collectAsStateWithLifecycle()
@@ -225,6 +228,11 @@ fun ServerEditScreen(
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                                     modifier = Modifier.fillMaxWidth(),
+                                )
+                                CustomHeadersEditor(
+                                    headers = endpoint.customHeaders,
+                                    onHeadersChange = { viewModel.updateEndpointHeaders(endpoint.id, it) },
+                                    enabled = !state.saving && !state.verifying,
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -288,6 +296,12 @@ fun ServerEditScreen(
                             isError = duplicate,
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+                        )
+                        CustomHeadersEditor(
+                            headers = endpoint.customHeaders,
+                            onHeadersChange = { viewModel.updateEndpointHeaders(endpoint.id, it) },
+                            enabled = !state.saving && !state.verifying,
                             modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
                         )
                         Row(
