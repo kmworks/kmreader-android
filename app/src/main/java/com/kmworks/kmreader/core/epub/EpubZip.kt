@@ -18,7 +18,7 @@ object EpubZip {
 
     private const val CONTAINER_PATH = "META-INF/container.xml"
     private val IMAGE_EXTENSIONS = setOf(
-        "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heic", "heif", "svg",
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heic", "heif", "jxl", "svg",
     )
 
     /** Resource bytes for [href], or null when the archive does not contain it. */

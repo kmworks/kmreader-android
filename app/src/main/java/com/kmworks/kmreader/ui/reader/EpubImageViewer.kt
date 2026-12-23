@@ -51,7 +51,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.epub.EpubImageTarget
 import com.kmworks.kmreader.core.epub.EpubResource
-import com.kmworks.kmreader.core.image.HeifImageDecoder
+import com.kmworks.kmreader.core.image.BundledImageDecoder
 import com.kmworks.kmreader.ui.components.AppModalDialog
 import kotlin.math.max
 import kotlin.math.min
@@ -278,8 +278,8 @@ private const val MAX_VIEWER_EDGE_PX = 2560
  * spinning forever; saving it still works, since that path copies the bytes untouched.
  */
 private fun decodeForViewer(bytes: ByteArray): Bitmap? {
-    if (HeifImageDecoder.isHeif(bytes)) {
-        return HeifImageDecoder.decode(bytes, MAX_VIEWER_EDGE_PX, MAX_VIEWER_EDGE_PX)
+    if (BundledImageDecoder.isSupported(bytes)) {
+        return BundledImageDecoder.decode(bytes, MAX_VIEWER_EDGE_PX, MAX_VIEWER_EDGE_PX)
     }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

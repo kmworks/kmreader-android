@@ -1,6 +1,6 @@
 package com.kmworks.kmreader.core.local.content
 
-import com.kmworks.kmreader.core.image.HeifImageDecoder
+import com.kmworks.kmreader.core.image.BundledImageDecoder
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.pdf.PdfDocumentHolder
 import java.io.ByteArrayOutputStream
@@ -251,11 +251,11 @@ internal object NaturalOrder : Comparator<String> {
 }
 
 /**
- * Dimensions of an image file without decoding pixels. HEIF/AVIF uses `Coder.getSize` (which needs the
- * file's bytes but only parses its header); other formats use `BitmapFactory` bounds.
+ * Dimensions of an image file without decoding pixels. HEIF/AVIF / JXL use their bundled `getSize`
+ * (which needs the file's bytes but only parses its header); other formats use `BitmapFactory` bounds.
  */
 internal fun imageSize(file: File): Pair<Int, Int>? = runCatching {
-    if (HeifImageDecoder.isHeif(file)) return@runCatching HeifImageDecoder.sizeOf(file)
+    if (BundledImageDecoder.isSupported(file)) return@runCatching BundledImageDecoder.sizeOf(file)
     val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
     android.graphics.BitmapFactory.decodeFile(file.path, options)
     if (options.outWidth > 0 && options.outHeight > 0) options.outWidth to options.outHeight else null
