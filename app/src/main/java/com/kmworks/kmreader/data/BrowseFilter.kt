@@ -51,6 +51,15 @@ enum class BrowseContentType(@param:StringRes val labelRes: Int) {
 /** An activated filter condition (negative = excluded; chips render with the inverted variant). */
 data class ActiveFilter(val label: String, val negative: Boolean, val kind: String = "")
 
+/** Local download-state filter applied after the server page arrives. */
+@Serializable
+enum class BrowseDownloadFilter(@param:StringRes val labelRes: Int) {
+    All(R.string.common_all),
+    Downloaded(R.string.download_filter_downloaded),
+    PartiallyDownloaded(R.string.download_filter_partially_downloaded),
+    NotDownloaded(R.string.download_filter_not_downloaded),
+}
+
 /**
  * Browse filters + sort for one content type (series or books).
  *
@@ -67,6 +76,7 @@ data class BrowseOptions(
     // No deleted filter unless picked (mirrors SeriesBrowseOptions.deletedFilter, whose default TriStateFilter
     // yields no condition; the previous Exclude default narrowed search hits by every series Komga flagged deleted)
     val deleted: TriState = TriState.Off,
+    val downloadFilter: BrowseDownloadFilter = BrowseDownloadFilter.All,
     // Series only: the "completed" publication flag (mirrors completeFilter of SeriesBrowseOptions)
     val complete: TriState = TriState.Off,
     val authors: List<String> = emptyList(),
@@ -93,7 +103,7 @@ data class BrowseOptions(
 /** Whether conditions other than sort narrow the rows a list may contain. */
 fun BrowseOptions.hasActiveConditions(contentType: BrowseContentType): Boolean {
     if (readStatuses.values.any { it != TriState.Off }) return true
-    if (oneshot != TriState.Off || deleted != TriState.Off) return true
+    if (oneshot != TriState.Off || deleted != TriState.Off || downloadFilter != BrowseDownloadFilter.All) return true
     if (authors.isNotEmpty() || tags.isNotEmpty() || notableEntities.isNotEmpty()) return true
     return contentType == BrowseContentType.Series && (
         complete != TriState.Off || publishers.isNotEmpty() || genres.isNotEmpty() ||

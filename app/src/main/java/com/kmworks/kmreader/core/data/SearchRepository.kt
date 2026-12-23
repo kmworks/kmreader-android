@@ -4,11 +4,15 @@ import com.kmworks.kmreader.core.api.model.BookDto
 import com.kmworks.kmreader.core.api.model.PageBookDto
 import com.kmworks.kmreader.core.api.model.PageSeriesDto
 import com.kmworks.kmreader.core.api.model.SeriesDto
+import com.kmworks.kmreader.core.download.DownloadRepository
+import com.kmworks.kmreader.core.download.bookDownloadMatches
+import com.kmworks.kmreader.core.download.seriesDownloadMatches
 import com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository
 import com.kmworks.kmreader.core.local.session.ActiveSession
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseDownloadFilter
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.SampleData
 import com.kmworks.kmreader.data.Series
@@ -19,6 +23,8 @@ import com.kmworks.kmreader.data.SortRelevance
 import com.kmworks.kmreader.data.TriState
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -29,9 +35,16 @@ import kotlinx.serialization.json.jsonPrimitive
 class SearchRepository @Inject constructor(
     private val sessionManager: SessionManager,
     private val localCatalog: LocalCatalogRepository,
+    private val downloadRepository: DownloadRepository,
 ) {
 
     private fun isLocal() = sessionManager.activeSession.value is ActiveSession.Local
+
+    private data class DownloadQueryKey(val source: String, val options: BrowseOptions)
+
+    private val downloadFilterMutex = Mutex()
+    private val bookDownloadCursors = mutableMapOf<DownloadQueryKey, DownloadFilteredScanCursor<BookDto>>()
+    private val seriesDownloadCursors = mutableMapOf<DownloadQueryKey, DownloadFilteredScanCursor<SeriesDto>>()
 
     /** A local page speaks the same UI models the server pages do, so no screen needs a second path. */
     private fun Paged<SeriesDto>.toUiSeriesPage(): Paged<Series> =
@@ -363,7 +376,7 @@ class SearchRepository @Inject constructor(
 
     // ---- Library browse filters (BrowseOptionsSheet → POST handwritten conditions, mirrors iOS buildCondition) ----
 
-    /** Series browse: library scope + filters + sort applied to POST series/list; null on failure. */
+    /** Series browse: server filters first, then a cursor-based local download filter when requested. */
     suspend fun browseSeriesPage(
         libraryIds: List<String>?,
         options: BrowseOptions,
@@ -373,9 +386,29 @@ class SearchRepository @Inject constructor(
         sortOverride: List<String>? = null,
         unpaged: Boolean? = null,
     ): Paged<Series>? {
+        val source = downloadSourceKey("series", libraryIds, extraConditions, sortOverride, unpaged)
+        return downloadFilteredSeries(
+            source = source,
+            options = options,
+            page = page,
+            size = size,
+            targetCount = if (unpaged == true) Int.MAX_VALUE else size,
+            fetchPage = { at, count ->
+                browseSeriesDtoPage(libraryIds, options, at, count, extraConditions, sortOverride, unpaged)
+            },
+        )?.toUiSeriesPage()
+    }
+
+    private suspend fun browseSeriesDtoPage(
+        libraryIds: List<String>?,
+        options: BrowseOptions,
+        page: Int,
+        size: Int,
+        extraConditions: List<JsonObject>,
+        sortOverride: List<String>?,
+        unpaged: Boolean?,
+    ): Paged<SeriesDto>? {
         if (isLocal()) {
-            // A collection detail pins its membership through a condition, exactly like the server
-            // query: without this branch the local browse would answer with the whole shelf.
             extraConditions.conditionValue("collectionId")?.let { collectionId ->
                 return localCatalog.collectionSeries(
                     collectionId,
@@ -383,9 +416,9 @@ class SearchRepository @Inject constructor(
                     size = size,
                     unpaged = unpaged == true,
                     options = options,
-                ).toUiSeriesPage()
+                )
             }
-            return localCatalog.seriesPage(page, size, options, libraryIds = libraryIds).toUiSeriesPage()
+            return localCatalog.seriesPage(page, size, options, libraryIds = libraryIds)
         }
         val api = listSearchApi() ?: return null
         val body = searchBody(
@@ -398,10 +431,10 @@ class SearchRepository @Inject constructor(
             sort = sortOverride ?: seriesSort(options),
             unpaged = unpaged,
         ).awaitBodyOrThrow() ?: return null
-        return result.toSeriesPage()
+        return result.toDtoSeriesPage()
     }
 
-    /** Book browse: library scope + filters + sort applied to POST books/list; null on failure. */
+    /** Book browse: server filters first, then a cursor-based local download filter when requested. */
     suspend fun browseBooksPage(
         libraryIds: List<String>?,
         options: BrowseOptions,
@@ -411,9 +444,29 @@ class SearchRepository @Inject constructor(
         sortOverride: List<String>? = null,
         unpaged: Boolean? = null,
     ): Paged<Book>? {
+        val source = downloadSourceKey("books", libraryIds, extraConditions, sortOverride, unpaged)
+        return downloadFilteredBooks(
+            source = source,
+            options = options,
+            page = page,
+            size = size,
+            targetCount = if (unpaged == true) Int.MAX_VALUE else size,
+            fetchPage = { at, count ->
+                browseBooksDtoPage(libraryIds, options, at, count, extraConditions, sortOverride, unpaged)
+            },
+        )?.toUiBookPage()
+    }
+
+    private suspend fun browseBooksDtoPage(
+        libraryIds: List<String>?,
+        options: BrowseOptions,
+        page: Int,
+        size: Int,
+        extraConditions: List<JsonObject>,
+        sortOverride: List<String>?,
+        unpaged: Boolean?,
+    ): Paged<BookDto>? {
         if (isLocal()) {
-            // A read list detail pins its membership the same way a server query does; answering with
-            // the whole shelf here is what made a local read list show every book on the device.
             extraConditions.conditionValue("readListId")?.let { readListId ->
                 return localCatalog.readListBooks(
                     readListId,
@@ -421,13 +474,16 @@ class SearchRepository @Inject constructor(
                     size = size,
                     unpaged = unpaged == true,
                     options = options,
-                ).toUiBookPage()
+                )
             }
-            // The series detail asks for every volume at once (unpaged): a local page cut at the default
-            // size would silently hide the volumes past it, with no paging affordance to reach them.
             val localSize = if (unpaged == true) Int.MAX_VALUE else size
-            return localCatalog.booksPage(page, localSize, options, seriesId = extraConditions.seriesIdCondition(), libraryIds = libraryIds)
-                .toUiBookPage()
+            return localCatalog.booksPage(
+                page,
+                localSize,
+                options,
+                seriesId = extraConditions.seriesIdCondition(),
+                libraryIds = libraryIds,
+            )
         }
         val api = listSearchApi() ?: return null
         val body = searchBody(
@@ -440,8 +496,101 @@ class SearchRepository @Inject constructor(
             sort = sortOverride ?: bookSort(options),
             unpaged = unpaged,
         ).awaitBodyOrThrow() ?: return null
-        return result.toBookPage()
+        return result.toDtoBookPage()
     }
+
+    /** Shared by SmartListRepository's private book endpoint. */
+    suspend fun downloadFilteredBooks(
+        source: String,
+        options: BrowseOptions,
+        page: Int,
+        size: Int,
+        targetCount: Int = size,
+        fetchPage: suspend (page: Int, size: Int) -> Paged<BookDto>?,
+    ): Paged<BookDto>? {
+        if (options.downloadFilter == BrowseDownloadFilter.All || isLocal()) return fetchPage(page, size)
+        val key = DownloadQueryKey(source, options)
+        return downloadFilterMutex.withLock {
+            val previous = bookDownloadCursors[key]
+            val start = if (page == 0) {
+                previous?.copy(nextPage = 0, reachedEnd = false) ?: DownloadFilteredScanCursor()
+            } else {
+                previous ?: DownloadFilteredScanCursor()
+            }
+            val covered = if (page == 0) previous?.nextPage ?: 0 else 0
+            try {
+                val (items, cursor) = DownloadFilteredRemoteScanner.scan(
+                    cursor = start,
+                    coveredPages = covered,
+                    targetCount = targetCount,
+                    fetchPage = { at, count -> fetchPage(at, count) ?: throw DownloadPageUnavailable() },
+                    matching = { items ->
+                        val index = downloadRepository.downloadedIndex.value
+                        items.filter { bookDownloadMatches(it.id, index, options.downloadFilter) }
+                    },
+                )
+                bookDownloadCursors[key] = cursor
+                Paged(items, hasMore = cursor.hasMore, totalElements = null)
+            } catch (_: DownloadPageUnavailable) {
+                null
+            }
+        }
+    }
+
+    /** Shared by SmartListRepository's private series endpoint. */
+    suspend fun downloadFilteredSeries(
+        source: String,
+        options: BrowseOptions,
+        page: Int,
+        size: Int,
+        targetCount: Int = size,
+        fetchPage: suspend (page: Int, size: Int) -> Paged<SeriesDto>?,
+    ): Paged<SeriesDto>? {
+        if (options.downloadFilter == BrowseDownloadFilter.All || isLocal()) return fetchPage(page, size)
+        val key = DownloadQueryKey(source, options)
+        return downloadFilterMutex.withLock {
+            val previous = seriesDownloadCursors[key]
+            val start = if (page == 0) {
+                previous?.copy(nextPage = 0, reachedEnd = false) ?: DownloadFilteredScanCursor()
+            } else {
+                previous ?: DownloadFilteredScanCursor()
+            }
+            val covered = if (page == 0) previous?.nextPage ?: 0 else 0
+            try {
+                val (items, cursor) = DownloadFilteredRemoteScanner.scan(
+                    cursor = start,
+                    coveredPages = covered,
+                    targetCount = targetCount,
+                    fetchPage = { at, count -> fetchPage(at, count) ?: throw DownloadPageUnavailable() },
+                    matching = { items ->
+                        val index = downloadRepository.downloadedIndex.value
+                        items.filter { seriesDownloadMatches(it.id, index, options.downloadFilter) }
+                    },
+                )
+                seriesDownloadCursors[key] = cursor
+                Paged(items, hasMore = cursor.hasMore, totalElements = null)
+            } catch (_: DownloadPageUnavailable) {
+                null
+            }
+        }
+    }
+
+    private fun downloadSourceKey(
+        kind: String,
+        libraryIds: List<String>?,
+        extraConditions: List<JsonObject>,
+        sortOverride: List<String>?,
+        unpaged: Boolean?,
+    ): String = buildString {
+        append(sessionManager.clients.value?.cacheNamespace.orEmpty())
+        append('|').append(kind)
+        append('|').append(libraryIds.orEmpty().joinToString(","))
+        append('|').append(extraConditions)
+        append('|').append(sortOverride)
+        append('|').append(unpaged)
+    }
+
+    private class DownloadPageUnavailable : RuntimeException()
 
     /** Public sort mapping shared by ordinary list queries and smart-list overlay queries. */
     fun bookSortQuery(options: BrowseOptions): List<String> = bookSort(options)
@@ -641,6 +790,16 @@ class SearchRepository @Inject constructor(
     /** Another page exists when the server says so: mirror iOS (`moreAvailable = !last`) instead of
      *  inferring from a full page, so a short page (filtered hits, index/page-size caps) never ends a list. */
     private fun moreAfter(last: Boolean?, itemCount: Int): Boolean = last != true && itemCount > 0
+
+    private fun PageSeriesDto.toDtoSeriesPage(): Paged<SeriesDto> {
+        val items = content.orEmpty()
+        return Paged(items, hasMore = moreAfter(last, items.size), totalElements = totalElements)
+    }
+
+    private fun PageBookDto.toDtoBookPage(): Paged<BookDto> {
+        val items = content.orEmpty()
+        return Paged(items, hasMore = moreAfter(last, items.size), totalElements = totalElements)
+    }
 
     private fun PageSeriesDto.toSeriesPage(): Paged<Series> {
         val items = content.orEmpty()

@@ -973,6 +973,7 @@ fun SeriesDetailScreen(
             onDismiss = { showOptionsSheet = false },
             contentType = BrowseContentType.Books,
             suggestionSeriesStableId = series.id,
+            downloadFilterEnabled = !state.isLocal,
         )
     }
     if (showEditSheet) {

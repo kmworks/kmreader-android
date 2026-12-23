@@ -915,6 +915,7 @@ fun LibraryScreen(
             onDismiss = { showOptionsSheet = false },
             contentType = browseContentType,
             suggestionLibraryIds = resolveLibraryScopeIds(state.scope, state.pinnedIds),
+            downloadFilterEnabled = !state.isLocal,
         )
     }
     if (showPinSheet) {

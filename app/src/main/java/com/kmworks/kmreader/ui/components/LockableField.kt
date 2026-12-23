@@ -79,9 +79,9 @@ internal fun lockUpdate(current: Boolean, initial: Boolean): Boolean? =
 
 /** Lock toggle icon (filled = locked, outlined translucent = unlocked). */
 @Composable
-internal fun LockToggle(locked: Boolean, onToggle: () -> Unit) {
+internal fun LockToggle(locked: Boolean, onToggle: () -> Unit, enabled: Boolean = true) {
     if (LocalAppUiStyle.current == AppUiStyle.Miuix) {
-        MiuixIconButton(onClick = onToggle) {
+        MiuixIconButton(onClick = onToggle, enabled = enabled) {
             MiuixIcon(
                 if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
                 contentDescription = stringResource(if (locked) R.string.lock_locked else R.string.lock_unlocked),
@@ -92,7 +92,7 @@ internal fun LockToggle(locked: Boolean, onToggle: () -> Unit) {
         }
         return
     }
-    IconButton(onClick = onToggle) {
+    IconButton(onClick = onToggle, enabled = enabled) {
         Icon(
             if (locked) Icons.Filled.Lock else Icons.Filled.LockOpen,
             contentDescription = stringResource(if (locked) R.string.lock_locked else R.string.lock_unlocked),
@@ -250,6 +250,7 @@ internal fun LockableChoiceRow(
     locked: Boolean,
     onToggleLock: () -> Unit,
     onSelect: (String) -> Unit,
+    lockEnabled: Boolean = true,
 ) {
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     if (miuix) {
@@ -261,6 +262,7 @@ internal fun LockableChoiceRow(
             locked = locked,
             onToggleLock = onToggleLock,
             onSelect = onSelect,
+            lockEnabled = lockEnabled,
         )
         return
     }
@@ -289,7 +291,7 @@ internal fun LockableChoiceRow(
                 modifier = Modifier.weight(1f),
             )
         }
-        LockToggle(locked = locked, onToggle = onToggleLock)
+        LockToggle(locked = locked, onToggle = onToggleLock, enabled = lockEnabled)
     }
     FlowRow(
         modifier = Modifier
@@ -322,6 +324,7 @@ internal fun LockableDropdownRow(
     locked: Boolean,
     onToggleLock: () -> Unit,
     onSelect: (String) -> Unit,
+    lockEnabled: Boolean = true,
 ) {
     val miuix = LocalAppUiStyle.current == AppUiStyle.Miuix
     Row(
@@ -363,7 +366,7 @@ internal fun LockableDropdownRow(
             onSelect = { option -> if (option != selected) onSelect(option) },
             modifier = Modifier.weight(1f),
         )
-        LockToggle(locked = locked, onToggle = onToggleLock)
+        LockToggle(locked = locked, onToggle = onToggleLock, enabled = lockEnabled)
     }
 }
 

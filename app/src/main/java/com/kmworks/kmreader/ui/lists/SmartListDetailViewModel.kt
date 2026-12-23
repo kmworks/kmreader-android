@@ -33,6 +33,8 @@ import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.core.download.DownloadRepository
+import com.kmworks.kmreader.data.BrowseDownloadFilter
 import com.kmworks.kmreader.data.BrowseOptionsScope
 import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.SampleData.ListEntry
@@ -116,6 +118,7 @@ class SmartListDetailViewModel @Inject constructor(
     private val serverProfileStore: ServerProfileStore,
     private val serverReachability: ServerReachability,
     private val browseOptionsStore: BrowseOptionsStore,
+    private val downloadRepository: DownloadRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(SmartListDetailUiState())
@@ -211,6 +214,11 @@ class SmartListDetailViewModel @Inject constructor(
                     komfAvailable = capabilities.komfAvailable,
                 )
                 if (stableId != null) load(stableId)
+            }
+        }
+        viewModelScope.launch {
+            downloadRepository.downloadedIndex.collect {
+                if (_browseOptions.value.downloadFilter != BrowseDownloadFilter.All) reloadDetail()
             }
         }
     }

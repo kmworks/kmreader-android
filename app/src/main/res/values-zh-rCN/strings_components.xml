@@ -121,6 +121,10 @@
     <string name="filter_metadata">元数据</string>
     <string name="filter_ascending">升序</string>
     <string name="filter_descending">降序</string>
+    <string name="filter_download_status">下载状态</string>
+    <string name="download_filter_downloaded">已下载</string>
+    <string name="download_filter_partially_downloaded">部分下载</string>
+    <string name="download_filter_not_downloaded">未下载</string>
     <string name="filter_read_status">阅读状态</string>
     <string name="filter_flags">标记</string>
     <string name="filter_oneshot">单篇</string>

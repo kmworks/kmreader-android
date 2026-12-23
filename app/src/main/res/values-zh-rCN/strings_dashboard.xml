@@ -112,6 +112,9 @@
     <string name="offline_queue_empty">暂无下载任务</string>
     <string name="offline_queue_empty_caption">加入下载的书籍会显示在这里</string>
     <string name="offline_policy">下载策略</string>
+    <string name="download_unread">下载未读</string>
+    <string name="download_no_new_books">没有新书籍加入离线下载队列。</string>
+    <string name="download_queued_count">已加入 %1$d 本书到离线下载队列。</string>
     <string name="offline_auto_download_unread">自动下载未读内容</string>
     <string name="offline_wifi_only">仅 Wi-Fi 下载</string>
     <string name="offline_downloaded_empty">暂无已下载内容</string>

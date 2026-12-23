@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PushPin
@@ -159,6 +160,7 @@ fun CollectionDetailScreen(
     val collections by viewModel.collections.collectAsState()
     val batchState by viewModel.batchState.collectAsState()
     val offline by viewModel.offline.collectAsState()
+    val downloadUnreadRunning by viewModel.downloadUnreadRunning.collectAsState()
     LaunchedEffect(collection.id) { viewModel.load(collection.id) }
     val displayCollection = collection.copy(
         name = state.name ?: collection.name,
@@ -473,6 +475,17 @@ fun CollectionDetailScreen(
                                     },
                                 )
                             }
+                            if (!state.isLocal) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.download_unread)) },
+                                    leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                                    enabled = state.hasSession && !offline && !downloadUnreadRunning,
+                                    onClick = {
+                                        menuOpen = false
+                                        viewModel.downloadUnread()
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.common_refresh_cover)) },
                                 leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
@@ -715,6 +728,7 @@ fun CollectionDetailScreen(
             onDismiss = { optionsOpen = false },
             contentType = BrowseContentType.Series,
             suggestionCollectionStableId = collection.id,
+            downloadFilterEnabled = !state.isLocal,
         )
     }
     if (addToCollectionOpen) {

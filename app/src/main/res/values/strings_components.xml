@@ -127,6 +127,10 @@
     <string name="filter_metadata">Metadata</string>
     <string name="filter_ascending">Ascending</string>
     <string name="filter_descending">Descending</string>
+    <string name="filter_download_status">Download Status</string>
+    <string name="download_filter_downloaded">Downloaded</string>
+    <string name="download_filter_partially_downloaded">Partially Downloaded</string>
+    <string name="download_filter_not_downloaded">Not Downloaded</string>
     <string name="filter_read_status">Read Status</string>
     <string name="filter_flags">Flags</string>
     <string name="filter_oneshot">One-Shot</string>

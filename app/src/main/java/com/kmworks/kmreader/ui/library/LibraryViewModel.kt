@@ -46,6 +46,7 @@ import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.core.data.isOutsideLibraryScope
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
+import com.kmworks.kmreader.data.BrowseDownloadFilter
 import com.kmworks.kmreader.data.BrowseOptionsScope
 import com.kmworks.kmreader.data.isSensitiveToReadingProgress
 import com.kmworks.kmreader.data.defaultBrowseOptions
@@ -294,6 +295,17 @@ class LibraryViewModel @Inject constructor(
                 .drop(1)
                 .filter { !it }
                 .collect { refresh() }
+        }
+        viewModelScope.launch {
+            downloadRepository.downloadedIndex.collect {
+                if (active && (
+                        _state.value.seriesBrowseOptions.downloadFilter != BrowseDownloadFilter.All ||
+                            _state.value.booksBrowseOptions.downloadFilter != BrowseDownloadFilter.All
+                        )
+                ) {
+                    refresh()
+                }
+            }
         }
         viewModelScope.launch {
             // Follow the active session: the admin role gates the card menus, and a server switch must

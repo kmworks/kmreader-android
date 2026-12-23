@@ -36,6 +36,7 @@ import com.kmworks.kmreader.core.server.ServerAdminRepository
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
 import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseDownloadFilter
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.ui.components.completionMessage
@@ -80,6 +81,7 @@ data class ReadListDetailUiState(
     val heroThumbnail: String? = null,
     /** Whether the current account is an admin (gates file deletion and member management). */
     val isAdmin: Boolean = false,
+    val isLocal: Boolean = false,
     /**
      * May rename, delete and remove members. A server gates that on the admin role; On My Device has
      * no roles and the catalog is the user's own, so it always can.
@@ -173,8 +175,13 @@ class ReadListDetailViewModel @Inject constructor(
                 // whoever holds the device.
                 val local = isLocalSession()
                 _uiState.update {
-                    it.copy(isAdmin = isAdmin && !local, canManageMembers = isAdmin || local)
+                    it.copy(isAdmin = isAdmin && !local, isLocal = local, canManageMembers = isAdmin || local)
                 }
+            }
+        }
+        viewModelScope.launch {
+            downloadRepository.downloadedIndex.collect {
+                if (_options.value.downloadFilter != BrowseDownloadFilter.All) reloadBooks()
             }
         }
         observeContentChanges()
@@ -301,6 +308,7 @@ class ReadListDetailViewModel @Inject constructor(
             _uiState.value = ReadListDetailUiState(
                 hasSession = hasSession,
                 isAdmin = isAdmin && !isLocalSession(),
+                isLocal = isLocalSession(),
                 canManageMembers = isAdmin || isLocalSession(),
             )
             _readLists.value = null

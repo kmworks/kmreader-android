@@ -1,5 +1,8 @@
 package com.kmworks.kmreader.core.download
 
+import com.kmworks.kmreader.core.data.StableIds
+import com.kmworks.kmreader.data.BrowseDownloadFilter
+
 /**
  * Badge state drawn on series/book cards, mirroring iOS `DownloadStatus`/`SeriesDownloadStatus`:
  * [None] nothing downloaded, [Queued] the task waits for a worker slot, [Paused] the download is paused,
@@ -65,4 +68,31 @@ data class DownloadedIndex(
 
     fun seriesMark(seriesDtoId: String?): DownloadMark =
         seriesDtoId?.let { series[it]?.mark } ?: DownloadMark.None
+}
+
+/** Book filter: only a complete file counts as downloaded; every other state is not downloaded. */
+fun bookDownloadMatches(bookDtoId: String, index: DownloadedIndex, filter: BrowseDownloadFilter): Boolean {
+    val downloaded = StableIds.book(bookDtoId) in index.books
+    return when (filter) {
+        BrowseDownloadFilter.All, BrowseDownloadFilter.PartiallyDownloaded -> true
+        BrowseDownloadFilter.Downloaded -> downloaded
+        BrowseDownloadFilter.NotDownloaded -> !downloaded
+    }
+}
+
+/** Series filter mirrors iOS `matchesSeriesDownloadFilter`, including queued/paused pending work. */
+fun seriesDownloadMatches(seriesDtoId: String, index: DownloadedIndex, filter: BrowseDownloadFilter): Boolean {
+    val aggregate = index.series[seriesDtoId]
+    val full = aggregate?.mark == DownloadMark.Full
+    return when (filter) {
+        BrowseDownloadFilter.All -> true
+        BrowseDownloadFilter.Downloaded -> full
+        BrowseDownloadFilter.PartiallyDownloaded -> aggregate != null &&
+            aggregate.downloaded > 0 && !full &&
+            (aggregate.total <= 0 || aggregate.downloaded < aggregate.total)
+        BrowseDownloadFilter.NotDownloaded -> {
+            val pending = (aggregate?.downloading ?: 0) + (aggregate?.queued ?: 0) + (aggregate?.paused ?: 0)
+            !full && (aggregate?.downloaded ?: 0) <= 0 && pending <= 0
+        }
+    }
 }
