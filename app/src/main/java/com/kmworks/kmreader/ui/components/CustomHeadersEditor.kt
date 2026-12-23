@@ -52,19 +52,20 @@ fun CustomHeadersEditor(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    val valueError = header.value.isNotBlank() && !header.hasValidValue
+                    val valueError = when {
+                        header.hasValidValue -> null
+                        header.trimmedValue.isNotEmpty() -> stringResource(R.string.custom_header_invalid_value)
+                        header.trimmedName.isNotEmpty() -> stringResource(R.string.custom_header_value_required)
+                        else -> null
+                    }
                     AppFormTextField(
                         value = header.value,
                         onValueChange = { value ->
                             onHeadersChange(headers.map { if (it.id == header.id) it.copy(value = value) else it })
                         },
                         label = stringResource(R.string.custom_header_value),
-                        isError = valueError,
-                        supportingText = if (valueError) {
-                            stringResource(R.string.custom_header_invalid_value)
-                        } else {
-                            null
-                        },
+                        isError = valueError != null,
+                        supportingText = valueError,
                         enabled = enabled,
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),

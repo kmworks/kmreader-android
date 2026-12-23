@@ -226,6 +226,10 @@ class ServerEditViewModel @Inject constructor(
     fun verify() {
         val state = _state.value
         if (!state.canVerify) return
+        if (CustomHttpHeader.hasUnusableInput(state.activeEndpoint?.customHeaders.orEmpty())) {
+            _state.update { it.copy(error = appContext.getString(R.string.custom_headers_invalid_warning)) }
+            return
+        }
         val config = state.currentConfig
         val endpoint = state.activeEndpoint
         _state.update { it.copy(verifying = true, error = null) }
@@ -272,6 +276,12 @@ class ServerEditViewModel @Inject constructor(
         val state = _state.value
         val original = state.original ?: return
         if (!state.canSave) return
+        // Saving normalizes every address, which would silently strip an unusable header; keep
+        // the user's input and point them at the highlighted row instead.
+        if (state.endpoints.any { CustomHttpHeader.hasUnusableInput(it.customHeaders) }) {
+            _state.update { it.copy(error = appContext.getString(R.string.custom_headers_invalid_warning)) }
+            return
+        }
         // Enabling protection on a device that cannot authenticate would lock the user out without
         // any way back in (iOS disables the toggle and blocks the save the same way).
         val protectionChanged = state.protected != original.protected

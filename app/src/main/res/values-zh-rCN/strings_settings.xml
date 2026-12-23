@@ -142,6 +142,8 @@
     <string name="custom_header_reserved">此请求头由 KMReader 设置，不能覆盖。</string>
     <string name="custom_header_invalid_name">请求头名称无效。</string>
     <string name="custom_header_invalid_value">请求头的值不能包含控制字符。</string>
+    <string name="custom_header_value_required">请输入该请求头的值。</string>
+    <string name="custom_headers_invalid_warning">请先修正或删除标出的自定义请求头。</string>
     <string name="server_endpoint_label">备注名</string>
     <string name="server_endpoint_url">地址</string>
     <string name="server_endpoint_add">添加地址</string>
