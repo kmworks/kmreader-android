@@ -77,6 +77,9 @@ class LocalContentFormatTest {
         assertTrue(LocalBookFormat.isImageEntry("001.jpg"))
         assertTrue(LocalBookFormat.isImageEntry("folder/002.PNG"))
         assertTrue(LocalBookFormat.isImageEntry("003.webp"))
+        assertTrue(LocalBookFormat.isImageEntry("004.avif"))
+        assertTrue(LocalBookFormat.isImageEntry("005.heic"))
+        assertTrue(LocalBookFormat.isImageEntry("006.HEIF"))
         assertEquals(false, LocalBookFormat.isImageEntry("ComicInfo.xml"))
         assertEquals(false, LocalBookFormat.isImageEntry("folder/"))
     }

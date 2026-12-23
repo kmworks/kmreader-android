@@ -211,6 +211,7 @@ dependencies {
     implementation(libs.libarchive)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.avif.coder)
     implementation(libs.retrofit)
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.retrofit.converter.scalars)

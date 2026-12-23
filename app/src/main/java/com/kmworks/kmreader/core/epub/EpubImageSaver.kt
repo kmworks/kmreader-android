@@ -113,6 +113,8 @@ object EpubImageSaver {
         "image/webp" -> "webp"
         "image/bmp" -> "bmp"
         "image/avif" -> "avif"
+        "image/heic" -> "heic"
+        "image/heif" -> "heif"
         "image/svg+xml" -> "svg"
         else -> "jpg"
     }

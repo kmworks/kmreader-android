@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.kmworks.kmreader.core.api.model.PageDto
+import com.kmworks.kmreader.core.image.HeifImageDecoder
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
 import com.kmworks.kmreader.core.local.storage.LocalStorageLayout
@@ -90,8 +91,9 @@ class LocalPageProvider @Inject constructor(
 
     /**
      * Aspect ratio (width / height) of a derived page file, read from its header only — no decode.
-     * Formats `BitmapFactory` cannot inspect answer null; the reader's decoded-painter measurement
-     * is the fallback for those. Applies to downloaded page files just as much as to local ones.
+     * HEIF/AVIF is inspected through the bundled decoder; formats whose dimensions cannot be read answer
+     * null, and the reader's decoded-painter measurement is the fallback for those. Applies to
+     * downloaded page files just as much as to local ones.
      */
     fun aspectRatio(file: File): Float? = imageSize(file)?.let { (width, height) ->
         width.toFloat() / height.toFloat()
@@ -276,6 +278,7 @@ class LocalPageProvider @Inject constructor(
     private fun pageFileName(pageNumber: Int): String = "%05d.img".format(pageNumber)
 
     private fun decodeScaled(file: File, targetWidth: Int): Bitmap? = runCatching {
+        if (HeifImageDecoder.isHeif(file)) return@runCatching HeifImageDecoder.decode(file, targetWidth, 0)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -283,6 +286,7 @@ class LocalPageProvider @Inject constructor(
     }.getOrNull()
 
     private fun decodeScaled(bytes: ByteArray, targetWidth: Int): Bitmap? = runCatching {
+        if (HeifImageDecoder.isHeif(bytes)) return@runCatching HeifImageDecoder.decode(bytes, targetWidth, 0)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null

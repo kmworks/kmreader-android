@@ -17,7 +17,9 @@ import org.xmlpull.v1.XmlPullParser
 object EpubZip {
 
     private const val CONTAINER_PATH = "META-INF/container.xml"
-    private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "svg")
+    private val IMAGE_EXTENSIONS = setOf(
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heic", "heif", "svg",
+    )
 
     /** Resource bytes for [href], or null when the archive does not contain it. */
     fun resource(epub: File, href: String): EpubResource? {
