@@ -5,7 +5,7 @@ import coil3.ImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import com.kmworks.kmreader.core.image.AvifDecoderFactory
+import com.kmworks.kmreader.core.image.HeifDecoderFactory
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.image.upscale.EnhancementCache
 import com.kmworks.kmreader.core.image.upscale.EnhancementDecoder
@@ -142,9 +142,9 @@ class ImageCacheStore @Inject constructor(
                 add(EnhancementDecoder.Factory(context, enhancementCache, imageEnhancer))
                 AppLog.i(EnhancementDecoder.APP_TAG, "page loader rebuilt with the upscale decoder ($instanceKey)")
             }
-            // After EnhancementDecoder: upscaled AVIF pages are decoded by its own bounds/sample path,
-            // while plain AVIF pages and covers land here (issue #202: 4:4:4 / 10-bit AVIF).
-            add(AvifDecoderFactory())
+            // After EnhancementDecoder: upscaled HEIF/AVIF pages are decoded by its own bounds/sample path,
+            // while plain HEIF/AVIF pages and covers land here (issue #202: 4:4:4 / 10-bit AVIF).
+            add(HeifDecoderFactory())
         }
         .build()
 

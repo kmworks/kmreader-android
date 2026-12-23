@@ -59,7 +59,7 @@ import androidx.core.text.HtmlCompat
 import androidx.core.text.parseAsHtml
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.epub.EpubFootnoteImage
-import com.kmworks.kmreader.core.image.AvifImageDecoder
+import com.kmworks.kmreader.core.image.HeifImageDecoder
 import com.kmworks.kmreader.core.epub.EpubFootnoteNote
 import com.kmworks.kmreader.core.epub.EpubResource
 import com.kmworks.kmreader.core.epub.EpubThemeConfig
@@ -366,8 +366,8 @@ private fun decodeNoteImage(
     val href = EpubWeb.hrefFromUrl(image.src) ?: return null
     val resource = fetchResource(href) ?: return null
     val bitmap = try {
-        if (AvifImageDecoder.isAvif(resource.data)) {
-            AvifImageDecoder.decode(resource.data)
+        if (HeifImageDecoder.isHeif(resource.data)) {
+            HeifImageDecoder.decode(resource.data)
         } else {
             BitmapFactory.decodeByteArray(resource.data, 0, resource.data.size)
         }

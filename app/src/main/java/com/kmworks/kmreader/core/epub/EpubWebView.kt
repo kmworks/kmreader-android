@@ -73,6 +73,9 @@ object EpubWeb {
             "gif" -> "image/gif"
             "svg" -> "image/svg+xml"
             "webp" -> "image/webp"
+            "avif" -> "image/avif"
+            "heic" -> "image/heic"
+            "heif" -> "image/heif"
             "ttf" -> "font/ttf"
             "otf" -> "font/otf"
             "woff" -> "font/woff"
@@ -1699,7 +1702,7 @@ object EpubJs {
                 // position pipeline, and swallowing the tap would make the whole page a dead
                 // zone — so the tap turns the page. Viewing that image is the long-press menu's
                 // job (see the touchstart block above).
-                if (!/\.(jpe?g|png|gif|webp|avif|svg|bmp|heic|m4a|mp[34]|webm|ogg)$/.test(u.pathname.toLowerCase())) {
+                if (!/\.(jpe?g|png|gif|webp|avif|heic|heif|svg|bmp|m4a|mp[34]|webm|ogg)$/.test(u.pathname.toLowerCase())) {
                   // In-book link: the reader navigates itself so the chapter index and the
                   // anchor stay in sync (the return chip comes from that path).
                   e.preventDefault();

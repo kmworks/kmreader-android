@@ -13,6 +13,9 @@ class EpubImageSaverTest {
         assertEquals("plate.jpg", EpubImageSaver.displayName("OEBPS/Images/plate.JPG", "image/jpeg"))
         assertEquals("scan.png", EpubImageSaver.displayName("scan.bmp", "image/png"))
         assertEquals("diagram.svg", EpubImageSaver.displayName("diagram.svg", "image/svg+xml"))
+        assertEquals("cover.avif", EpubImageSaver.displayName("cover.jpg", "image/avif"))
+        assertEquals("cover.heic", EpubImageSaver.displayName("cover.jpg", "image/heic"))
+        assertEquals("cover.heif", EpubImageSaver.displayName("cover.jpg", "image/heif"))
     }
 
     @Test
@@ -25,7 +28,7 @@ class EpubImageSaverTest {
 
     @Test
     fun `unknown image types fall back to jpg`() {
-        assertEquals("jpg", EpubImageSaver.extensionFor("image/heic"))
+        assertEquals("jpg", EpubImageSaver.extensionFor("image/tiff"))
         assertEquals("jpg", EpubImageSaver.extensionFor("application/octet-stream"))
         // The vector case is the one that is easy to break: SVG has to keep its own extension.
         assertEquals("svg", EpubImageSaver.extensionFor("image/svg+xml"))

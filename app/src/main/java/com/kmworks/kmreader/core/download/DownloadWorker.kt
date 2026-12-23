@@ -278,6 +278,9 @@ class DownloadWorker(
             contentType?.startsWith("image/png") == true -> "png"
             contentType?.startsWith("image/webp") == true -> "webp"
             contentType?.startsWith("image/gif") == true -> "gif"
+            contentType?.startsWith("image/avif") == true -> "avif"
+            contentType?.startsWith("image/heic") == true -> "heic"
+            contentType?.startsWith("image/heif") == true -> "heif"
             else -> "img"
         }
 

@@ -15,7 +15,7 @@ import coil3.fetch.SourceFetchResult
 import coil3.request.ImageRequest
 import coil3.request.Options
 import coil3.size.Dimension
-import com.kmworks.kmreader.core.image.AvifImageDecoder
+import com.kmworks.kmreader.core.image.HeifImageDecoder
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.ui.reader.DenoiseLevel
 import com.kmworks.kmreader.ui.reader.UpscaleMode
@@ -219,20 +219,20 @@ class EnhancementDecoder private constructor(
     }
 
     /**
-     * AVIF payload when the source carries an `avif`/`avis` brand; null for all other formats.
-     * `Coder` takes a byte array (no file or sampling-options API), so check the small header first.
+     * HEIF/AVIF payload when the source carries a supported ISO BMFF brand; null for other formats.
+     * `Coder` takes a byte array, so check the small header before reading the whole payload.
      */
-    private val avifBytes: ByteArray? by lazy {
+    private val heifBytes: ByteArray? by lazy {
         val header = sourcePath?.let { path ->
             runCatching {
                 File(path).inputStream().use { input ->
-                    val buf = ByteArray(AvifImageDecoder.HEADER_BYTES)
+                    val buf = ByteArray(HeifImageDecoder.HEADER_BYTES)
                     val read = input.read(buf)
                     if (read > 0) buf.copyOf(read) else null
                 }
             }.getOrNull()
-        } ?: sourceBytes?.let { bytes -> bytes.copyOf(minOf(bytes.size, AvifImageDecoder.HEADER_BYTES)) }
-        if (header == null || !AvifImageDecoder.isAvifHeader(header)) return@lazy null
+        } ?: sourceBytes?.let { bytes -> bytes.copyOf(minOf(bytes.size, HeifImageDecoder.HEADER_BYTES)) }
+        if (header == null || !HeifImageDecoder.isHeifHeader(header)) return@lazy null
         sourcePath?.let { path -> runCatching { File(path).readBytes() }.getOrNull() } ?: sourceBytes
     }
 
@@ -260,19 +260,19 @@ class EnhancementDecoder private constructor(
     }
 
     private fun decodeBounds(): Pair<Int, Int>? {
-        avifBytes?.let { return AvifImageDecoder.sizeOf(it) }
+        heifBytes?.let { return HeifImageDecoder.sizeOf(it) }
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching { decode(opts) }
         return if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
     }
 
     private fun decodeSample(sampleSize: Int): Bitmap? {
-        val avif = avifBytes
-        if (avif != null) {
-            val (width, height) = AvifImageDecoder.sizeOf(avif) ?: return null
+        val heif = heifBytes
+        if (heif != null) {
+            val (width, height) = HeifImageDecoder.sizeOf(heif) ?: return null
             return try {
-                AvifImageDecoder.decode(
-                    avif,
+                HeifImageDecoder.decode(
+                    heif,
                     maxOf(1, width / sampleSize),
                     maxOf(1, height / sampleSize),
                 )
