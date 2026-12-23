@@ -222,7 +222,11 @@ object EpubJs {
                     imgPressAt: 0,
                     // Stamp of a tap already reported from touchend; its synthesized click must
                     // not turn the same page a second time.
-                    touchTapAt: 0 };
+                    touchTapAt: 0,
+                    // Viewport relayouts keep a live DOM text anchor and a monotonically increasing
+                    // generation. Native navigation stays locked until the newest restore finishes.
+                    relayoutGen: 0, relayoutActive: false, relayoutAnchor: null, stableAnchor: null,
+                    resizeTimer: null };
 
           function doc() { return document.documentElement; }
           function sx() { return window.scrollX || window.pageXOffset || 0; }
@@ -256,6 +260,118 @@ object EpubJs {
             if (!S.ready) { S.pendingFrac = f; return; }
             restoreFraction(f, false);
           };
+
+          // ---------- viewport relayout anchors ----------
+          // A fraction identifies a page, not the text on it. Keep a collapsed DOM Range instead:
+          // the node survives viewport reflow, so the same characters can be resolved against the
+          // new column geometry. Binary-searching the node offset also handles a paragraph split
+          // across pages — anchoring its offset 0 could otherwise restore the PREVIOUS page.
+          function relayoutCaretRect(node, offset) {
+            var length = node.data.length;
+            var range = document.createRange();
+            range.setStart(node, Math.max(0, Math.min(offset, length)));
+            range.setEnd(node, Math.max(0, Math.min(offset + 1, length)));
+            var rects = range.getClientRects();
+            if (rects.length) return rects[0];
+            range.collapse(true);
+            var rect = range.getBoundingClientRect();
+            return rect && (rect.width || rect.height || rect.top || rect.left) ? rect : null;
+          }
+
+          function relayoutPage(rect) {
+            if (S.vertical) return Math.floor((rect.top + sy()) / S.vh);
+            return Math.floor(Math.abs(rect.left + sx()) / S.vw);
+          }
+
+          function captureRelayoutAnchor() {
+            var anchor = { node: null, offset: 0, fraction: fraction(), viewportOffset: 0 };
+            if (!document.body) return anchor;
+            var viewportHeight = window.innerHeight || 1;
+            var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+              acceptNode: function(node) {
+                return node.parentElement && node.parentElement.closest('script,style,template,rt,rp,[hidden]')
+                  ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+              }
+            });
+            var node;
+            while ((node = walker.nextNode())) {
+              if (!node.data || !node.data.trim()) continue;
+              var length = node.data.length;
+              var first = relayoutCaretRect(node, 0);
+              var last = relayoutCaretRect(node, length - 1);
+              if (!first || !last) continue;
+              if (S.paged) {
+                if (relayoutPage(last) < S.page) continue;
+                if (relayoutPage(first) > S.page) return anchor;
+              } else {
+                if (last.top < 0) continue;
+                if (first.top >= viewportHeight) return anchor;
+              }
+              var lo = 0, hi = length - 1, candidate = -1;
+              while (lo <= hi) {
+                var mid = (lo + hi) >> 1;
+                var rect = relayoutCaretRect(node, mid);
+                if (!rect) break;
+                var before = S.paged ? relayoutPage(rect) < S.page : rect.top < 0;
+                if (before) { lo = mid + 1; }
+                else { candidate = mid; hi = mid - 1; }
+              }
+              if (candidate < 0) return anchor;
+              var target = relayoutCaretRect(node, candidate);
+              var visible = target && (S.paged
+                ? relayoutPage(target) === S.page
+                : target.bottom > 0 && target.top < viewportHeight);
+              if (!visible) return anchor;
+              anchor.node = node;
+              anchor.offset = candidate;
+              anchor.viewportOffset = target.top;
+              return anchor;
+            }
+            return anchor;
+          }
+
+          function restoreRelayoutAnchor(anchor) {
+            if (!anchor || !anchor.node || !document.contains(anchor.node)) return false;
+            var rect = relayoutCaretRect(anchor.node, anchor.offset);
+            if (!rect) return false;
+            if (S.paged) {
+              goToPage(relayoutPage(rect), false, true);
+            } else {
+              window.scrollTo(0, Math.max(rect.top + sy() - (anchor.viewportOffset || 0), 0));
+            }
+            return true;
+          }
+
+          function rememberStableAnchor() {
+            // Capture only while the previous layout is settled. A resize event is already too
+            // late: Chromium may have reflowed to the destination viewport by then, which is why
+            // capturing there reproduced the same portrait/landscape content swap.
+            if (S.relayoutActive) return;
+            S.stableAnchor = captureRelayoutAnchor();
+          }
+
+          function beginRelayout() {
+            if (!S.relayoutActive) {
+              // The last settled anchor belongs to the OLD viewport. Capturing a fresh one here
+              // would anchor the already-reflowed destination instead of the text being read.
+              S.relayoutAnchor = S.stableAnchor || captureRelayoutAnchor();
+              S.relayoutActive = true;
+            }
+            var generation = ++S.relayoutGen;
+            $BRIDGE.onRelayout(true, window.__kmLoadToken || 0, generation);
+            return generation;
+          }
+
+          function finishRelayout(generation) {
+            if (generation !== S.relayoutGen) return;
+            if (S.relayoutAnchor) {
+              S.relayoutAnchor.fraction = fraction();
+              S.stableAnchor = S.relayoutAnchor;
+            }
+            S.relayoutActive = false;
+            S.relayoutAnchor = null;
+            $BRIDGE.onRelayout(false, window.__kmLoadToken || 0, generation);
+          }
 
           // ---------- paging ----------
           function goToPage(i, animate, keepSearch) {
@@ -431,6 +547,9 @@ object EpubJs {
           // late repaginate from the PREVIOUS chapter (backstop timers, late image loads in
           // the loadUrl window) can never un-hide it mid-load and flash the old page.
           function notifyPages() {
+            // Page turns land here synchronously, before their throttled metrics report. Refresh
+            // the old-layout anchor now so an immediate rotation cannot restore the previous page.
+            rememberStableAnchor();
             // dir: 0 = ltr, 1 = rtl, 2 = vertical — Kotlin mirrors its tap zones for 1 and 2
             var d = S.vertical ? 2 : (S.dir === -1 ? 1 : 0);
             $BRIDGE.onPageMeasured(S.pages, S.page, window.__kmLoadToken || 0, d);
@@ -488,8 +607,9 @@ object EpubJs {
           // before the insertion untouched and drops a reader who paged past the not-yet-
           // measured image back onto it — fraction-keeping would pin them to the strip end
           // and silently skip the image page (the "page turn jumps over the picture" bug).
-          function repaginate(keepPage) {
-            var keepFrac = S.pendingFrac != null ? S.pendingFrac : (keepPage ? null : fraction());
+          function repaginate(keepPage, relayout) {
+            var keepFrac = relayout ? relayout.fraction
+              : (S.pendingFrac != null ? S.pendingFrac : (keepPage ? null : fraction()));
             var keepIdx = S.page;
             // A search result is a text target, not a page number. Re-resolve it after typography
             // or viewport changes; ordinary page turns clear S.searchLocation through goToPage.
@@ -507,9 +627,10 @@ object EpubJs {
             S.pendingFrac = null;
             S.quiet = true;
             try {
-              if (keepFrac != null) restoreFraction(keepFrac, false);
-              else if (wasAtEnd) goToPage(S.pages - 1, false);
-              else goToPage(keepIdx, false);
+              var anchorRestored = relayout && restoreRelayoutAnchor(relayout);
+              if (!anchorRestored && keepFrac != null) restoreFraction(keepFrac, false);
+              else if (!anchorRestored && keepFrac == null && wasAtEnd) goToPage(S.pages - 1, false);
+              else if (!anchorRestored && keepFrac == null) goToPage(keepIdx, false);
             } finally { S.quiet = false; }
             measure();
             // The restore above went through goToPage, but measure() can have changed the page
@@ -520,10 +641,16 @@ object EpubJs {
             // has had two frames to rasterize the restored scroll position — see goToPage.
             requestAnimationFrame(function() {
               requestAnimationFrame(function() {
+                if (relayout && relayout.generation !== S.relayoutGen) return;
                 settlePage(false);
-                if (keepSearch) window.__kmGoToTextAnchor(keepSearch);
+                // An explicit search target and the relayout anchor both describe live text. The
+                // latter is newer and must win; applying the former again would undo the restore.
+                if (keepSearch && !relayout) window.__kmGoToTextAnchor(keepSearch);
                 notifyPages();
-                report();
+                // Both callbacks reach the main handler before the unlock below. In scrolled mode
+                // this ordering is essential: an immediate tap must use the restored fraction.
+                emitMetrics();
+                if (relayout) finishRelayout(relayout.generation);
               });
             });
             // Late content can still be in flight when the capped measure wait expired (a large
@@ -726,6 +853,10 @@ object EpubJs {
           // keepPage repagination below. Hard backstops (3s/10s, mirrors the iOS 10s fallback)
           // make a hanging resource unwedgeable.
           function kickMeasure() {
+            // Theme/inset updates can arrive alongside orientation changes. The resize transaction
+            // already owns measurement and anchor restoration with the latest config; a second
+            // asynchronous measure here would overwrite that position before it lands.
+            if (S.relayoutActive) return;
             // Injection now happens at commitVisible (much earlier than pageFinished — that one
             // waits for every image request to settle, which is exactly what made chapter turns
             // flash blank for a second on image-heavy books). The parser may not have produced
@@ -1074,20 +1205,27 @@ object EpubJs {
 
           // ---------- reporting ----------
           var timer = null;
+          function emitMetrics() {
+            if (S.paged) {
+              S.page = S.vertical
+                ? Math.max(0, Math.min(S.pages - 1, Math.round(sy() / S.vh)))
+                : Math.max(0, Math.min(S.pages - 1, Math.round(Math.abs(sx()) / S.vw)));
+            }
+            var f = fraction();
+            // The load token rides along (same reason as notifyPages): a report still in
+            // flight from the PREVIOUS chapter in the loadUrl window must not be attributed
+            // to the new chapter index — that corrupts the whole-book progression.
+            $BRIDGE.onMetrics(f.toFixed(6), S.page, S.pages, window.__kmLoadToken || 0);
+          }
           function report() {
             if (timer) return;
             timer = setTimeout(function() {
               timer = null;
-              if (S.paged) {
-                S.page = S.vertical
-                  ? Math.max(0, Math.min(S.pages - 1, Math.round(sy() / S.vh)))
-                  : Math.max(0, Math.min(S.pages - 1, Math.round(Math.abs(sx()) / S.vw)));
-              }
-              var f = fraction();
-              // The load token rides along (same reason as notifyPages): a report still in
-              // flight from the PREVIOUS chapter in the loadUrl window must not be attributed
-              // to the new chapter index — that corrupts the whole-book progression.
-              $BRIDGE.onMetrics(f.toFixed(6), S.page, S.pages, window.__kmLoadToken || 0);
+              // Intermediate resize offsets are layout artifacts, not reading progress. The final
+              // restore emits its settled metrics directly before reopening native navigation.
+              if (S.relayoutActive) return;
+              rememberStableAnchor();
+              emitMetrics();
             }, 200);
           }
           window.__kmReport = report;
@@ -1505,14 +1643,43 @@ object EpubJs {
           // ---------- listeners ----------
           window.addEventListener('scroll', report, { passive: true });
           window.addEventListener('resize', function() {
-            if (S.paged && S.ready) { refreshLayout(); repaginate(false); }
-            report();
+            if (!S.ready) { report(); return; }
+            var generation = beginRelayout();
+            if (S.resizeTimer) clearTimeout(S.resizeTimer);
+            // Rotation emits several sizes (including IME/system-bar intermediates). Only the
+            // final viewport may restore, and every pass uses the FIRST pre-reflow DOM anchor.
+            S.resizeTimer = setTimeout(function() {
+              S.resizeTimer = null;
+              if (generation !== S.relayoutGen) return;
+              var anchor = S.relayoutAnchor;
+              if (anchor) anchor.generation = generation;
+              refreshLayout();
+              if (S.paged) {
+                repaginate(false, anchor);
+              } else {
+                measure();
+                S.quiet = true;
+                try {
+                  if (!restoreRelayoutAnchor(anchor)) restoreFraction(anchor.fraction, false);
+                } finally { S.quiet = false; }
+                requestAnimationFrame(function() {
+                  requestAnimationFrame(function() {
+                    if (generation !== S.relayoutGen) return;
+                    notifyPages();
+                    emitMetrics();
+                    finishRelayout(generation);
+                  });
+                });
+              }
+            }, 120);
           });
           // Content growth (images finishing) changes the paged page count: re-measure and keep
           // the reader on the same fraction (mirrors the iOS ResizeObserver pageCountUpdate).
           var roTimer = null;
           function scheduleRepaginate() {
-            if (!S.ready || roTimer) return;
+            // The resize transaction owns restoration until its captured anchor has landed. Late
+            // image/font measurements are handled on the next pass instead of competing with it.
+            if (!S.ready || S.relayoutActive || roTimer) return;
             roTimer = setTimeout(function() {
               roTimer = null;
               if (!S.ready) return;
@@ -1738,6 +1905,8 @@ class EpubJsBridge(
     /** Paged-mode measure pass result (in scrolled mode this fires once per theme apply as 1/0).
      *  [direction]: 0 = ltr, 1 = rtl, 2 = vertical. */
     private val paginationCallback: (totalPages: Int, currentPage: Int, loadToken: Int, direction: Int) -> Unit = { _, _, _, _ -> },
+    /** Viewport relayout lifecycle. Native navigation stays locked for the newest generation. */
+    private val relayoutCallback: (active: Boolean, loadToken: Int, generation: Int) -> Unit = { _, _, _ -> },
     /** In-book link tap routed from the page JS (same-document hash hops never reach
      *  shouldOverrideUrlLoading, so the click handler preventDefaults and reports here). */
     private val linkCallback: (url: String) -> Unit = {},
@@ -1783,6 +1952,11 @@ class EpubJsBridge(
     @JavascriptInterface
     fun onPageMeasured(totalPages: Int, currentPage: Int, loadToken: Int, direction: Int) {
         mainHandler.post { paginationCallback(totalPages, currentPage, loadToken, direction) }
+    }
+
+    @JavascriptInterface
+    fun onRelayout(active: Boolean, loadToken: Int, generation: Int) {
+        mainHandler.post { relayoutCallback(active, loadToken, generation) }
     }
 }
 
