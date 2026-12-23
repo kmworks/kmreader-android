@@ -114,12 +114,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1937,6 +1939,7 @@ fun ReaderScreen(
                                 rotationDegrees = rotationDegrees,
                                 contentColor = pageContentColor,
                                 pageUrl = viewModel::pageImageUrl,
+                                readingDirection = directionNow,
                                 firstHalfOnLeft = firstHalfOnLeft,
                                 // The pre-composed neighbour is a preload cell, not the page being
                                 // read: keep its waifu2x work behind the visible page (plan §7)
@@ -1986,6 +1989,7 @@ fun ReaderScreen(
                                 rotationDegrees = rotationDegrees,
                                 contentColor = pageContentColor,
                                 pageUrl = viewModel::pageImageUrl,
+                                readingDirection = directionNow,
                                 firstHalfOnLeft = firstHalfOnLeft,
                                 enhancementPriority = priority,
                                 cellVisible = isActive,
@@ -2034,6 +2038,7 @@ fun ReaderScreen(
                                     rotationDegrees = rotationDegrees,
                                     contentColor = pageContentColor,
                                     pageUrl = viewModel::pageImageUrl,
+                                    readingDirection = directionNow,
                                     firstHalfOnLeft = firstHalfOnLeft,
                                     enhancementPriority = if (index == pagerState.currentPage) {
                                         ImageEnhancer.PRIORITY_VISIBLE
@@ -2069,6 +2074,7 @@ fun ReaderScreen(
                                 rotationDegrees = rotationDegrees,
                                 contentColor = pageContentColor,
                                 pageUrl = viewModel::pageImageUrl,
+                                readingDirection = directionNow,
                                 firstHalfOnLeft = firstHalfOnLeft,
                                 enhancementPriority = ImageEnhancer.PRIORITY_VISIBLE,
                                 cellVisible = true,
@@ -2723,6 +2729,8 @@ private fun ViewerPage(
     rotationDegrees: Int,
     contentColor: Color,
     pageUrl: (Int) -> String?,
+    /** Reading direction for dual-page order; independent of the device locale and split-wide mode. */
+    readingDirection: ReadingDirection,
     firstHalfOnLeft: Boolean = true,
     /** waifu2x queue level for this cell's pages (plan §7). A pre-composed neighbour passes
      * [ImageEnhancer.PRIORITY_ADJACENT] so the page being read always keeps the queue. */
@@ -2749,35 +2757,45 @@ private fun ViewerPage(
                 onMeasuredRatio = onMeasuredRatio,
             )
 
-            // Dual-page pair (mirrors the original: no spacing; the two pages align toward the gutter)
-            is ReaderViewItem.Dual -> Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+            // Dual-page pair (mirrors the original: no spacing; the two pages align toward the gutter).
+            // iOS forces the content stack's semantic direction; scope the same rule to this Row so
+            // RTL puts the earlier page on the right without changing the model or Half crop logic.
+            is ReaderViewItem.Dual -> CompositionLocalProvider(
+                LocalLayoutDirection provides if (readingDirection == ReadingDirection.Rtl) {
+                    LayoutDirection.Rtl
+                } else {
+                    LayoutDirection.Ltr
+                },
             ) {
-                PageImage(
-                    page = item.first,
-                    url = pageUrl(item.first.number),
-                    imageLoader = imageLoader,
-                    settings = settings,
-                    rotationDegrees = rotationDegrees,
-                    contentColor = contentColor,
-                    modifier = Modifier.weight(1f),
-                    alignment = Alignment.CenterEnd,
-                    enhancementPriority = enhancementPriority,
-                    onMeasuredRatio = onMeasuredRatio,
-                )
-                PageImage(
-                    page = item.second,
-                    url = pageUrl(item.second.number),
-                    imageLoader = imageLoader,
-                    settings = settings,
-                    rotationDegrees = rotationDegrees,
-                    contentColor = contentColor,
-                    modifier = Modifier.weight(1f),
-                    alignment = Alignment.CenterStart,
-                    enhancementPriority = enhancementPriority,
-                    onMeasuredRatio = onMeasuredRatio,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PageImage(
+                        page = item.first,
+                        url = pageUrl(item.first.number),
+                        imageLoader = imageLoader,
+                        settings = settings,
+                        rotationDegrees = rotationDegrees,
+                        contentColor = contentColor,
+                        modifier = Modifier.weight(1f),
+                        alignment = Alignment.CenterEnd,
+                        enhancementPriority = enhancementPriority,
+                        onMeasuredRatio = onMeasuredRatio,
+                    )
+                    PageImage(
+                        page = item.second,
+                        url = pageUrl(item.second.number),
+                        imageLoader = imageLoader,
+                        settings = settings,
+                        rotationDegrees = rotationDegrees,
+                        contentColor = contentColor,
+                        modifier = Modifier.weight(1f),
+                        alignment = Alignment.CenterStart,
+                        enhancementPriority = enhancementPriority,
+                        onMeasuredRatio = onMeasuredRatio,
+                    )
+                }
             }
 
             is ReaderViewItem.Half -> PageImage(
