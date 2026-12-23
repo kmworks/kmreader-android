@@ -105,6 +105,7 @@ data class SeriesEditValues(
             statusRes(token)?.let { context.getString(it) } ?: token
 
         fun directionLabel(token: String, context: Context): String = when (token) {
+            "" -> context.getString(R.string.batch_reading_direction_not_set)
             "LEFT_TO_RIGHT" -> context.getString(R.string.series_direction_ltr)
             "RIGHT_TO_LEFT" -> context.getString(R.string.series_direction_rtl)
             "VERTICAL" -> context.getString(R.string.series_direction_vertical)
@@ -123,7 +124,7 @@ data class SeriesEditValues(
             // Server token, not a display label: normalize to the four selectable values without
             // collapsing VERTICAL/WEBTOON into LTR.
             readingDirection = series.readingDirection.uppercase()
-                .takeIf { it in seriesDirectionOptions } ?: "LEFT_TO_RIGHT",
+                .takeIf { it in seriesDirectionOptions }.orEmpty(),
             language = series.language.orEmpty(),
             publisher = series.publisher.orEmpty(),
             ageRating = series.ageRating?.toString().orEmpty(),
@@ -138,7 +139,7 @@ data class SeriesEditValues(
 }
 
 internal val seriesStatusOptions = SeriesStatus.entries.map { it.apiName }
-internal val seriesDirectionOptions = listOf("LEFT_TO_RIGHT", "RIGHT_TO_LEFT", "VERTICAL", "WEBTOON")
+internal val seriesDirectionOptions = listOf("", "LEFT_TO_RIGHT", "RIGHT_TO_LEFT", "VERTICAL", "WEBTOON")
 
 /**
  * Editing baseline for a series that was not opened from its detail page (the grid only carries the
@@ -307,8 +308,13 @@ fun SeriesEditSheet(
                             selected = direction,
                             optionLabel = { SeriesEditValues.directionLabel(it, context) },
                             locked = directionLocked,
+                            lockEnabled = direction.isNotEmpty() || directionLocked,
                             onToggleLock = { directionLocked = !directionLocked },
-                            onSelect = { direction = it; directionLocked = true },
+                            onSelect = {
+                                direction = it
+                                // Not Set must never create the locked-empty-field state fixed by iOS #983.
+                                directionLocked = it.isNotEmpty()
+                            },
                         )
                         // Mirrors the iOS LanguagePicker: None plus commonLanguageCodes, displayed in
                         // the app locale while the original BCP 47 code remains the submitted value.
@@ -505,7 +511,6 @@ internal fun buildSeriesPatchBody(
     val ageRatingLockChanged = ageRatingLocked != locks.ageRatingLock
     val totalBookCountLockChanged = totalBookCountLocked != locks.totalBookCountLock
     val statusLockChanged = statusLocked != locks.statusLock
-    val readingDirectionLockChanged = readingDirectionLocked != locks.readingDirectionLock
     val genresLockChanged = genresLocked != locks.genresLock
     val tagsLockChanged = tagsLocked != locks.tagsLock
     val linksLockChanged = linksLocked != locks.linksLock
@@ -520,7 +525,10 @@ internal fun buildSeriesPatchBody(
     val ageRatingChanged = ageRating != initial.ageRating || ageRatingLockChanged
     val totalBookCountChanged = totalBookCount != initial.totalBookCount || totalBookCountLockChanged
     val statusChanged = status != initial.status || statusLockChanged
-    val readingDirectionChanged = readingDirection != initial.readingDirection || readingDirectionLockChanged
+    val readingDirectionLockUpdate = lockUpdate(readingDirectionLocked, locks.readingDirectionLock)
+        // Unlocking an already empty server value is valid; locking Not Set is not.
+        .takeIf { readingDirection.isNotBlank() || it == false }
+    val readingDirectionChanged = readingDirection != initial.readingDirection || readingDirectionLockUpdate != null
     val genresChanged = genres.toSet() != initial.genres.toSet() || genresLockChanged
     val tagsChanged = tags.toSet() != initial.tags.toSet() || tagsLockChanged
     val linksChanged = links != initial.links || linksLockChanged
@@ -558,8 +566,8 @@ internal fun buildSeriesPatchBody(
         statusLock = lockUpdate(statusLocked, locks.statusLock),
         readingDirection = SeriesMetadataUpdateDto.ReadingDirection.entries
             .firstOrNull { it.value == readingDirection }
-            .takeIf { readingDirection != initial.readingDirection || (readingDirectionLockChanged && readingDirectionLocked) },
-        readingDirectionLock = lockUpdate(readingDirectionLocked, locks.readingDirectionLock),
+            .takeIf { readingDirection != initial.readingDirection || readingDirectionLockUpdate == true },
+        readingDirectionLock = readingDirectionLockUpdate,
         genres = genres.toSet()
             .takeIf { genres.toSet() != initial.genres.toSet() || (genresLockChanged && genresLocked) },
         genresLock = lockUpdate(genresLocked, locks.genresLock),
@@ -586,6 +594,7 @@ internal fun buildSeriesPatchBody(
         if (language.isBlank() && initial.language.isNotBlank()) add("language")
         if (ageRating.isBlank() && initial.ageRating.isNotBlank()) add("ageRating")
         if (totalBookCount.isBlank() && initial.totalBookCount.isNotBlank()) add("totalBookCount")
+        if (readingDirection.isBlank() && initial.readingDirection.isNotBlank()) add("readingDirection")
     }
     return dto.toPatchJson(cleared)
 }

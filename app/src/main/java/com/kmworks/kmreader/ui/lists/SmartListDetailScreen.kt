@@ -590,6 +590,7 @@ fun SmartListDetailScreen(
             onConfirm = { viewModel.setBrowseOptions(it) },
             onDismiss = { optionsOpen = false },
             contentType = contentType,
+            downloadFilterEnabled = state.hasSession,
         )
     }
     if (batchAddOpen) {

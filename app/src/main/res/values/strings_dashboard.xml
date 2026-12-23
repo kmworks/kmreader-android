@@ -112,6 +112,9 @@
     <string name="offline_queue_empty">No download tasks</string>
     <string name="offline_queue_empty_caption">Books you download will appear here</string>
     <string name="offline_policy">Download Policy</string>
+    <string name="download_unread">Download Unread</string>
+    <string name="download_no_new_books">No new books were added to the offline queue.</string>
+    <string name="download_queued_count">%1$d books added to the offline queue.</string>
     <string name="offline_auto_download_unread">Auto-download Unread</string>
     <string name="offline_wifi_only">Wi-Fi Only</string>
     <string name="offline_downloaded_empty">No downloaded content</string>

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.Stars
 import androidx.compose.material.icons.outlined.TheaterComedy
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChipDefaults
@@ -101,6 +102,7 @@ import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
 import com.kmworks.kmreader.data.ActiveFilter
 import com.kmworks.kmreader.data.appliedTo
 import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseDownloadFilter
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.ReadStatus
 import com.kmworks.kmreader.data.SavedFilter
@@ -490,6 +492,9 @@ fun BrowseOptions.activeFilterLabels(contentType: BrowseContentType): List<Activ
     if (deleted == TriState.Include) {
         add(ActiveFilter(stringResource(R.string.filter_deleted), negative = false, kind = "deleted"))
     }
+    if (downloadFilter != BrowseDownloadFilter.All) {
+        add(ActiveFilter(stringResource(downloadFilter.labelRes), negative = false, kind = "downloadStatus"))
+    }
     if (isSeries) {
         if (complete == TriState.Include) add(ActiveFilter(stringResource(R.string.filter_complete), negative = false, kind = "complete"))
         if (complete == TriState.Exclude) add(ActiveFilter(stringResource(R.string.filter_complete), negative = true, kind = "complete"))
@@ -598,6 +603,7 @@ private fun activeFilterKindIcon(kind: String): ImageVector = when (kind) {
     "readStatus" -> Icons.Outlined.CheckCircle
     "oneshot" -> Icons.AutoMirrored.Outlined.MenuBook
     "deleted" -> Icons.Outlined.Delete
+    "downloadStatus" -> Icons.Outlined.Download
     "complete" -> Icons.Outlined.CheckCircle
     "author" -> Icons.Outlined.Person
     "tag" -> Icons.Outlined.Sell
@@ -643,6 +649,8 @@ fun BrowseOptionsSheet(
     suggestionSeriesStableId: Int? = null,
     suggestionCollectionStableId: Int? = null,
     suggestionReadListStableId: Int? = null,
+    /** Only the seven list types with download-filtered paging offer this section. */
+    downloadFilterEnabled: Boolean = false,
 ) {
     val isSeries = contentType == BrowseContentType.Series
     // The sheet edits a draft: a condition is queried only once the user confirms with Done, so
@@ -685,6 +693,15 @@ fun BrowseOptionsSheet(
     // chip for this content type.
     val presetsForType = browsePresets.presets.filter { it.contentType == contentType }
     val context = LocalContext.current
+    val downloadStatusCases = if (isSeries) {
+        BrowseDownloadFilter.entries
+    } else {
+        listOf(BrowseDownloadFilter.All, BrowseDownloadFilter.Downloaded, BrowseDownloadFilter.NotDownloaded)
+    }
+    val downloadStatusOptions = mutableListOf<Pair<BrowseDownloadFilter, String>>()
+    downloadStatusCases.forEach { filter ->
+        downloadStatusOptions += filter to stringResource(filter.labelRes)
+    }
     // Follow the app's own locale (per-app language), not just the system default; LocalConfiguration
     // is the configuration-aware ambient (LocalContext's resources copy is not).
     val displayLocale = LocalConfiguration.current.locales[0]
@@ -862,6 +879,18 @@ fun BrowseOptionsSheet(
                                         ),
                                     )
                                 },
+                            )
+                        }
+                    }
+                }
+
+                if (downloadFilterEnabled) {
+                    item {
+                        FilterSection(stringResource(R.string.filter_download_status)) {
+                            AppDropdownField(
+                                selectedLabel = stringResource(options.downloadFilter.labelRes),
+                                options = downloadStatusOptions,
+                                onSelect = { filter -> onOptionsChange(options.copy(downloadFilter = filter)) },
                             )
                         }
                     }

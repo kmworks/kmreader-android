@@ -1,6 +1,7 @@
 package com.kmworks.kmreader.core.data
 
 import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseDownloadFilter
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.ReadStatus
 import com.kmworks.kmreader.data.TriState
@@ -78,6 +79,9 @@ class BatchMembershipTest {
 
         val excludedDeleted = sortedOnly.copy(deleted = TriState.Exclude)
         assertTrue(excludedDeleted.hasActiveConditions(BrowseContentType.Books))
+
+        val downloadFilter = sortedOnly.copy(downloadFilter = BrowseDownloadFilter.Downloaded)
+        assertTrue(downloadFilter.hasActiveConditions(BrowseContentType.Books))
 
         val seriesOnlyFilter = sortedOnly.copy(publishers = listOf("Publisher"))
         assertFalse(seriesOnlyFilter.hasActiveConditions(BrowseContentType.Books))

@@ -88,7 +88,7 @@ private fun fallbackSeriesValues(seriesTitle: String) = SeriesEditValues(
     titleSort = seriesTitle,
     summary = "",
     status = "ONGOING",
-    readingDirection = "LEFT_TO_RIGHT",
+    readingDirection = "",
     language = "",
     publisher = "",
     ageRating = "",
@@ -220,8 +220,12 @@ fun OneshotEditSheet(
                                 selected = direction,
                                 optionLabel = { SeriesEditValues.directionLabel(it, context) },
                                 locked = directionLocked,
+                                lockEnabled = direction.isNotEmpty() || directionLocked,
                                 onToggleLock = { directionLocked = !directionLocked },
-                                onSelect = { direction = it; directionLocked = true },
+                                onSelect = {
+                                    direction = it
+                                    directionLocked = it.isNotEmpty()
+                                },
                             )
                             LockableTextField(stringResource(R.string.browse_kind_language), language)
                         }

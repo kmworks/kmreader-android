@@ -703,6 +703,7 @@ fun ReadListDetailScreen(
             onDismiss = { optionsOpen = false },
             contentType = BrowseContentType.Books,
             suggestionReadListStableId = readList.id,
+            downloadFilterEnabled = !state.isLocal,
         )
     }
     // Per-book "..." menu: reading, metadata and add-to-list actions. Member removal has its own mode.

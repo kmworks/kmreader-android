@@ -70,15 +70,23 @@ class SmartListRepository @Inject constructor(
             libraryIds = emptyList(),
             fullTextSearch = "",
         )
-        val body = api.getSmartListBooks(
-            id = dtoId,
-            search = overlay,
+        return searchRepository.downloadFilteredBooks(
+            source = "${sessionManager.clients.value?.cacheNamespace.orEmpty()}:smart-books:$dtoId",
+            options = options,
             page = page,
             size = size,
-            sort = searchRepository.bookSortQuery(options),
-        ).awaitBody()
-        val items = body?.content.orEmpty()
-        return Paged(items, hasMore = items.size >= size && body?.last != true)
+            fetchPage = { at, count ->
+                val body = api.getSmartListBooks(
+                    id = dtoId,
+                    search = overlay,
+                    page = at,
+                    size = count,
+                    sort = searchRepository.bookSortQuery(options),
+                ).awaitBody()
+                val items = body?.content.orEmpty()
+                Paged(items, hasMore = items.size >= count && body?.last != true)
+            },
+        ) ?: Paged(emptyList(), hasMore = false)
     }
 
     /** Matched series; page-level conditions use the same builder as SmartListEditSheet. */
@@ -95,15 +103,23 @@ class SmartListRepository @Inject constructor(
             libraryIds = emptyList(),
             fullTextSearch = "",
         )
-        val body = api.getSmartListSeries(
-            id = dtoId,
-            search = overlay,
+        return searchRepository.downloadFilteredSeries(
+            source = "${sessionManager.clients.value?.cacheNamespace.orEmpty()}:smart-series:$dtoId",
+            options = options,
             page = page,
             size = size,
-            sort = searchRepository.seriesSortQuery(options),
-        ).awaitBody()
-        val items = body?.content.orEmpty()
-        return Paged(items, hasMore = items.size >= size && body?.last != true)
+            fetchPage = { at, count ->
+                val body = api.getSmartListSeries(
+                    id = dtoId,
+                    search = overlay,
+                    page = at,
+                    size = count,
+                    sort = searchRepository.seriesSortQuery(options),
+                ).awaitBody()
+                val items = body?.content.orEmpty()
+                Paged(items, hasMore = items.size >= count && body?.last != true)
+            },
+        ) ?: Paged(emptyList(), hasMore = false)
     }
 
     /** Create (target: BOOK | SERIES). Sharing fields are admin-only and left null for regular users. */

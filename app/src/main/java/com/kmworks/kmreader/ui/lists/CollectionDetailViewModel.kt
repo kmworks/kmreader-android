@@ -29,7 +29,9 @@ import com.kmworks.kmreader.core.data.canRemoveSelectedMembers
 import com.kmworks.kmreader.core.data.leafCondition
 import com.kmworks.kmreader.core.data.observeChanges
 import com.kmworks.kmreader.core.data.toListEntry
+import com.kmworks.kmreader.core.download.DownloadMark
 import com.kmworks.kmreader.core.download.DownloadRepository
+import com.kmworks.kmreader.core.download.firstUnreadBookToDownload
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.server.ServerAdminRepository
@@ -37,6 +39,7 @@ import com.kmworks.kmreader.core.server.ServerFeature
 import com.kmworks.kmreader.core.server.ServerProfileStore
 import com.kmworks.kmreader.data.SampleData.ListEntry
 import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseDownloadFilter
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.completionMessage
@@ -113,6 +116,10 @@ class CollectionDetailViewModel @Inject constructor(
     val batchState = batchController.state
     val offline = serverReachability.offline
 
+    private val _downloadUnreadRunning = MutableStateFlow(false)
+    val downloadUnreadRunning: StateFlow<Boolean> = _downloadUnreadRunning.asStateFlow()
+    private var downloadUnreadJob: kotlinx.coroutines.Job? = null
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -183,6 +190,11 @@ class CollectionDetailViewModel @Inject constructor(
                         komfAvailable = admin && komfAvailable,
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            downloadRepository.downloadedIndex.collect {
+                if (_options.value.downloadFilter != BrowseDownloadFilter.All) reloadDetail()
             }
         }
         observeContentChanges()
@@ -459,6 +471,55 @@ class CollectionDetailViewModel @Inject constructor(
                         seriesBookCount = books.size,
                     )
                 }
+            }
+        }
+    }
+
+    /** Download the first unread volume of every series in the full collection (iOS Download Unread). */
+    fun downloadUnread() {
+        if (_downloadUnreadRunning.value) return
+        val dtoId = currentDtoId ?: return
+        _downloadUnreadRunning.value = true
+        downloadUnreadJob = viewModelScope.launch {
+            var queued = 0
+            try {
+                // Refresh membership so a series added after the page snapshot is not skipped.
+                val memberIds = detailRepository.collectionDetail(dtoId)?.seriesIds?.takeIf { it.isNotEmpty() }
+                    ?: _uiState.value.seriesDtoIds
+                memberIds.forEach { seriesDtoId ->
+                    val books = detailRepository.seriesBooks(seriesDtoId)
+                    val book = firstUnreadBookToDownload(books) { bookDtoId ->
+                        when (downloadRepository.downloadedIndex.value.bookMark(StableIds.book(bookDtoId))) {
+                            DownloadMark.Full, DownloadMark.Queued,
+                            DownloadMark.Downloading, DownloadMark.Paused,
+                            -> true
+                            else -> false
+                        }
+                    } ?: return@forEach
+                    downloadRepository.enqueueBook(
+                        bookDtoId = book.id,
+                        title = book.metadata.title.ifBlank { book.name },
+                        pageCount = book.media.pagesCount,
+                        mediaType = book.media.mediaType,
+                        epubDivinaCompatible = book.media.epubDivinaCompatible,
+                        seriesDtoId = seriesDtoId,
+                        seriesBookCount = books.size,
+                    )
+                    queued++
+                }
+                _events.emit(
+                    if (queued == 0) {
+                        context.getString(R.string.download_no_new_books)
+                    } else {
+                        context.getString(R.string.download_queued_count, queued)
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _events.emit(context.getString(R.string.common_action_failed_retry, context.getString(R.string.download_unread)))
+            } finally {
+                _downloadUnreadRunning.value = false
             }
         }
     }

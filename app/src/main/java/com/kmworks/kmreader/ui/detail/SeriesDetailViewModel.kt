@@ -43,6 +43,7 @@ import com.kmworks.kmreader.core.tracker.TrackerRepository
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BookDetailMeta
 import com.kmworks.kmreader.data.BrowseContentType
+import com.kmworks.kmreader.data.BrowseDownloadFilter
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.defaultBrowseOptions
 import com.kmworks.kmreader.data.SampleData.ListEntry
@@ -243,6 +244,9 @@ class SeriesDetailViewModel @Inject constructor(
         viewModelScope.launch {
             downloadRepository.downloadedIndex.collect {
                 updateSeriesDownloaded()
+                if (loadedId != null && _bookBrowseOptions.value.downloadFilter != BrowseDownloadFilter.All) {
+                    reloadBooks()
+                }
             }
         }
     }
