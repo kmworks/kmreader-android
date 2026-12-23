@@ -17,24 +17,64 @@ class CustomHttpHeaderTest {
             CustomHttpHeader(id = "malformed", name = "Bad Header", value = "ignored"),
             CustomHttpHeader(id = "blank", name = "X-Blank", value = "  "),
             CustomHttpHeader(id = "newline", name = "X-Newline", value = "bad\nvalue"),
+            CustomHttpHeader(id = "pasted", name = " CF-Access-Client-Secret ", value = "\r\nclient-secret\n"),
             CustomHttpHeader(id = "last", name = " X-Custom ", value = " kept "),
         )
 
         val normalized = CustomHttpHeader.normalized(headers)
 
-        assertEquals(listOf("first", "last"), normalized.map { it.id })
+        assertEquals(listOf("first", "pasted", "last"), normalized.map { it.id })
         assertEquals("CF-Access-Client-Id", normalized[0].name)
         assertEquals("client-id", normalized[0].value)
-        assertEquals("kept", normalized[1].value)
+        assertEquals("CF-Access-Client-Secret", normalized[1].name)
+        assertEquals("client-secret", normalized[1].value)
+        assertEquals("kept", normalized[2].value)
         assertFalse(normalized.toString().contains("client-id"))
+        assertFalse(normalized.toString().contains("client-secret"))
     }
 
     @Test
-    fun `control characters and Komga claim fields are rejected`() {
+    fun `leading and trailing whitespace and newlines are trimmed before validation`() {
+        val pastedSecret = CustomHttpHeader(name = "CF-Access-Client-Secret", value = "secret-token\n")
+        assertTrue(pastedSecret.hasValidValue)
+        assertTrue(pastedSecret.isUsable)
+        assertEquals("secret-token", pastedSecret.trimmedValue)
+
+        listOf("\tsecret-token\r\n", "  secret-token  ", "\u0085secret-token\u0085", "\u00A0secret-token\u00A0").forEach {
+            assertTrue(it, CustomHttpHeader(name = "X-Test", value = it).hasValidValue)
+        }
+    }
+
+    @Test
+    fun `control characters inside the value are still rejected`() {
         val controls = listOf('\t', '\n', '\r', '\u0000', '\u0007', '\u0085')
         controls.forEach { control ->
-            assertFalse(CustomHttpHeader(name = "X-Test", value = "before${control}after").hasValidValue)
+            assertTrue(
+                "control $control",
+                CustomHttpHeader(name = "X-Test", value = "before${control}after").let {
+                    !it.hasValidValue && it.hasUnusableInput
+                },
+            )
         }
+        assertFalse(CustomHttpHeader(name = "X-Test", value = "secret\n").hasUnusableInput)
+        assertFalse(CustomHttpHeader(name = "", value = "").hasUnusableInput)
+        assertFalse(CustomHttpHeader(name = "", value = " \n ").hasUnusableInput)
+        assertTrue(CustomHttpHeader(name = "X-Test", value = " \n ").let { it.hasUnusableInput })
+        assertTrue(CustomHttpHeader(name = "X-Test", value = "").hasUnusableInput)
+        assertTrue(CustomHttpHeader(name = "X-Komga-Email", value = "user@example.com").hasUnusableInput)
+        assertTrue(CustomHttpHeader.hasUnusableInput(listOf(CustomHttpHeader(name = "Bad Header", value = "v"))))
+        assertFalse(
+            CustomHttpHeader.hasUnusableInput(
+                listOf(
+                    CustomHttpHeader(name = "CF-Access-Client-Id", value = "id\n"),
+                    CustomHttpHeader(name = "", value = ""),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `reserved names are rejected`() {
         assertTrue(CustomHttpHeader(name = "X-Komga-Email", value = "user@example.com").isReserved)
         assertTrue(CustomHttpHeader(name = "X-Komga-Password", value = "secret").isReserved)
     }

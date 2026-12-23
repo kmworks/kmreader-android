@@ -150,6 +150,14 @@ class LoginViewModel @Inject constructor(
     fun login() {
         val state = _uiState.value
         if (!state.canSubmit) return
+        // An unusable header would be dropped from the config and the request would fail as if the
+        // credentials were wrong; warn and reveal the editor instead of sending a doomed probe.
+        if (CustomHttpHeader.hasUnusableInput(state.customHeaders)) {
+            _uiState.update {
+                it.copy(error = context.getString(R.string.custom_headers_invalid_warning), customHeadersExpanded = true)
+            }
+            return
+        }
         val config = ServerConfig(
             baseUrl = state.serverUrl.trim(),
             username = state.username.trim(),
