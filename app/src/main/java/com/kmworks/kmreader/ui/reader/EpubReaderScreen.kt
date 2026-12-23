@@ -151,6 +151,7 @@ import com.kmworks.kmreader.core.epub.EpubPositionIndexStore
 import com.kmworks.kmreader.core.epub.EpubProgressionDto
 import com.kmworks.kmreader.core.epub.EpubRemoteProgressAction
 import com.kmworks.kmreader.core.epub.EpubRemoteProgressionResult
+import com.kmworks.kmreader.core.epub.EpubRelayoutState
 import com.kmworks.kmreader.core.epub.EpubRepository
 import com.kmworks.kmreader.core.epub.EpubResource
 import com.kmworks.kmreader.core.epub.EpubSearchResult
@@ -1816,6 +1817,9 @@ private fun RealEpubReader(
     // Bumped for every chapter load and stamped into the page's JS after injection: measure
     // passes carry it back, so stale callbacks from the previous chapter can be dropped
     var loadToken by remember { mutableIntStateOf(0) }
+    // A viewport resize is a relayout transaction, not a page gesture. Until the renderer restores
+    // the captured text anchor, native page turns and chapter seams remain locked.
+    var relayoutState by remember { mutableStateOf(EpubRelayoutState()) }
     // onPageReady fires on BOTH onPageCommitVisible and onPageFinished for the same load (the
     // finished callback is only the fallback for loads where commit never fires). Injecting the
     // script twice re-runs __kmApplyTheme mid-load, which re-measures and re-imposes whatever
@@ -2011,6 +2015,7 @@ private fun RealEpubReader(
     }
 
     fun seamNext() {
+        if (!relayoutState.navigationAllowed) return
         val now = System.currentTimeMillis()
         if (!themeConfig.paged && now - lastSeamAt < 900L) {
             return
@@ -2028,6 +2033,7 @@ private fun RealEpubReader(
     }
 
     fun seamPrevious() {
+        if (!relayoutState.navigationAllowed) return
         val now = System.currentTimeMillis()
         if (!themeConfig.paged && now - lastSeamAt < 900L) {
             return
@@ -2046,7 +2052,7 @@ private fun RealEpubReader(
     fun turnPage(forward: Boolean) {
         // While a chapter is loading, its predecessor's page count is not a valid navigation grid.
         // Ignoring the input also stops rapid taps from walking across several unloaded chapters.
-        if (!restorePositioned) return
+        if (!restorePositioned || !relayoutState.navigationAllowed) return
         if (themeConfig.paged) {
             val target = currentPage + (if (forward) 1 else -1)
             when {
@@ -2197,6 +2203,7 @@ private fun RealEpubReader(
         }
     }
     val swipeHandler = rememberUpdatedState<(Float, Float) -> Unit> { dx, vx ->
+        if (!relayoutState.navigationAllowed) return@rememberUpdatedState
         val width = webView?.width?.toFloat() ?: 0f
         // Comic-pager feel: the page follows the finger live (onDrag), so a modest fling or a
         // quarter-page drag already turns; anything weaker animates back to the current page.
@@ -2291,11 +2298,21 @@ private fun RealEpubReader(
         },
     )
 
+    val relayoutHandler = rememberUpdatedState<(Boolean, Int, Int) -> Unit> { active, token, generation ->
+        if (token != loadToken) return@rememberUpdatedState
+        relayoutState = if (active) {
+            relayoutState.begin(generation)
+        } else {
+            relayoutState.finish(generation)
+        }
+    }
+
     val bridge = remember {
         EpubJsBridge(
             metricsCallback = { fraction, token -> metricsHandler.value(fraction, token) },
             tapCallback = { x -> tapHandler.value(x) },
             paginationCallback = { total, page, token, dir -> paginationHandler.value(total, page, token, dir) },
+            relayoutCallback = { active, token, generation -> relayoutHandler.value(active, token, generation) },
             linkCallback = { url ->
                 // In-book link click reported by the page JS (it preventDefaults because a
                 // same-document hash hop never reaches shouldOverrideUrlLoading)
@@ -2386,6 +2403,9 @@ private fun RealEpubReader(
         pageCount = 1
         currentPage = 0
         lastFraction = pendingScroll ?: 0f
+        // The outgoing document may still finish a resize callback; its old load token cannot
+        // unlock or lock navigation for the chapter about to load.
+        relayoutState = EpubRelayoutState()
         loadToken += 1
         webView?.loadUrl(EpubWeb.pageUrl(dtoId, chapter.href))
     }
@@ -2501,7 +2521,7 @@ private fun RealEpubReader(
                 // the device width at scale 1 the ratio is exactly the screen density.
                 val cssDensity = view.resources.displayMetrics.density
                 view.onDrag = { dx ->
-                    if (themeConfig.paged) {
+                    if (themeConfig.paged && relayoutState.navigationAllowed) {
                         view.evaluateJavascript(
                             "window.__kmDragTo && window.__kmDragTo(${dx / cssDensity})",
                             null,
