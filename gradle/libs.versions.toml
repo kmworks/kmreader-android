@@ -18,6 +18,8 @@ paging = "3.5.3"
 retrofit = "3.0.0"
 okhttp = "5.5.1"
 coil = "3.6.3"
+# Bundled libavif + dav1d: Android's platform decoders reject AVIF 4:4:4 and have no AVIF before Android 12.
+avifCoder = "3.0.1"
 haze = "1.7.3"
 miuix = "0.9.4"
 jsoup = "1.18.3"
@@ -79,6 +81,7 @@ miuix-preference = { group = "top.yukonga.miuix.kmp", name = "miuix-preference-a
 miuix-blur = { group = "top.yukonga.miuix.kmp", name = "miuix-blur-android", version.ref = "miuix" }
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 coil-network-okhttp = { group = "io.coil-kt.coil3", name = "coil-network-okhttp", version.ref = "coil" }
+avif-coder = { group = "io.github.awxkee", name = "avif-coder", version.ref = "avifCoder" }
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 # Same archive engine iOS uses (LibArchive): RAR4/RAR5 pages and ComicInfo for CBR.
 libarchive = { group = "me.zhanghai.android.libarchive", name = "library", version.ref = "libarchive" }
