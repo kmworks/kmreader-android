@@ -767,6 +767,8 @@ class LocalLibraryReconciler @Inject constructor(
                 book.copy(
                     pageCount = pageCount?.takeIf { it > 0 } ?: book.pageCount,
                     title = effective.title.ifBlank { effective.seriesTitle }.ifBlank { book.title },
+                    number = effective.number,
+                    numberSort = effective.number.toFloatOrNull() ?: 0f,
                     metadataJson = LocalMetadataCodec.encode(effective),
                     epubDivinaCompatible = comicPages?.isNotEmpty() ?: book.epubDivinaCompatible,
                     comicPagesJson = comicPages?.let { LocalComicPages.encode(it) } ?: book.comicPagesJson,

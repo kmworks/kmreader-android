@@ -10,6 +10,7 @@ import com.kmworks.kmreader.core.local.content.pageCountOf
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
 import com.kmworks.kmreader.core.local.importer.ComicInfoParser
 import com.kmworks.kmreader.core.local.importer.LOCAL_METADATA_PARSER_VERSION
+import com.kmworks.kmreader.core.local.importer.LocalBookNumber
 import com.kmworks.kmreader.core.local.importer.toLocalMetadata
 import com.kmworks.kmreader.core.local.reconcile.LocalLibraryReconciler
 import com.kmworks.kmreader.core.logging.AppLog
@@ -62,12 +63,22 @@ class LocalBookBackfill @Inject constructor(
         if (candidates.isEmpty()) return@withContext
         val touched = mutableListOf<String>()
         for (book in candidates) {
+            val fileRow = dao.fileForBook(book.bookId)
             val file = runCatching { pages.source(book.bookId)?.randomAccessFile() }.getOrNull() ?: continue
             val isEpub = LocalBookFormat.isEpub(book.mediaType)
             val epub = if (isEpub) LocalEpub.parse(file) else null
             // A missing ComicInfo is not an error: the row keeps its metadata and only gains the
             // parser version, exactly like an import that had no ComicInfo to begin with.
-            val metadata = epub?.toLocalMetadata() ?: ComicInfoParser.parse(file, book.mediaType)
+            val parsed = epub?.toLocalMetadata() ?: ComicInfoParser.parse(file, book.mediaType)
+            val seriesTitle = book.seriesId?.let { dao.series(it)?.title }?.takeIf { it.isNotBlank() }
+                ?: parsed?.seriesTitle?.takeIf { it.isNotBlank() }
+            val metadata = parsed?.copy(
+                number = LocalBookNumber.resolve(
+                    parsed.number,
+                    fileRow?.displayName.orEmpty(),
+                    seriesTitle,
+                ),
+            )
             val comic = if (epub != null) runCatching { LocalEpub.comicPages(file) }.getOrNull() else null
             val pageCount = epub?.pageCount ?: runCatching { pageCountOf(file, book.mediaType) }.getOrNull()
             if (reconciler.applyBackfill(book.bookId, metadata, pageCount, comic, LOCAL_METADATA_PARSER_VERSION)) {

@@ -90,6 +90,18 @@ data class BrowseOptions(
     val seriesStatusAllMatch: Boolean = true,
 )
 
+/** Whether conditions other than sort narrow the rows a list may contain. */
+fun BrowseOptions.hasActiveConditions(contentType: BrowseContentType): Boolean {
+    if (readStatuses.values.any { it != TriState.Off }) return true
+    if (oneshot != TriState.Off || deleted != TriState.Off) return true
+    if (authors.isNotEmpty() || tags.isNotEmpty() || notableEntities.isNotEmpty()) return true
+    return contentType == BrowseContentType.Series && (
+        complete != TriState.Off || publishers.isNotEmpty() || genres.isNotEmpty() ||
+            ageRatings.isNotEmpty() || languages.isNotEmpty() || releaseYears.isNotEmpty() ||
+            seriesStatuses.isNotEmpty() || excludedSeriesStatuses.isNotEmpty()
+        )
+}
+
 /**
  * Book sort tokens, in the order the filter sheet lists them (mirrors BookSortField of the original
  * app: 卷号 is the default so that books of one series stay in reading order). Books keep their

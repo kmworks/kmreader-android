@@ -455,6 +455,29 @@ class LocalLibraryReconcilerTest {
     }
 
     @Test
+    fun `backfill refreshes the resolved number and parser version`() = runTest {
+        val catalog = FakeCatalog()
+        catalog.book = managedBook()
+        catalog.file = managedFile()
+        val reconciler = LocalLibraryReconciler(catalog, FakeOriginals())
+
+        assertTrue(
+            reconciler.applyBackfill(
+                bookId = "book",
+                metadata = LocalBookMetadata(title = "Book", number = "7"),
+                pageCount = 20,
+                comicPages = emptyList(),
+                parserVersion = 5,
+            ),
+        )
+
+        assertEquals("7", catalog.book?.number)
+        assertEquals(7f, catalog.book?.numberSort)
+        assertEquals(5, catalog.book?.metadataParserVersion)
+        assertEquals(5, catalog.files.single().metadataParserVersion)
+    }
+
+    @Test
     fun `write gate serializes overlapping mutations`() = runBlocking {        val gate = LocalWriteGate()
         val active = AtomicInteger()
         val maxActive = AtomicInteger()

@@ -191,6 +191,7 @@ class OfflineProgressResolverTest {
     fun permanentRejectionsAreDroppedWhileTransientOnesAreRetried() {
         assertTrue(OfflineProgressResolver.isPermanentRejection(409))
         assertTrue(OfflineProgressResolver.isPermanentRejection(422))
+        assertFalse(OfflineProgressResolver.isPermanentRejection(401))
         assertFalse(OfflineProgressResolver.isPermanentRejection(408))
         assertFalse(OfflineProgressResolver.isPermanentRejection(429))
         assertFalse(OfflineProgressResolver.isPermanentRejection(500))

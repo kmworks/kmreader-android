@@ -99,10 +99,14 @@ import com.kmworks.kmreader.data.listOptionsFor
 import com.kmworks.kmreader.data.defaultUnorderedListSortField
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
+import com.kmworks.kmreader.core.data.batchCandidateIds
+import com.kmworks.kmreader.core.data.canRemoveSelectedMembers
+import com.kmworks.kmreader.core.data.selectedIdsInDisplayOrder
 import com.kmworks.kmreader.data.Book
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.BrowseOptionsScope
+import com.kmworks.kmreader.data.hasActiveConditions
 import com.kmworks.kmreader.data.ReadListDetail
 import com.kmworks.kmreader.data.ReadStatus
 import com.kmworks.kmreader.data.TriState
@@ -281,11 +285,15 @@ fun ReadListDetailScreen(
         .let { if (it < 0) null else it }
     val heroFirst = visible.firstOrNull()
 
-    // Full membership is the selection domain. Filters and paging affect only which rows are composed.
+    // Filtered Select All is limited to the matches already on screen. Without a filter, stored
+    // membership covers unloaded rows and the loaded rows cover newly added members.
+    val isFiltered = pageOptions.hasActiveConditions(BrowseContentType.Books)
     val fullMemberIds = state.bookDtoIds.map(StableIds::book)
-    LaunchedEffect(fullMemberIds) { selected = selected.intersect(fullMemberIds.toSet()) }
+    val candidateIds = batchCandidateIds(fullMemberIds, books.map { it.id }, isFiltered)
+    val selectedInDisplayOrder = selectedIdsInDisplayOrder(candidateIds, selected).toSet()
+    LaunchedEffect(candidateIds) { selected = selected.intersect(candidateIds.toSet()) }
     val finishBatch: (Set<Int>) -> Unit = { failed ->
-        selected = failed
+        selected = failed.intersect(candidateIds.toSet())
         if (failed.isEmpty()) selectionMode = null
     }
     val exitSelection: () -> Unit = {
@@ -293,6 +301,9 @@ fun ReadListDetailScreen(
         selected = emptySet()
     }
     LaunchedEffect(readList.id) { exitSelection() }
+    LaunchedEffect(pageOptions) {
+        if (!batchState.isRunning) exitSelection()
+    }
     LaunchedEffect(state.hasSession, offline, batchState.isRunning) {
         if ((!state.hasSession || offline) && !batchState.isRunning &&
             selectionMode == ReadListSelectionMode.Batch
@@ -305,10 +316,10 @@ fun ReadListDetailScreen(
     }
     val toggleSelectAll: () -> Unit = {
         if (!state.memberRemovalRunning && !batchState.isRunning) {
-            selected = if (fullMemberIds.isNotEmpty() && selected == fullMemberIds.toSet()) {
+            selected = if (candidateIds.isNotEmpty() && selectedInDisplayOrder == candidateIds.toSet()) {
                 emptySet()
             } else {
-                fullMemberIds.toSet()
+                candidateIds.toSet()
             }
         }
     }
@@ -318,7 +329,7 @@ fun ReadListDetailScreen(
         }
     }
     val onSelectedMarkRead: (Boolean) -> Unit = { read ->
-        val ids = selected
+        val ids = selectedInDisplayOrder
         val started = viewModel.markSelectedBooks(ids, read, finishBatch)
         if (!started) {
             coroutineScope.launch {
@@ -327,11 +338,11 @@ fun ReadListDetailScreen(
         }
     }
     val onSelectedDownload: () -> Unit = {
-        val started = viewModel.downloadSelectedBooks(selected, finishBatch)
+        val started = viewModel.downloadSelectedBooks(selectedInDisplayOrder, finishBatch)
         if (!started) coroutineScope.launch { notifyActionFailure(downloadSelectedLabel) }
     }
     val onSelectedAddToReadList: () -> Unit = {
-        if (selected.isNotEmpty()) {
+        if (selectedInDisplayOrder.isNotEmpty()) {
             viewModel.ensureReadListsLoaded()
             addSelectedToReadListOpen = true
         }
@@ -343,7 +354,7 @@ fun ReadListDetailScreen(
                 val result = viewModel.loadSelectedBookMetadata(ids)
                 batchEditLoading = false
                 // Partial and even completely failed baselines still open: shared edits target every id.
-                if (selected == ids) {
+                if (selectedInDisplayOrder == ids) {
                     batchBookRows = result.rows
                     batchBookLoadFailed = result.failedIds.isNotEmpty()
                     batchEditOpen = true
@@ -352,7 +363,7 @@ fun ReadListDetailScreen(
         }
     }
     val onSelectedRemove: () -> Unit = {
-        val ids = selected
+        val ids = selectedInDisplayOrder
         val started = viewModel.removeSelectedBooks(ids) { ok ->
             // Do not exit, clear, or hide anything before the server's membership result.
             if (ok) {
@@ -380,17 +391,17 @@ fun ReadListDetailScreen(
         bottomBar = {
             when (selectionMode) {
                 ReadListSelectionMode.Batch -> BatchSelectionToolbar(
-                    selectedCount = selected.size,
-                    totalCount = fullMemberIds.size,
+                    selectedCount = selectedInDisplayOrder.size,
+                    totalCount = candidateIds.size,
                     operationState = batchState,
                     addToListLabel = stringResource(R.string.menu_add_to_read_list),
                     onSelectAll = toggleSelectAll,
                     onMarkRead = { onSelectedMarkRead(true) },
                     onMarkUnread = { onSelectedMarkRead(false) },
                     onAddToList = onSelectedAddToReadList,
-                    onEditMetadata = { loadBatchBookMetadata(selected) },
+                    onEditMetadata = { loadBatchBookMetadata(selectedInDisplayOrder) },
                     onDeleteFiles = if (state.isAdmin) {
-                        { if (selected.isNotEmpty()) batchDeleteOpen = true }
+                        { if (selectedInDisplayOrder.isNotEmpty()) batchDeleteOpen = true }
                     } else {
                         null
                     },
@@ -418,8 +429,8 @@ fun ReadListDetailScreen(
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                     SelectionToolbar(
-                        selectedCount = selected.size,
-                        totalCount = fullMemberIds.size,
+                        selectedCount = selectedInDisplayOrder.size,
+                        totalCount = candidateIds.size,
                         onSelectAll = toggleSelectAll,
                         onMarkRead = {},
                         onMarkUnread = {},
@@ -430,7 +441,7 @@ fun ReadListDetailScreen(
                         showMarkActions = false,
                         showDownload = false,
                         showAddToReadList = false,
-                        disableDeleteWhenAllSelected = true,
+                        disableDeleteWhenAllSelected = !canRemoveSelectedMembers(fullMemberIds, selectedInDisplayOrder),
                         deleteLabel = stringResource(R.string.list_batch_remove_from_read_list),
                     )
                 }
@@ -782,7 +793,7 @@ fun ReadListDetailScreen(
         )
     }
     if (addSelectedToReadListOpen) {
-        val ids = selected
+        val ids = selectedInDisplayOrder
         AddToListSheet(
             collections = emptyList(),
             readLists = readLists ?: emptyList(),
@@ -800,7 +811,7 @@ fun ReadListDetailScreen(
         )
     }
     if (batchEditOpen) {
-        val ids = selected
+        val ids = selectedInDisplayOrder
         val selectedBookIds = viewModel.selectedBookDtoIds(ids)
         BookBatchEditSheet(
             books = batchBookRows,
@@ -828,7 +839,7 @@ fun ReadListDetailScreen(
         )
     }
     if (batchDeleteOpen) {
-        val ids = selected
+        val ids = selectedInDisplayOrder
         ConfirmDeleteDialog(
             title = stringResource(R.string.selection_delete_books_title),
             message = stringResource(R.string.selection_delete_files_message, ids.size),

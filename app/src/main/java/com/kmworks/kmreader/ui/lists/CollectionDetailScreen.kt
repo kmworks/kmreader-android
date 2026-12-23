@@ -95,9 +95,13 @@ import com.kmworks.kmreader.data.listOptionsFor
 import com.kmworks.kmreader.data.defaultUnorderedListSortField
 import com.kmworks.kmreader.R
 import com.kmworks.kmreader.core.data.StableIds
+import com.kmworks.kmreader.core.data.batchCandidateIds
+import com.kmworks.kmreader.core.data.canRemoveSelectedMembers
+import com.kmworks.kmreader.core.data.selectedIdsInDisplayOrder
 import com.kmworks.kmreader.data.BrowseContentType
 import com.kmworks.kmreader.data.BrowseOptions
 import com.kmworks.kmreader.data.BrowseOptionsScope
+import com.kmworks.kmreader.data.hasActiveConditions
 import com.kmworks.kmreader.data.CollectionDetail
 import com.kmworks.kmreader.data.Series
 import com.kmworks.kmreader.ui.components.BrowseFilterChipFlow
@@ -262,10 +266,13 @@ fun CollectionDetailScreen(
     // Hero cover: the server has no collection thumbnail endpoint, so reuse the first series' thumbnail.
     val heroHue = visible.firstOrNull()?.hue ?: 210f
 
+    val isFiltered = pageOptions.hasActiveConditions(BrowseContentType.Series)
     val fullMemberIds = state.seriesDtoIds.map(StableIds::series)
-    LaunchedEffect(fullMemberIds) { selected = selected.intersect(fullMemberIds.toSet()) }
+    val candidateIds = batchCandidateIds(fullMemberIds, series.map { it.id }, isFiltered)
+    val selectedInDisplayOrder = selectedIdsInDisplayOrder(candidateIds, selected).toSet()
+    LaunchedEffect(candidateIds) { selected = selected.intersect(candidateIds.toSet()) }
     val finishBatch: (Set<Int>) -> Unit = { failed ->
-        selected = failed
+        selected = failed.intersect(candidateIds.toSet())
         if (failed.isEmpty()) selectionMode = null
     }
     val exitSelection: () -> Unit = {
@@ -273,6 +280,9 @@ fun CollectionDetailScreen(
         selected = emptySet()
     }
     LaunchedEffect(collection.id) { exitSelection() }
+    LaunchedEffect(pageOptions) {
+        if (!batchState.isRunning) exitSelection()
+    }
     LaunchedEffect(state.hasSession, offline, batchState.isRunning) {
         if ((!state.hasSession || offline) && !batchState.isRunning &&
             selectionMode == CollectionSelectionMode.Batch
@@ -285,10 +295,10 @@ fun CollectionDetailScreen(
     }
     val toggleSelectAll: () -> Unit = {
         if (!state.memberRemovalRunning && !batchState.isRunning) {
-            selected = if (fullMemberIds.isNotEmpty() && selected == fullMemberIds.toSet()) {
+            selected = if (candidateIds.isNotEmpty() && selectedInDisplayOrder == candidateIds.toSet()) {
                 emptySet()
             } else {
-                fullMemberIds.toSet()
+                candidateIds.toSet()
             }
         }
     }
@@ -298,21 +308,21 @@ fun CollectionDetailScreen(
         }
     }
     val onSelectedMarkRead: (Boolean) -> Unit = { read ->
-        val started = viewModel.markSelectedSeries(selected, read, finishBatch)
+        val started = viewModel.markSelectedSeries(selectedInDisplayOrder, read, finishBatch)
         if (!started) scope.launch { notifyFailure(if (read) markReadLabel else markUnreadLabel) }
     }
     val onSelectedDownload: () -> Unit = {
-        val started = viewModel.downloadSelectedSeries(selected, finishBatch)
+        val started = viewModel.downloadSelectedSeries(selectedInDisplayOrder, finishBatch)
         if (!started) scope.launch { notifyFailure(addToDownloadQueueLabel) }
     }
     val onSelectedAddToCollection: () -> Unit = {
-        if (selected.isNotEmpty()) {
+        if (selectedInDisplayOrder.isNotEmpty()) {
             viewModel.ensureCollectionsLoaded()
             addToCollectionOpen = true
         }
     }
     val onSelectedRemove: () -> Unit = {
-        val ids = selected
+        val ids = selectedInDisplayOrder
         val started = viewModel.removeSelectedSeries(ids) { ok ->
             if (ok) exitSelection()
         }
@@ -334,25 +344,25 @@ fun CollectionDetailScreen(
         bottomBar = {
             when (selectionMode) {
                 CollectionSelectionMode.Batch -> BatchSelectionToolbar(
-                    selectedCount = selected.size,
-                    totalCount = fullMemberIds.size,
+                    selectedCount = selectedInDisplayOrder.size,
+                    totalCount = candidateIds.size,
                     operationState = batchState,
                     addToListLabel = stringResource(R.string.menu_add_to_collection),
                     onSelectAll = toggleSelectAll,
                     onMarkRead = { onSelectedMarkRead(true) },
                     onMarkUnread = { onSelectedMarkRead(false) },
                     onAddToList = onSelectedAddToCollection,
-                    onEditMetadata = { if (selected.isNotEmpty()) batchEditOpen = true },
+                    onEditMetadata = { if (selectedInDisplayOrder.isNotEmpty()) batchEditOpen = true },
                     onKomfMatch = if (state.komfAvailable) {
                         {
-                            val started = viewModel.matchSelectedWithKomf(selected, finishBatch)
+                            val started = viewModel.matchSelectedWithKomf(selectedInDisplayOrder, finishBatch)
                             if (!started) scope.launch { notifyFailure(komfMatchLabel) }
                         }
                     } else {
                         null
                     },
                     onDeleteFiles = if (state.isAdmin) {
-                        { if (selected.isNotEmpty()) batchDeleteOpen = true }
+                        { if (selectedInDisplayOrder.isNotEmpty()) batchDeleteOpen = true }
                     } else {
                         null
                     },
@@ -380,8 +390,8 @@ fun CollectionDetailScreen(
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                     SelectionToolbar(
-                        selectedCount = selected.size,
-                        totalCount = fullMemberIds.size,
+                        selectedCount = selectedInDisplayOrder.size,
+                        totalCount = candidateIds.size,
                         onSelectAll = toggleSelectAll,
                         onMarkRead = {},
                         onMarkUnread = {},
@@ -392,7 +402,7 @@ fun CollectionDetailScreen(
                         showMarkActions = false,
                         showDownload = false,
                         showAddToReadList = false,
-                        disableDeleteWhenAllSelected = true,
+                        disableDeleteWhenAllSelected = !canRemoveSelectedMembers(fullMemberIds, selectedInDisplayOrder),
                         deleteLabel = stringResource(R.string.list_batch_remove_from_collection),
                     )
                 }
@@ -708,7 +718,7 @@ fun CollectionDetailScreen(
         )
     }
     if (addToCollectionOpen) {
-        val ids = selected
+        val ids = selectedInDisplayOrder
         AddToListSheet(
             collections = collections ?: emptyList(),
             readLists = emptyList(),
@@ -726,7 +736,7 @@ fun CollectionDetailScreen(
         )
     }
     if (batchEditOpen) {
-        val ids = selected
+        val ids = selectedInDisplayOrder
         SeriesBatchEditSheet(
             seriesIds = viewModel.selectedSeriesDtoIds(ids),
             saving = batchState.isRunning,
@@ -746,7 +756,7 @@ fun CollectionDetailScreen(
         )
     }
     if (batchDeleteOpen) {
-        val ids = selected
+        val ids = selectedInDisplayOrder
         ConfirmDeleteDialog(
             title = stringResource(R.string.selection_delete_series_title),
             message = stringResource(R.string.selection_delete_files_message, ids.size),
