@@ -58,9 +58,10 @@ class DownloadWorker(
         val sessionManager = EntryPointAccessors
             .fromApplication(applicationContext, ImageLoaderEntryPoint::class.java)
             .sessionManager()
-        val clients = sessionManager.clients.value
-            ?: return Result.failure(workDataOf(KEY_ERROR to applicationContext.getString(R.string.download_no_session)))
-        if (clients.cacheNamespace != cacheNamespace) return ownershipFailure()
+        // No active client, or another instance currently active: keep the owned task pending.
+        // Switching back makes the same WorkManager request eligible again (iOS #1442).
+        val clients = sessionManager.clients.value ?: return Result.retry()
+        if (clients.cacheNamespace != cacheNamespace) return Result.retry()
         val dir = File(applicationContext.filesDir, "downloads/$bookId")
         val diskOwner = DownloadMeta.read(dir)?.cacheNamespace.orEmpty()
         if (diskOwner.isNotBlank() && diskOwner != cacheNamespace) return ownershipFailure()
@@ -107,8 +108,8 @@ class DownloadWorker(
             // Stopped/cancelled by WorkManager: rethrow, do not retry
             throw e
         } catch (_: DownloadSessionChangedException) {
-            AppLog.w("Download", "stopped $title: the active server account changed")
-            ownershipFailure()
+            AppLog.w("Download", "pending $title: the active server account changed")
+            Result.retry()
         } catch (e: Exception) {
             val doneCount = if (kind == DownloadKind.Pages) {
                 DownloadMeta.pageFileCount(dir)
@@ -120,9 +121,18 @@ class DownloadWorker(
                 KEY_PAGE_TOTAL to totalUnits(kind, pageCount),
                 KEY_TITLE to title,
             ))
-            AppLog.e("Download", "failed: $title $kind", e)
-            if (runAttemptCount < 3) Result.retry()
-            else Result.failure(workDataOf(KEY_ERROR to (e.message ?: applicationContext.getString(R.string.download_failed))))
+            val code = (e as? DownloadHttpException)?.code
+            val serverAnswers = runCatching {
+                clients.currentUser.getCurrentUser().execute().isSuccessful
+            }.getOrDefault(false)
+            if (DownloadFailurePolicy.isPermanentBookFailure(code, serverAnswers)) {
+                AppLog.e("Download", "failed: $title $kind", e)
+                Result.failure(workDataOf(KEY_ERROR to (e.message ?: applicationContext.getString(R.string.download_failed))))
+            } else {
+                // A book-independent outage must not consume the whole queue one book at a time.
+                AppLog.w("Download", "pending: $title $kind (${e.message ?: "server unavailable"})")
+                Result.retry()
+            }
         }
     }
 
@@ -188,7 +198,7 @@ class DownloadWorker(
             .url("$baseUrl/api/v1/books/$bookId/file")
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            if (!response.isSuccessful) throw DownloadHttpException(response.code)
             val body = response.body
             streamToFile(body.byteStream(), part, isOwnerActive)
         }
@@ -217,7 +227,7 @@ class DownloadWorker(
             .url("$baseUrl/api/v1/books/$bookId/pages/$page")
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            if (!response.isSuccessful) throw DownloadHttpException(response.code)
             val ext = extensionFor(response.header("Content-Type"))
             val body = response.body
             val target = File(dir, "%03d.%s".format(page, ext))

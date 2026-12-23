@@ -664,9 +664,13 @@ class CollectionDetailViewModel @Inject constructor(
         }
     }
 
-    /** Full current membership is authoritative; never registry-resolve a former member by stale stable id. */
+    /**
+     * Full membership plus loaded rows covers a member added after the detail snapshot. Never
+     * registry-resolve an id that is neither current nor loaded for a stale destructive action.
+     */
     private fun targetsFor(stableIds: Set<Int>): List<Pair<Int, String>> = buildList {
-        _uiState.value.seriesDtoIds.forEach { dtoId ->
+        val loadedDtoIds = _uiState.value.series.orEmpty().mapNotNull { DetailIdRegistry.seriesDtoId(it.id) }
+        (_uiState.value.seriesDtoIds + loadedDtoIds).distinct().forEach { dtoId ->
             val stableId = StableIds.series(dtoId)
             if (stableId in stableIds) add(stableId to dtoId)
         }

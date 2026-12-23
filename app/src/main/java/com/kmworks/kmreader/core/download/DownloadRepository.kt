@@ -3,6 +3,7 @@ package com.kmworks.kmreader.core.download
 import android.content.Context
 import android.os.StatFs
 import androidx.core.content.edit
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
@@ -38,6 +39,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -327,6 +329,8 @@ class DownloadRepository @Inject constructor(
                 DownloadWorker.KEY_CACHE_NAMESPACE to cacheNamespace,
             ))
             .setConstraints(constraints)
+            // Retryable outages stay pending with the same 30 s recovery cadence as iOS #1442.
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30_000L, TimeUnit.MILLISECONDS)
             .addTag(DownloadWorker.TAG)
             .addTag(bookDtoId)
             .build()

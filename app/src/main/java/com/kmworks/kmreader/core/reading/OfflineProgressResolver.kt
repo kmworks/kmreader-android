@@ -140,9 +140,12 @@ object OfflineProgressResolver {
         return serverMs > pendingCreatedAtMs + toleranceMs
     }
 
-    /** 409 and most other 4xx cannot be fixed by retrying; 408/429 and 5xx can. */
+    /**
+     * Most other 4xx cannot be fixed by retrying. Authentication expiry (401), request timeout
+     * (408) and throttling (429) must keep the user's position queued (iOS #1438/#1442).
+     */
     fun isPermanentRejection(code: Int): Boolean =
-        code in 400..499 && code != 408 && code != 429
+        code in 400..499 && code != 401 && code != 408 && code != 429
 
     /** Epoch millis of a Komga ISO-8601 stamp; null when absent or unparseable (never guess). */
     private fun parseIsoMillis(raw: String?): Long? {

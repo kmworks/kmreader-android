@@ -50,7 +50,7 @@ data class LocalBookMetadata(
  * must be re-read, and the one-time backfill drains every row below it.
  * 4 reads the file's reading direction (EPUB progression / ComicInfo `<Manga>`).
  */
-internal const val LOCAL_METADATA_PARSER_VERSION = 4
+internal const val LOCAL_METADATA_PARSER_VERSION = 5
 
 /** Komga's series reading-direction tokens; the wire and the catalog both speak these names. */
 internal const val READING_DIRECTION_LEFT_TO_RIGHT = "LEFT_TO_RIGHT"

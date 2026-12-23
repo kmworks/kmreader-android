@@ -291,7 +291,7 @@ class LocalImportManager @Inject constructor(
         // managed archive has, because there is no folder to group by.
         val seriesTitle = metadata.seriesTitle.ifBlank { stem }
         val oneshot = metadata.seriesTitle.isBlank()
-        val number = metadata.number
+        val number = LocalBookNumber.resolve(metadata.number, job.displayName, metadata.seriesTitle.ifBlank { null })
         // A comic EPUB is DIVINA content (page images in the spine), exactly as a server book with
         // `epubDivinaCompatible` opens in the comic reader. One heuristic pass answers both the
         // routing flag and the page list the reader consumes, so neither re-parses the file.
@@ -330,7 +330,9 @@ class LocalImportManager @Inject constructor(
             comicPagesJson = epub?.let { LocalComicPages.encode(comicPages) },
             createdAtMs = now,
             lastModifiedAtMs = now,
-            metadataJson = LocalMetadataCodec.encode(metadata.copy(title = title, seriesTitle = seriesTitle)),
+            metadataJson = LocalMetadataCodec.encode(
+                metadata.copy(title = title, seriesTitle = seriesTitle, number = number),
+            ),
             metadataParserVersion = PARSER_VERSION,
         )
         val file = LocalBookFileEntity(

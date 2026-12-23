@@ -20,6 +20,7 @@ import com.kmworks.kmreader.core.local.content.MAX_COMIC_INFO_BYTES
 import com.kmworks.kmreader.core.local.content.NaturalOrder
 import com.kmworks.kmreader.core.local.content.readBytesCapped
 import com.kmworks.kmreader.core.local.importer.LOCAL_METADATA_PARSER_VERSION
+import com.kmworks.kmreader.core.local.importer.LocalBookNumber
 import com.kmworks.kmreader.core.local.db.LocalBookEntity
 import com.kmworks.kmreader.core.local.db.LocalBookFileEntity
 import com.kmworks.kmreader.core.local.db.LocalCatalogDao
@@ -540,7 +541,7 @@ class LocalLinkedLibraryManager @Inject constructor(
         // files, it does not erase what an EPUB or a ComicInfo says, so switching back restores it.
         val declaredSeries = analysis.seriesTitle.ifBlank { seriesTitle.orEmpty() }
         val resolvedSeries = if (forceOneshot) "" else declaredSeries
-        val number = analysis.number
+        val number = LocalBookNumber.resolve(analysis.number, entry.name, seriesTitle)
         val title = metadata.title.ifBlank { stem }
         val resolvedSeriesId = when {
             resolvedSeries.isBlank() ->

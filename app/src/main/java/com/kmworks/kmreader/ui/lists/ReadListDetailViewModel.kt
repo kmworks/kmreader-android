@@ -660,11 +660,13 @@ class ReadListDetailViewModel @Inject constructor(
     }
 
     /**
-     * Resolve only against authoritative full membership. A global-registry fallback could resurrect
-     * an id removed by another client and let a stale Delete Files action mutate that former member.
+     * Resolve against full membership plus the currently loaded rows. The latter covers a member
+     * added after the detail snapshot; an id that is neither current nor loaded is never resurrected
+     * from the global registry for a stale destructive action.
      */
     private fun targetsFor(stableIds: Set<Int>): List<Pair<Int, String>> = buildList {
-        _uiState.value.bookDtoIds.forEach { dtoId ->
+        val loadedDtoIds = _uiState.value.books.orEmpty().mapNotNull { DetailIdRegistry.bookDtoId(it.id) }
+        (_uiState.value.bookDtoIds + loadedDtoIds).distinct().forEach { dtoId ->
             val stableId = StableIds.book(dtoId)
             if (stableId in stableIds) add(stableId to dtoId)
         }

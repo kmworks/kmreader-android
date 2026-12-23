@@ -249,14 +249,21 @@ object LocalEpub {
             else -> null
         }
 
+        val seriesTitle = calibreSeries.ifBlank { seriesFromCollections?.first.orEmpty() }
         return Package(
             title = title,
             authors = authors.distinct(),
             publisher = publisher,
             language = language,
             summary = summary,
-            seriesTitle = calibreSeries.ifBlank { seriesFromCollections?.first.orEmpty() },
-            seriesNumber = calibreIndex.ifBlank { seriesFromCollections?.second.orEmpty() },
+            seriesTitle = seriesTitle,
+            // Calibre writes series_index=1 even for a book with no series. That default is not a
+            // volume number and must not make every unrelated EPUB sort as volume 1 (iOS #1456).
+            seriesNumber = if (seriesTitle.isBlank()) {
+                ""
+            } else {
+                calibreIndex.ifBlank { seriesFromCollections?.second.orEmpty() }
+            },
             coverHref = cover,
             readingProgression = readingProgression,
             spine = spine,
