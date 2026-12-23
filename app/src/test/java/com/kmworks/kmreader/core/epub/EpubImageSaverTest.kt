@@ -16,6 +16,7 @@ class EpubImageSaverTest {
         assertEquals("cover.avif", EpubImageSaver.displayName("cover.jpg", "image/avif"))
         assertEquals("cover.heic", EpubImageSaver.displayName("cover.jpg", "image/heic"))
         assertEquals("cover.heif", EpubImageSaver.displayName("cover.jpg", "image/heif"))
+        assertEquals("plate.jxl", EpubImageSaver.displayName("plate.jpg", "image/jxl"))
     }
 
     @Test

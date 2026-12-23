@@ -115,6 +115,7 @@ object EpubImageSaver {
         "image/avif" -> "avif"
         "image/heic" -> "heic"
         "image/heif" -> "heif"
+        "image/jxl" -> "jxl"
         "image/svg+xml" -> "svg"
         else -> "jpg"
     }

@@ -212,6 +212,11 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.avif.coder)
+    implementation(libs.jxl.coder) {
+        // Only the native JXL coder is used; appcompat/material are demo-UI transitive deps.
+        exclude(group = "androidx.appcompat", module = "appcompat")
+        exclude(group = "com.google.android.material", module = "material")
+    }
     implementation(libs.retrofit)
     implementation(libs.retrofit.kotlinx.serialization)
     implementation(libs.retrofit.converter.scalars)
