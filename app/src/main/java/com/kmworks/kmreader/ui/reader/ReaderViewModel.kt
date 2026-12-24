@@ -17,6 +17,7 @@ import com.kmworks.kmreader.core.data.ReaderAdjacentBooks
 import com.kmworks.kmreader.core.data.ReaderReadListContext
 import com.kmworks.kmreader.core.data.ReaderRepository
 import com.kmworks.kmreader.core.data.StableIds
+import com.kmworks.kmreader.core.data.toUiBook
 import com.kmworks.kmreader.core.download.DownloadKind
 import com.kmworks.kmreader.core.download.DownloadRepository
 import com.kmworks.kmreader.core.download.OfflineLibrary
@@ -37,6 +38,13 @@ import com.kmworks.kmreader.core.mangatranslation.model.modelSignature
 import com.kmworks.kmreader.core.network.ServerReachability
 import com.kmworks.kmreader.core.network.SessionManager
 import com.kmworks.kmreader.core.network.instanceStorageKey
+import com.kmworks.kmreader.core.pdf.PdfOutlineReader
+import com.kmworks.kmreader.core.reader.ReaderManifestToc
+import com.kmworks.kmreader.core.reader.ReaderPageTocProfile
+import com.kmworks.kmreader.core.reader.ReaderTocEntry
+import com.kmworks.kmreader.core.reader.buildReaderTocFromPdfOutline
+import com.kmworks.kmreader.core.reader.pickBookNavigationList
+import com.kmworks.kmreader.core.reader.readerPageTocProfile
 import com.kmworks.kmreader.core.reading.OfflineProgressResolver
 import com.kmworks.kmreader.core.reading.OfflineProgressStore
 import com.kmworks.kmreader.core.reading.ReadListReadingService
@@ -76,6 +84,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Three-state page list (no fake-data fallback; failures go to the error state with retry). */
 enum class ReaderPagesStatus { Loading, Ready, Error }
@@ -137,6 +146,16 @@ data class ReaderUiState(
     val readListName: String? = null,
     /** Adjacent books for the end page (mirrors the original resolveAdjacentBooks result). */
     val adjacent: ReaderAdjacentBooks = ReaderAdjacentBooks(),
+    /** In-book TOC (PDF outline or WebPub manifest toc); empty until loaded or when the book has none. */
+    val tableOfContents: List<ReaderTocEntry> = emptyList(),
+)
+
+/** State of the reader's series / read-list navigation sheet (iOS `DivinaBookNavigationSheetView`). */
+data class BookNavigationUiState(
+    val bookId: Int? = null,
+    val books: List<Book> = emptyList(),
+    val loading: Boolean = false,
+    val showsSeriesTitle: Boolean = false,
 )
 
 /**
@@ -167,6 +186,7 @@ class ReaderViewModel @Inject constructor(
     private val translationSettings: TranslationSettingsStore,
     private val mangaModelManager: ModelManager,
     private val imageCacheStore: ImageCacheStore,
+    private val pdfOutlineReader: PdfOutlineReader,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
@@ -266,8 +286,17 @@ class ReaderViewModel @Inject constructor(
     /** Download kind of the current book, when it is downloaded (null otherwise). */
     private var localKind: DownloadKind? = null
 
-    /** Image entry names of the downloaded archive, keyed by one-based page number. */
+    /** Zip entry names of the downloaded archive/comic EPUB, keyed by one-based page number. */
     private var localArchiveEntries: Map<Int, String> = emptyMap()
+
+    /** Page numbers listed by the download's saved `/pages` sidecar (comic EPUB reading order). */
+    private var localMetadataPageNumbers: List<Int> = emptyList()
+
+    /** Saved page dimensions (`width`/`height` from `/pages` metadata) of the current download, if any. */
+    private var localPageDimensions: Map<Int, Pair<Int?, Int?>> = emptyMap()
+
+    /** Page numbers read from a downloaded PDF's own page tree (empty when unreadable/not a PDF). */
+    private var localPdfPageNumbers: List<Int> = emptyList()
 
     /** Keyed by book identity + page, so an old book's in-flight extraction cannot mask a new book's same page. */
     private data class PageExtractionKey(val dtoId: String, val pageNumber: Int)
@@ -302,6 +331,16 @@ class ReaderViewModel @Inject constructor(
     /** The read list this session continues in, resolved once per session so continuing keeps the order. */
     private var sessionReadListContext: ReaderReadListContext? = null
 
+    /** Book currently being loaded (used as the fallback row of Book Navigation before full list lands). */
+    private var currentUiBook: Book? = null
+
+    /** Per-book TOC cache keyed by "<namespace>|<bookDtoId>" (iOS tableOfContentsByBookId). */
+    private val tocCache = ConcurrentHashMap<String, List<ReaderTocEntry>>()
+
+    private val _bookNavigation = MutableStateFlow(BookNavigationUiState())
+    val bookNavigation: StateFlow<BookNavigationUiState> = _bookNavigation.asStateFlow()
+    private var bookNavigationJob: Job? = null
+
     /** Incognito reading: skips progress reporting. */
     var incognito: Boolean = false
 
@@ -333,7 +372,15 @@ class ReaderViewModel @Inject constructor(
         knownDtoId: String? = null,
     ) {
         if (loadedBookId == book.id) return
+        // Release the previous book's cached PdfRenderer synchronously, before any new load coroutine
+        // can call holderFor: onCleared only closes the final book, so a PDF -> CBZ switch would
+        // otherwise leave the first PDF's holder (and file descriptor) open in the singleton forever.
+        // closePdf is an idempotent no-op when that book has no cached holder.
+        _uiState.value.bookDtoId?.let { previousDtoId ->
+            runCatching { offlineLibrary.closePdf(previousDtoId) }
+        }
         loadedBookId = book.id
+        currentUiBook = book
         // Translation state is keyed by page number; a different book must never show this one's boxes.
         translationJobs.values.forEach { it.cancel() }
         translationJobs.clear()
@@ -350,6 +397,9 @@ class ReaderViewModel @Inject constructor(
         pdfPages.clear()
         localPages.clear()
         localArchiveEntries = emptyMap()
+        localMetadataPageNumbers = emptyList()
+        localPageDimensions = emptyMap()
+        localPdfPageNumbers = emptyList()
         localKind = null
         measuredDims.clear()
         localBookIsPdf = false
@@ -428,17 +478,34 @@ class ReaderViewModel @Inject constructor(
             val downloadKind = runCatching { offlineLibrary.kind(dtoId) }.getOrNull()
             if (!isCurrent()) return@launch
             val pageFiles = runCatching { offlineLibrary.pageFiles(dtoId) }.getOrDefault(emptyMap())
-            val archiveEntries = if (downloadKind == DownloadKind.Archive) {
-                runCatching { offlineLibrary.archiveEntries(dtoId) }.getOrDefault(emptyList())
-                    .mapIndexed { index, entry -> (index + 1) to entry }
-                    .toMap()
+            val archiveEntries = if (
+                downloadKind == DownloadKind.Archive || downloadKind == DownloadKind.EpubDivina
+            ) {
+                runCatching { offlineLibrary.downloadedPageEntries(dtoId) }.getOrDefault(emptyMap())
             } else {
                 emptyMap()
+            }
+            val pdfPages = if (downloadKind == DownloadKind.Pdf) {
+                runCatching { offlineLibrary.pdfPageMetadata(dtoId) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val metadataPages = if (downloadKind == DownloadKind.EpubDivina) {
+                runCatching { offlineLibrary.pageMetadata(dtoId) }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+            val pageDimensions = when (downloadKind) {
+                DownloadKind.Pdf -> pdfPages.associate { dto -> dto.number to (dto.width to dto.height) }
+                else -> metadataPages.associate { dto -> dto.number to (dto.width to dto.height) }
             }
             if (!isCurrent()) return@launch
             localKind = downloadKind
             localPageFiles.putAll(pageFiles)
             localArchiveEntries = archiveEntries
+            localMetadataPageNumbers = metadataPages.map { it.number }.distinct().sorted()
+            localPageDimensions = pageDimensions
+            localPdfPageNumbers = pdfPages.map { it.number }
             val downloadedPages = localPageNumbers(dtoId, downloadKind)
             // `kind` also exists for paused/partial directories. Only a complete download may replace
             // the server's full page list; otherwise a partial prefix would look like the whole book.
@@ -532,8 +599,15 @@ class ReaderViewModel @Inject constructor(
                     )
                 }
                 useDownloadedPages -> downloadedPages.map { number ->
-                    // Offline the dimensions are unknown; portrait is the same neutral default as above.
-                    ReaderPage(id = number, number = number, width = 0, height = 0)
+                    // Prefer saved /pages metadata dimensions (like iOS fetchPages offline); when
+                    // none were stored, portrait is the neutral default until a header is measured.
+                    val dims = localPageDimensions[number]
+                    ReaderPage(
+                        id = number,
+                        number = number,
+                        width = dims?.first ?: 0,
+                        height = dims?.second ?: 0,
+                    )
                 }
                 else -> emptyList()
             }
@@ -600,6 +674,135 @@ class ReaderViewModel @Inject constructor(
                 }
                 resolveAdjacent(dtoId, context?.readListId, generation)
             }
+            // Deferred in-book TOC load (mirrors iOS ensureTableOfContentsForCurrentSegment): never
+            // blocks first page render, and never rewrites page geometry.
+            if (isCurrent() && _uiState.value.status == ReaderPagesStatus.Ready) {
+                loadTableOfContents(
+                    dtoId = dtoId,
+                    generation = generation,
+                    mediaType = if (localBookIsPdf) "application/pdf" else book.mediaType,
+                    localBook = localBook,
+                    localPdf = localBookIsPdf,
+                    downloadKind = downloadKind,
+                    canQueryActiveServer = canQueryActiveServer,
+                    namespaceKey = namespace ?: "local",
+                )
+            }
+        }
+    }
+
+    /**
+     * Mirrors iOS `ReaderContentService.loadTableOfContents` + `refreshManifestIfNeeded`:
+     * - `DIVINA` (CBZ/CBR) never has a TOC and never fetches a manifest for TOC;
+     * - `PDF` reads PDF Outline from a local/downloaded file (downloaded books do not fall back to
+     *   the server manifest, matching iOS `!isBookDownloaded`); an online non-downloaded server PDF
+     *   falls back to the DIVINA manifest;
+     * - `EPUB` in the page reader returns the persisted manifest TOC first (saved at `.epubDivina`
+     *   download time or cached from an earlier online fetch — non-null even when empty, like iOS
+     *   `database.fetchTOC`), otherwise fetches the DIVINA manifest when online on the active server.
+     */
+    private fun loadTableOfContents(
+        dtoId: String,
+        generation: Int,
+        mediaType: String,
+        localBook: Boolean,
+        localPdf: Boolean,
+        downloadKind: DownloadKind?,
+        canQueryActiveServer: Boolean,
+        namespaceKey: String,
+    ) {
+        // Prefer the concrete downloaded/local container kind over a missing or unexpected MIME type:
+        // otherwise a downloaded PDF or comic EPUB with blank `mediaType` would bucket as DIVINA and
+        // skip the local PDF outline / persisted manifest that is already on disk.
+        val profile = when {
+            localPdf || downloadKind == DownloadKind.Pdf -> ReaderPageTocProfile.PDF
+            downloadKind == DownloadKind.Epub || downloadKind == DownloadKind.EpubDivina ->
+                ReaderPageTocProfile.EPUB
+            else -> readerPageTocProfile(mediaType)
+        }
+        if (profile == ReaderPageTocProfile.DIVINA) return
+        fun isCurrent() = generation == loadGeneration && _uiState.value.bookDtoId == dtoId
+        val cacheKey = "$namespaceKey|$dtoId"
+        tocCache[cacheKey]?.let { cached ->
+            _uiState.update { state ->
+                if (isCurrent()) state.copy(tableOfContents = cached) else state
+            }
+            return
+        }
+        viewModelScope.launch {
+            val fallbackTitle: (Int) -> String = { page ->
+                appContext.getString(R.string.reader_toc_page_fallback, page)
+            }
+            val baseUrl = sessionManager.clients.value?.baseUrl
+            if (profile == ReaderPageTocProfile.EPUB) {
+                val persistedManifest = runCatching { offlineLibrary.divinaManifest(dtoId) }.getOrNull()
+                if (persistedManifest != null) {
+                    val entries = ReaderManifestToc.parse(
+                        toc = persistedManifest.toc,
+                        readingOrder = persistedManifest.readingOrder,
+                        baseUrl = baseUrl,
+                        fallbackPageTitle = fallbackTitle,
+                    )
+                    tocCache[cacheKey] = entries
+                    if (isCurrent()) {
+                        _uiState.update { state ->
+                            if (state.bookDtoId != dtoId) state else state.copy(tableOfContents = entries)
+                        }
+                    }
+                    return@launch
+                }
+            }
+            var entries: List<ReaderTocEntry> = emptyList()
+            // Only authoritative answers enter the memory cache. Offline skips and transient fetch or
+            // parse failures also produce `entries = emptyList()`; caching those would hide a real TOC
+            // for the rest of the session even after connectivity or the file recovers (iOS likewise
+            // writes updateBookTOC only when a manifest/outline load actually succeeded).
+            var cacheable = false
+            // A local or downloaded PDF has its own file on disk: read its PDF Outline
+            // (mirrors iOS's PDFKit outlineRoot TOC), which also works offline.
+            val pdfFile = runCatching {
+                when {
+                    profile == ReaderPageTocProfile.PDF && localPdf ->
+                        localPageProvider.source(dtoId)?.randomAccessFile()
+                    profile == ReaderPageTocProfile.PDF && downloadKind == DownloadKind.Pdf ->
+                        offlineLibrary.pdfFile(dtoId)
+                    else -> null
+                }
+            }.getOrNull()
+            if (pdfFile != null) {
+                val parsed = runCatching { pdfOutlineReader.read(pdfFile) }.getOrNull()
+                if (parsed != null) {
+                    entries = buildReaderTocFromPdfOutline(parsed.nodes, parsed.pageCount, fallbackTitle)
+                    cacheable = true
+                }
+            }
+            val canFetchManifest = !localBook && canQueryActiveServer && !reachability.offline.value && when (profile) {
+                ReaderPageTocProfile.EPUB -> true
+                ReaderPageTocProfile.PDF -> downloadKind != DownloadKind.Pdf
+                ReaderPageTocProfile.DIVINA -> false
+            }
+            if (entries.isEmpty() && canFetchManifest) {
+                val manifest = readerRepository.divinaManifest(dtoId)
+                if (manifest != null) {
+                    entries = ReaderManifestToc.parse(
+                        toc = manifest.toc,
+                        readingOrder = manifest.readingOrder,
+                        baseUrl = baseUrl,
+                        fallbackPageTitle = fallbackTitle,
+                    )
+                    cacheable = true
+                    // iOS updateBookTOC persists online TOC answers for downloaded books as well, so
+                    // a later offline session (or a legacy page-downloaded EPUB) keeps its TOC.
+                    if (profile == ReaderPageTocProfile.EPUB && downloadKind != null) {
+                        runCatching { offlineLibrary.saveDivinaManifest(dtoId, manifest) }
+                    }
+                }
+            }
+            if (cacheable) tocCache[cacheKey] = entries
+            if (!isCurrent()) return@launch
+            _uiState.update { state ->
+                if (state.bookDtoId != dtoId) state else state.copy(tableOfContents = entries)
+            }
         }
     }
 
@@ -650,12 +853,14 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    /** One-based page numbers available on disk for this download (empty when nothing local applies). */
+    /** One-based page numbers of the local reading set (empty when nothing local applies). */
     private fun localPageNumbers(dtoId: String, kind: DownloadKind?): List<Int> = when (kind) {
         DownloadKind.Archive -> localArchiveEntries.keys.sorted()
-        // A downloaded PDF is one file: the comic reader rasterizes its pages on demand, so the
-        // page list comes from the page count recorded in meta.txt.
-        DownloadKind.Pdf -> (1..offlineLibrary.pageCount(dtoId)).toList()
+        DownloadKind.EpubDivina ->
+            localMetadataPageNumbers.ifEmpty { localArchiveEntries.keys.sorted() }
+        // A downloaded PDF is one file: prefer its own page tree count (iOS ensureOfflinePDFMetadataForDivina)
+        // and only fall back to meta.txt's recorded pageCount when the renderer could not open it.
+        DownloadKind.Pdf -> localPdfPageNumbers.ifEmpty { (1..offlineLibrary.pageCount(dtoId)).toList() }
         // [load] already published this book's page files into `localPageFiles`; reuse them rather
         // than re-reading (and mutating the shared map after another load may have cleared it).
         else -> localPageFiles.keys.sorted()
@@ -727,6 +932,81 @@ class ReaderViewModel @Inject constructor(
                 if (generation != loadGeneration || state.bookDtoId != dtoId) state
                 else state.copy(unreadCount = series.booksUnreadCount)
             }
+        }
+    }
+
+    /**
+     * Loads the series or read-list books for the Book Navigation sheet (mirrors iOS
+     * `DivinaReaderView.loadBookNavigation` + `ReaderContentService.loadBookNavigation`): seeds with
+     * the current book immediately, loads read-list books when the session continues in a read list
+     * and series books in number order otherwise, and always keeps the current book in the result.
+     */
+    fun loadBookNavigation(seriesDtoId: String?) {
+        val state = _uiState.value
+        val dtoId = state.bookDtoId ?: return
+        val generation = loadGeneration
+        val readListId = state.readListId
+        val showsSeriesTitle = readListId != null
+        val seedBooks = _bookNavigation.value.books.takeIf {
+            _bookNavigation.value.bookId == state.bookId && it.isNotEmpty()
+        } ?: listOfNotNull(currentUiBook)
+        _bookNavigation.value = BookNavigationUiState(
+            bookId = state.bookId,
+            books = seedBooks,
+            loading = true,
+            showsSeriesTitle = showsSeriesTitle,
+        )
+        bookNavigationJob?.cancel()
+        bookNavigationJob = viewModelScope.launch {
+            fun isCurrent() = generation == loadGeneration && _uiState.value.bookDtoId == dtoId
+            val localBook = com.kmworks.kmreader.core.local.LocalIds.isBook(dtoId)
+            // This sheet triggers its own load (not the `load` coroutine, which already awaited the
+            // content session). Right after a cold restore or instance switch `clients` can still be
+            // null; repositories answer empty in that window and nothing re-emits afterwards, leaving
+            // the sheet stuck on its single-book seed. Wait briefly for the client-backed session.
+            if (!localBook) {
+                withTimeoutOrNull(10_000) {
+                    sessionManager.awaitContentSession(forLocalBook = false)
+                }
+            }
+            if (!isCurrent()) return@launch
+            // Owned downloads belong to another server when activeNamespace != ownerNamespace: never
+            // query the active client for their series/read list, and only query when online. Local
+            // books read straight from the catalog and work offline.
+            val canQueryServer = localBook ||
+                (!reachability.offline.value &&
+                    sessionManager.clients.value != null &&
+                    offlineLibrary.isUsableWith(dtoId, activeProgressNamespace().orEmpty()))
+            val liveSeriesId = if (seriesDtoId == null && canQueryServer) {
+                runCatching { detailRepository.bookDetail(dtoId)?.seriesId }.getOrNull()
+            } else {
+                null
+            }
+            val resolvedSeriesDtoId = seriesDtoId
+                ?: liveSeriesId
+                ?: runCatching { downloadRepository.cachedBook(dtoId)?.seriesId }.getOrNull()
+            val dtos = runCatching {
+                when {
+                    readListId != null && canQueryServer ->
+                        detailRepository.readListBooks(readListId, unpaged = true).items
+                    resolvedSeriesDtoId != null && canQueryServer ->
+                        detailRepository.seriesBooks(resolvedSeriesDtoId)
+                    else -> emptyList()
+                }
+            }.getOrDefault(emptyList())
+            if (!isCurrent()) return@launch
+            val refreshed = dtos.map { it.toUiBook() }
+            val chosen = currentUiBook?.let { currentBook ->
+                pickBookNavigationList(refreshed, seedBooks, currentBook) { candidate: Book ->
+                    candidate.id == state.bookId || DetailIdRegistry.bookDtoId(candidate.id) == dtoId
+                }
+            } ?: refreshed
+            _bookNavigation.value = BookNavigationUiState(
+                bookId = state.bookId,
+                books = chosen,
+                loading = false,
+                showsSeriesTitle = showsSeriesTitle,
+            )
         }
     }
 

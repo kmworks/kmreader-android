@@ -26,12 +26,32 @@ class PdfDocumentHolder private constructor(descriptor: ParcelFileDescriptor) : 
 
     private val lock = ReentrantLock()
     private var fd: ParcelFileDescriptor? = descriptor
-    private var renderer: PdfRenderer? = PdfRenderer(descriptor)
+    private var renderer: PdfRenderer? = try {
+        PdfRenderer(descriptor)
+    } catch (error: Throwable) {
+        // `constructor(file)` delegates straight here, bypassing `open(descriptor)`; if PdfRenderer
+        // rejects an encrypted/corrupt PDF we must close the already-opened descriptor ourselves.
+        runCatching { descriptor.close() }
+        fd = null
+        throw error
+    }
 
     constructor(file: File) : this(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
 
     val pageCount: Int
         get() = lock.withLock { renderer?.pageCount ?: 0 }
+
+    /** Page size in PDF points (`width`/`height` reported by `PdfRenderer.Page`) without rendering. */
+    fun pageSize(index: Int): Pair<Int, Int>? = lock.withLock {
+        val r = renderer ?: return null
+        if (index !in 0 until r.pageCount) return null
+        val page = runCatching { r.openPage(index) }.getOrNull() ?: return null
+        try {
+            page.width to page.height
+        } finally {
+            page.close()
+        }
+    }
 
     /**
      * Renders the page at [index] (0-based) into a bitmap [targetWidth] pixels wide; the height follows

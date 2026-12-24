@@ -35,13 +35,7 @@ data class DownloadMeta(
 
     /** All page images on disk (legacy directories keep them in the download directory root). */
     fun pageFiles(dir: File): List<File> =
-        dir.listFiles().orEmpty().filter {
-            it.isFile &&
-                it.name != COVER_FILE &&
-                it.name != SNAPSHOT_FILE &&
-                !it.name.endsWith(PART_SUFFIX) &&
-                it.name != DownloadWorker.META_FILE
-        }
+        dir.listFiles().orEmpty().filter { it.isPageFile() }
 
     /** The locally saved cover, when the download has one. */
     fun coverFile(dir: File): File? =
@@ -68,6 +62,22 @@ data class DownloadMeta(
          * a page scan that counted it would let an incomplete download look one page fuller.
          */
         const val SNAPSHOT_FILE = "book.json"
+
+        /** Saved `/pages` metadata (`PageDto` list) used to map page numbers into a container. */
+        const val PAGES_FILE = "pages.json"
+
+        /** Saved `divina+json` manifest (TOC + readingOrder) mirroring iOS's persisted book TOC. */
+        const val DIVINA_MANIFEST_FILE = "divina-manifest.json"
+
+        private fun File.isPageFile(): Boolean =
+            isFile &&
+                name.substringBefore('.').toIntOrNull() != null &&
+                name != COVER_FILE &&
+                name != SNAPSHOT_FILE &&
+                name != PAGES_FILE &&
+                name != DIVINA_MANIFEST_FILE &&
+                !name.endsWith(PART_SUFFIX) &&
+                name != DownloadWorker.META_FILE
 
         fun read(dir: File): DownloadMeta? {
             val file = File(dir, DownloadWorker.META_FILE).takeIf { it.isFile } ?: return null
@@ -111,12 +121,6 @@ data class DownloadMeta(
 
         /** Number of fully written page files in a download directory (partials, cover and meta excluded). */
         fun pageFileCount(dir: File): Int =
-            dir.listFiles().orEmpty().count {
-                it.isFile &&
-                    it.name != COVER_FILE &&
-                    it.name != SNAPSHOT_FILE &&
-                    !it.name.endsWith(PART_SUFFIX) &&
-                    it.name != DownloadWorker.META_FILE
-            }
+            dir.listFiles().orEmpty().count { it.isPageFile() }
     }
 }

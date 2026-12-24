@@ -353,6 +353,8 @@ fun ReaderScreen(
     var rotationDegrees by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var showPageJump by remember { mutableStateOf(false) }
+    var showToc by remember { mutableStateOf(false) }
+    var showBookNavigation by remember { mutableStateOf(false) }
     var showDetailSheet by remember { mutableStateOf(false) }
     var contextMenuPage by remember { mutableStateOf<ReaderPage?>(null) }
 
@@ -408,6 +410,7 @@ fun ReaderScreen(
     val imageLoader = sessionLoader ?: remember { SingletonImageLoader.get(context) }
     val imageEnhancer = remember { entryPoint.imageEnhancer() }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val bookNavigation by viewModel.bookNavigation.collectAsStateWithLifecycle()
     LaunchedEffect(presentedBook, incognito, startAtEnd) {
         viewModel.incognito = incognito
         // The next book starts on its own page instead of inheriting the previous book's
@@ -1336,6 +1339,19 @@ fun ReaderScreen(
         }
         viewModel.openBook(previous)
         presentedBook = previous
+    }
+    // Book Navigation pick (mirrors iOS DivinaBookNavigationSheetView onSelect -> openAdjacentBook):
+    // flushes current progress, keeps reader options, resumes the picked book's own progress and
+    // hands EPUB volumes to the EPUB reader via the route.
+    fun openSelectedBook(selected: Book) {
+        viewModel.flushProgress(page)
+        resetZoom()
+        if (selected.readerFormat == "EPUB") {
+            onOpenBook(selected, false)
+            return
+        }
+        viewModel.openBook(selected)
+        presentedBook = selected
     }
     // Explicit slider/thumbnail/page-number navigation. This is the ONLY page-number → scroll path;
     // ordinary page updates produced by turning must never be written back into the Pager.
@@ -2318,6 +2334,16 @@ fun ReaderScreen(
                             viewModel.pageShareUrl(page)?.let { url -> sharePageUrl(context, url) }
                         },
                         onOpenPageJump = { showPageJump = true },
+                        onOpenToc = if (uiState.tableOfContents.isNotEmpty()) {
+                            { showToc = true }
+                        } else {
+                            null
+                        },
+                        onOpenBookNavigation = if (previousBook != null || uiState.adjacent.next != null) {
+                            { showBookNavigation = true }
+                        } else {
+                            null
+                        },
                         onOpenPreviousBook = previousBook?.let { prev -> { openPrevious(prev) } },
                         onOpenNextBook = uiState.adjacent.next?.let { next -> { openNext(next) } },
                         onDismiss = { menuOpen = false },
@@ -2530,6 +2556,41 @@ fun ReaderScreen(
                 viewModel.pageShareUrl(p)?.let { url -> sharePageUrl(context, url) }
             },
             onDismiss = { showPageJump = false },
+        )
+    }
+    if (showToc) {
+        ReaderTocSheet(
+            entries = uiState.tableOfContents,
+            currentPage = page,
+            onSelect = { entry ->
+                showToc = false
+                jumpToPage(entry.pageNumber)
+            },
+            onDismiss = { showToc = false },
+        )
+    }
+    if (showBookNavigation) {
+        LaunchedEffect(uiState.bookDtoId, uiState.readListId, showBookNavigation) {
+            viewModel.loadBookNavigation(presentedBook.seriesDtoId)
+        }
+        ReaderBookNavigationSheet(
+            books = bookNavigation.books,
+            currentBookId = presentedBook.id,
+            currentBookDtoId = uiState.bookDtoId,
+            collectionTitle = if (uiState.readListId != null) {
+                uiState.readListName
+            } else {
+                presentedBook.seriesTitle.ifBlank { null }
+            },
+            showsSeriesTitle = bookNavigation.showsSeriesTitle,
+            loading = bookNavigation.loading,
+            onSelect = { selected ->
+                showBookNavigation = false
+                val isCurrent = selected.id == presentedBook.id ||
+                    (uiState.bookDtoId != null && DetailIdRegistry.bookDtoId(selected.id) == uiState.bookDtoId)
+                if (!isCurrent) openSelectedBook(selected)
+            },
+            onDismiss = { showBookNavigation = false },
         )
     }
     if (showDetailSheet) {

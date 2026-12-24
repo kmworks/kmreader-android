@@ -141,6 +141,9 @@
     <string name="reader_menu_previous_book">Previous book</string>
     <string name="reader_menu_next_book">Next book</string>
     <string name="reader_jump_to_page">Go to page</string>
+    <string name="reader_table_of_contents">Table of Contents</string>
+    <string name="reader_book_navigation">Book Navigation</string>
+    <string name="reader_toc_page_fallback">Page %1$d</string>
     <string name="reader_go_to_page">Go to page</string>
     <string name="reader_jump">Go</string>
     <string name="reader_share_this_page">Share this page</string>

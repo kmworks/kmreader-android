@@ -6,9 +6,11 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import dagger.hilt.android.EntryPointAccessors
 import com.kmworks.kmreader.R
+import com.kmworks.kmreader.core.api.model.PageDto
 import com.kmworks.kmreader.core.data.ImageLoaderEntryPoint
 import com.kmworks.kmreader.core.data.awaitBody
 import com.kmworks.kmreader.core.data.bookThumbnailUrl
+import com.kmworks.kmreader.core.epub.EpubManifestDto
 import com.kmworks.kmreader.core.logging.AppLog
 import com.kmworks.kmreader.core.settings.AppSettingsStore
 import java.util.concurrent.atomic.AtomicInteger
@@ -24,6 +26,9 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.zip.ZipFile
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 
 /**
  * Whole-book download Worker. The download kind decides what is fetched:
@@ -32,6 +37,8 @@ import java.io.InputStream
  *   pages are skipped (resumable).
  * - [DownloadKind.Pdf] / [DownloadKind.Epub] / [DownloadKind.Archive]: the single book file from
  *   `GET /api/v1/books/{id}/file` into `book.{format}` (streamed to a `.part` file, then renamed).
+ * - [DownloadKind.EpubDivina] (iOS `.epubDivina`): first persists the `divina+json` manifest TOC and
+ *   `/pages` metadata sidecars, then downloads the original `book.epub` into the same layout.
  *
  * On completion writes meta (title/page count/kind/format) for the downloaded list, integrity
  * checks and the offline readers.
@@ -68,10 +75,21 @@ class DownloadWorker(
         dir.mkdirs()
         val isOwnerActive = { sessionManager.isCurrent(clients) }
         return try {
+            var resolvedPageCount = pageCount
             when (kind) {
                 DownloadKind.Pages -> downloadPages(
                     clients.okHttpClient, clients.baseUrl, bookId, title, pageCount, concurrency, dir, isOwnerActive,
                 )
+                DownloadKind.EpubDivina -> {
+                    val sidecarPages = downloadDivinaEpubSidecars(
+                        clients.okHttpClient, clients.baseUrl, bookId, dir, isOwnerActive,
+                    )
+                    if (sidecarPages > 0) resolvedPageCount = sidecarPages
+                    downloadSingleFile(
+                        clients.okHttpClient, clients.baseUrl, bookId, title, kind, format, dir, isOwnerActive,
+                    )
+                    validateEpubContainer(File(dir, DownloadMeta.fileName(format)))
+                }
                 else -> downloadSingleFile(
                     clients.okHttpClient, clients.baseUrl, bookId, title, kind, format, dir, isOwnerActive,
                 )
@@ -89,11 +107,16 @@ class DownloadWorker(
             DownloadMeta.write(
                 dir = dir,
                 title = title,
-                pageCount = pageCount.coerceAtLeast(if (kind == DownloadKind.Pages) 1 else 0),
+                pageCount = resolvedPageCount.coerceAtLeast(if (kind == DownloadKind.Pages) 1 else 0),
                 kind = kind,
                 format = format,
                 cacheNamespace = cacheNamespace,
             )
+            if (kind == DownloadKind.EpubDivina) {
+                // Drop legacy Pages images only after meta.txt already names the container kind, so
+                // a concurrent read never sees kind=pages with its page files deleted underneath it.
+                cleanLegacyPageFiles(dir)
+            }
             // The detail page paints this snapshot instead of an empty shell when the server is
             // unreachable. Best effort and after the content: a download that already has no network
             // for this call is still complete. Auto-downloaded books never pass through a detail page,
@@ -142,7 +165,63 @@ class DownloadWorker(
 
     private class DownloadSessionChangedException : Exception()
 
-    /** Page-image download (Divina-compatible EPUB, RAR/unknown media), resumable at page level. */
+    /**
+     * Mirrors iOS `OfflineManager.downloadEpub` for `.epubDivina`: save the DIVINA manifest TOC and
+     * the `/pages` metadata before fetching the EPUB file itself. Both requests must succeed — a
+     * half-prepared download retries with backoff instead of completing without an offline TOC or
+     * without page-to-entry mapping.
+     */
+    private suspend fun downloadDivinaEpubSidecars(
+        client: OkHttpClient,
+        baseUrl: String,
+        bookId: String,
+        dir: File,
+        isOwnerActive: () -> Boolean,
+    ): Int = withContext(Dispatchers.IO) {
+        if (!isOwnerActive()) throw DownloadSessionChangedException()
+        val manifestRequest = Request.Builder()
+            .url("$baseUrl/api/v1/books/$bookId/manifest")
+            .header("Accept", "application/divina+json")
+            .build()
+        val manifest: EpubManifestDto = client.newCall(manifestRequest).execute().use { response ->
+            if (!response.isSuccessful) throw DownloadHttpException(response.code)
+            json.decodeFromString(EpubManifestDto.serializer(), response.body.string())
+        }
+        if (!isOwnerActive()) throw DownloadSessionChangedException()
+        DownloadSidecars.writeDivinaManifest(dir, manifest)
+
+        val pagesRequest = Request.Builder()
+            .url("$baseUrl/api/v1/books/$bookId/pages")
+            .header("Accept", "application/json")
+            .build()
+        val pages: List<PageDto> = client.newCall(pagesRequest).execute().use { response ->
+            if (!response.isSuccessful) throw DownloadHttpException(response.code)
+            json.decodeFromString(ListSerializer(PageDto.serializer()), response.body.string())
+        }
+        if (!isOwnerActive()) throw DownloadSessionChangedException()
+        DownloadSidecars.writePages(dir, pages)
+        pages.size
+    }
+
+    /** Deletes numeric-named page image files (`001.jpg` …), leaving cover/meta/JSON/container files alone. */
+    private fun cleanLegacyPageFiles(dir: File) {
+        dir.listFiles().orEmpty()
+            .filter { it.isFile && !it.name.endsWith(DownloadMeta.PART_SUFFIX) && it.name.substringBefore('.').toIntOrNull() != null }
+            .forEach { it.delete() }
+    }
+
+    /** Lightweight counterpart of iOS `validateEpubArchiveFile`: the saved file must be a readable zip. */
+    private fun validateEpubContainer(file: File) {
+        val valid = runCatching {
+            ZipFile(file).use { zip -> zip.entries().asSequence().any { !it.isDirectory } }
+        }.getOrDefault(false)
+        if (!valid) {
+            file.delete()
+            throw IOException("Downloaded EPUB archive is not readable")
+        }
+    }
+
+    /** Page-image download (RAR/unknown media and legacy page downloads), resumable at page level. */
     private suspend fun downloadPages(
         client: OkHttpClient,
         baseUrl: String,
@@ -259,6 +338,8 @@ class DownloadWorker(
     }
 
     companion object {
+        private val json = Json { ignoreUnknownKeys = true }
+
         const val TAG = "book_download"
         const val KEY_BOOK_ID = "bookId"
         const val KEY_TITLE = "title"
@@ -279,7 +360,7 @@ class DownloadWorker(
         private fun defaultFormat(kind: DownloadKind): String = when (kind) {
             DownloadKind.Pages -> DownloadSpec.FORMAT_IMAGES
             DownloadKind.Pdf -> "pdf"
-            DownloadKind.Epub -> "epub"
+            DownloadKind.Epub, DownloadKind.EpubDivina -> "epub"
             DownloadKind.Archive -> "cbz"
         }
 

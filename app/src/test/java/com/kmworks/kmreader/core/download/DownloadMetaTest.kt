@@ -113,4 +113,17 @@ class DownloadMetaTest {
         assertFalse(meta.isComplete(dir))
         assertNotNull(meta.coverFile(dir))
     }
+
+    @Test
+    fun `leftover container files from a previous download kind do not count as pages`() {
+        val dir = temporaryFolder.newFolder()
+        File(dir, "001.jpg").writeText("page")
+        File(dir, "book.epub").writeText("old container")
+        File(dir, "book.pdf").writeText("old pdf")
+        val meta = DownloadMeta("Book", 2, DownloadKind.Pages, "images")
+
+        assertEquals(1, meta.pageFiles(dir).size)
+        assertEquals(1, DownloadMeta.pageFileCount(dir))
+        assertFalse(meta.isComplete(dir))
+    }
 }

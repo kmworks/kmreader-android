@@ -140,6 +140,9 @@
     <string name="reader_menu_previous_book">上一本书</string>
     <string name="reader_menu_next_book">下一本书</string>
     <string name="reader_jump_to_page">跳页</string>
+    <string name="reader_table_of_contents">目录</string>
+    <string name="reader_book_navigation">书籍导航</string>
+    <string name="reader_toc_page_fallback">第 %1$d 页</string>
     <string name="reader_go_to_page">跳页</string>
     <string name="reader_jump">跳转</string>
     <string name="reader_share_this_page">分享此页</string>

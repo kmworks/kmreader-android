@@ -10,9 +10,9 @@ package com.kmworks.kmreader.core.download
  */
 enum class DownloadKind(val metaValue: String) {
     /**
-     * One image file per page (`001.jpg`, `002.jpg`, ...). Used for Divina-compatible EPUBs, which
-     * Komga renders server-side, and for archive formats whose pages we cannot read locally
-     * (notably RAR/CBR), so page-level downloading stays the safe path for them.
+     * One image file per page (`001.jpg`, `002.jpg`, ...). Used for archive formats whose pages we
+     * cannot read locally (notably RAR/CBR), so page-level downloading stays the safe path for them.
+     * Legacy Divina-compatible EPUB downloads also used this kind and keep working offline.
      */
     Pages("pages"),
 
@@ -27,6 +27,13 @@ enum class DownloadKind(val metaValue: String) {
 
     /** The whole EPUB file (`book.epub`); the EPUB reader serves resources out of the zip. */
     Epub("epub"),
+
+    /**
+     * iOS `DownloadContentKind.epubDivina`: a Divina-compatible (comic) EPUB. Stores the original
+     * `book.epub` plus page metadata and the DIVINA manifest TOC sidecars; pages are extracted from
+     * the zip on demand and the book stays in the page (DIVINA) reader, not the WebPub reader.
+     */
+    EpubDivina("epubDivina"),
     ;
 
     /** True when the download is one file per book rather than one file per page. */
@@ -35,7 +42,7 @@ enum class DownloadKind(val metaValue: String) {
     companion object {
         /** Parse the persisted `kind=` value; unknown/absent values mean legacy page downloads. */
         fun fromMeta(value: String?): DownloadKind =
-            entries.firstOrNull { it.metaValue == value?.trim()?.lowercase() } ?: Pages
+            entries.firstOrNull { it.metaValue.equals(value?.trim(), ignoreCase = true) } ?: Pages
     }
 }
 
@@ -50,7 +57,8 @@ internal data class DownloadSpec(
         /**
          * Kind mapping:
          * - pdf media → [DownloadKind.Pdf]
-         * - epub media → [DownloadKind.Pages] when Komga renders it (Divina-compatible), else [DownloadKind.Epub]
+         * - epub media → [DownloadKind.EpubDivina] when Komga renders it (Divina-compatible, iOS `.epubDivina`),
+         *   else [DownloadKind.Epub] (iOS `.epubWebPub`)
          * - zip-based comic archives (CBZ) → [DownloadKind.Archive]
          * - everything else (RAR/CBR, unknown media) → [DownloadKind.Pages]: the page API still works for
          *   these and downloading the container would leave us unable to read it offline.
@@ -60,7 +68,7 @@ internal data class DownloadSpec(
             return when {
                 "pdf" in type -> DownloadSpec(DownloadKind.Pdf, "pdf")
                 "epub" in type -> if (epubDivinaCompatible) {
-                    DownloadSpec(DownloadKind.Pages, FORMAT_IMAGES)
+                    DownloadSpec(DownloadKind.EpubDivina, "epub")
                 } else {
                     DownloadSpec(DownloadKind.Epub, "epub")
                 }
@@ -75,7 +83,7 @@ internal data class DownloadSpec(
          * either way its offline reader is DIVINA.
          */
         fun inferredMediaType(kind: DownloadKind, format: String): String = when (kind) {
-            DownloadKind.Epub -> "application/epub+zip"
+            DownloadKind.Epub, DownloadKind.EpubDivina -> "application/epub+zip"
             DownloadKind.Pdf -> "application/pdf"
             DownloadKind.Archive -> if (format.equals("cbz", ignoreCase = true)) {
                 "application/vnd.comicbook+zip"

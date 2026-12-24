@@ -42,3 +42,8 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# ---- PDFBox Android --------------------------------------------------------
+# PDFBox's JPXFilter references the optional Gemalto JPEG2000 codec. Outline
+# parsing never decodes page pixels, and the codec artifact is not bundled.
+-dontwarn com.gemalto.jp2.JP2Decoder

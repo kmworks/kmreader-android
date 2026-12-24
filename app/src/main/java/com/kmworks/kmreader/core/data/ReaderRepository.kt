@@ -4,11 +4,28 @@ import com.kmworks.kmreader.core.api.BookPagesApi
 import com.kmworks.kmreader.core.api.ReadlistBooksApi
 import com.kmworks.kmreader.core.api.model.BookDto
 import com.kmworks.kmreader.core.api.model.PageDto
+import com.kmworks.kmreader.core.epub.EpubManifestDto
 import com.kmworks.kmreader.core.local.LocalIds
 import com.kmworks.kmreader.core.local.catalog.LocalCatalogRepository
 import com.kmworks.kmreader.core.network.SessionManager
+import retrofit2.Call
+import retrofit2.http.GET
+import retrofit2.http.Headers
+import retrofit2.http.Path
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * DIVINA manifest endpoint for page TOC parsing (iOS `BookService.getBookManifest`, which sends
+ * `Accept: application/divina+json` — not `application/webpub+json`). Uses [EpubManifestDto] because
+ * both profiles share `readingOrder`/`toc` and our link DTO keeps the `children` field that the
+ * pinned OpenAPI `WPLinkDto` omits.
+ */
+interface ReaderTocManifestApi {
+    @Headers("Accept: application/divina+json")
+    @GET("api/v1/books/{bookId}/manifest")
+    fun manifest(@Path("bookId") bookId: String): Call<EpubManifestDto>
+}
 
 /**
  * DIVINA reader page pipeline: page list + direct page/thumbnail URLs.
@@ -41,6 +58,17 @@ class ReaderRepository @Inject constructor(
         } else {
             api()?.getBookPages(dtoId)?.awaitBody().orEmpty()
         }
+
+    /**
+     * Server DIVINA manifest for book TOC parsing; null for local books, without a server client or
+     * on failure. Callers must only pass a [dtoId] owned by the active server session.
+     */
+    suspend fun divinaManifest(dtoId: String): EpubManifestDto? {
+        if (LocalIds.isBook(dtoId)) return null
+        val currentClients = clients ?: return null
+        val api = LocalApiFactory.create(currentClients, ReaderTocManifestApi::class.java)
+        return runCatching { api.manifest(dtoId).awaitBody() }.getOrNull()
+    }
 
     /** Full page image URL (1-based page number). Local pages are extracted, so they have none. */
     fun pageUrl(dtoId: String, pageNumber: Int): String? {

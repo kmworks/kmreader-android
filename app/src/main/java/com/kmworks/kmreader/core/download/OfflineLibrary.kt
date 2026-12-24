@@ -2,6 +2,7 @@ package com.kmworks.kmreader.core.download
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.kmworks.kmreader.core.api.model.PageDto
 import com.kmworks.kmreader.core.epub.EpubManifestDto
 import com.kmworks.kmreader.core.epub.EpubResource
 import com.kmworks.kmreader.core.epub.EpubZip
@@ -12,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -28,7 +30,8 @@ import kotlinx.coroutines.withContext
  *   book.json           cached BookDto (detail metadata while the server is unreachable)
  *   cover.img           cover saved with the download
  *   001.jpg ...         DownloadKind.Pages page images
- *   book.epub           DownloadKind.Epub
+ *   book.epub           DownloadKind.Epub (WebPub) or DownloadKind.EpubDivina (page reader)
+ *   divina-manifest.json, pages.json  DownloadKind.EpubDivina TOC and page metadata sidecars
  *   book.pdf            DownloadKind.Pdf
  *   book.cbz            DownloadKind.Archive (zip-based comics)
  * ```
@@ -43,7 +46,11 @@ class OfflineLibrary @Inject constructor(
     private val downloadsRoot = File(context.filesDir, "downloads")
     private val pageCacheRoot = File(context.cacheDir, "offline-pages")
     private val archiveEntryCache = ConcurrentHashMap<String, List<String>>()
+    private val pageEntryMapCache = ConcurrentHashMap<String, Map<Int, String>>()
+    private val pageMetadataCache = ConcurrentHashMap<String, List<PageDto>>()
     private val pdfHolders = ConcurrentHashMap<String, PdfDocumentHolder>()
+    private val pdfHolderStamps = ConcurrentHashMap<String, String>()
+    private val extractLocks = Array(16) { Any() }
 
     fun bookDir(bookDtoId: String): File = File(downloadsRoot, bookDtoId)
 
@@ -93,7 +100,8 @@ class OfflineLibrary @Inject constructor(
         val dir = bookDir(bookDtoId)
         val meta = DownloadMeta.read(dir) ?: return@withContext emptyList()
         val archive = meta.contentFile(dir) ?: return@withContext emptyList()
-        val cacheKey = "${archive.absolutePath}@${archive.length()}"
+        val pathPrefix = "${archive.absolutePath}@"
+        val cacheKey = "$pathPrefix${archive.length()}@${archive.lastModified()}"
         archiveEntryCache[cacheKey]?.let { return@withContext it }
         val entries = runCatching {
             ZipFile(archive).use { zip ->
@@ -104,42 +112,142 @@ class OfflineLibrary @Inject constructor(
                     .toList()
             }
         }.getOrDefault(emptyList())
+        // Drop stale generations of this archive so re-downloads never accumulate map entries.
+        archiveEntryCache.keys.filter { it.startsWith(pathPrefix) && it != cacheKey }
+            .forEach { archiveEntryCache.remove(it) }
         archiveEntryCache[cacheKey] = entries
         entries
     }
 
     /**
-     * Extracts one archive page into the cache directory on demand.
+     * One-based page number → zip entry name for container-backed page downloads
+     * ([DownloadKind.Archive] and [DownloadKind.EpubDivina]).
      *
-     * Bulk extraction is intentionally avoided: a downloaded CBZ may hold hundreds of pages,
+     * For comic EPUBs this uses only verified `/pages` metadata `fileName` matches — the same rule
+     * iOS `BookContentStore.archivedPageData` follows — because filename natural order is not spine
+     * order, so filling an unmatched page number with an alphabetical neighbor would show the wrong
+     * picture. Page numbers with no local entry fall back to the server URL in the reader. Only when
+     * no entry at all could be matched (legacy/missing `pages.json`) do we fall back to natural sort.
+     */
+    suspend fun downloadedPageEntries(bookDtoId: String): Map<Int, String> = withContext(Dispatchers.IO) {
+        val dir = bookDir(bookDtoId)
+        val meta = DownloadMeta.read(dir) ?: return@withContext emptyMap()
+        val archive = meta.contentFile(dir) ?: return@withContext emptyMap()
+        // The mapping also reads pages.json for EpubDivina: include its stamp so a rewritten sidecar
+        // invalidates the cached map even when the container file stamp is unchanged.
+        val pagesSidecar = File(dir, DownloadMeta.PAGES_FILE)
+        val sidecarStamp = if (pagesSidecar.isFile) "${pagesSidecar.length()}:${pagesSidecar.lastModified()}" else "none"
+        val pathPrefix = "page-map:${archive.absolutePath}@"
+        val cacheKey = "$pathPrefix${archive.length()}@${archive.lastModified()}@$sidecarStamp"
+        pageEntryMapCache[cacheKey]?.let { return@withContext it }
+        val naturalEntries = archiveEntries(bookDtoId)
+        val naturalByNumber = naturalEntries.mapIndexed { index, entry -> (index + 1) to entry }.toMap()
+        val result: Map<Int, String> = when (meta.kind) {
+            DownloadKind.Archive -> naturalByNumber
+            DownloadKind.EpubDivina -> {
+                val metadataPages = DownloadSidecars.readPages(dir)
+                val fromMetadata = runCatching {
+                    ZipFile(archive).use { zip ->
+                        val zipNames = zip.entries().asSequence()
+                            .filter { !it.isDirectory }
+                            .map { it.name }
+                            .toList()
+                        resolveArchivePageEntries(metadataPages, zipNames)
+                    }
+                }.getOrDefault(emptyMap())
+                fromMetadata.ifEmpty { naturalByNumber }
+            }
+            else -> emptyMap()
+        }
+        pageEntryMapCache.keys.filter { it.startsWith(pathPrefix) && it != cacheKey }
+            .forEach { pageEntryMapCache.remove(it) }
+        pageEntryMapCache[cacheKey] = result
+        result
+    }
+
+    /** Saved `/pages` metadata for this download (empty when not stored yet). */
+    suspend fun pageMetadata(bookDtoId: String): List<PageDto> = withContext(Dispatchers.IO) {
+        DownloadSidecars.readPages(bookDir(bookDtoId))
+    }
+
+    /**
+     * Page numbers and dimensions of a downloaded PDF read from the PDF file itself (`PdfRenderer`
+     * page boxes), mirroring iOS `PdfOfflinePreparationService.loadMetadata` which builds pages from
+     * `PDFDocument.pageCount` rather than trusting cached server page counts. Works offline; the
+     * dimensions use PDF points which carry the exact width/height aspect ratio.
+     */
+    suspend fun pdfPageMetadata(bookDtoId: String): List<PageDto> = withContext(Dispatchers.IO) {
+        val pdf = pdfFile(bookDtoId) ?: return@withContext emptyList()
+        val cacheKey = "pdf-pages:${pdf.absolutePath}@${pdf.length()}@${pdf.lastModified()}"
+        pageMetadataCache[cacheKey]?.let { return@withContext it }
+        val holder = holderFor(bookDtoId, pdf) ?: return@withContext emptyList()
+        val pageCount = runCatching { holder.pageCount }.getOrDefault(0)
+        if (pageCount <= 0) return@withContext emptyList()
+        val pages = (0 until pageCount).mapNotNull { index ->
+            val size = runCatching { holder.pageSize(index) }.getOrNull()
+            PageDto(
+                number = index + 1,
+                width = size?.first,
+                height = size?.second,
+            )
+        }
+        if (pages.isNotEmpty()) {
+            val prefix = "pdf-pages:${pdf.absolutePath}@"
+            pageMetadataCache.keys.filter { it.startsWith(prefix) && it != cacheKey }
+                .forEach { pageMetadataCache.remove(it) }
+            pageMetadataCache[cacheKey] = pages
+        }
+        pages
+    }
+
+    /**
+     * Extracts one archive/EPUB container page into the cache directory on demand.
+     *
+     * Bulk extraction is intentionally avoided: a downloaded CBZ/EPUB may hold hundreds of pages,
      * which would duplicate the archive on disk. The extracted file is cached by page number
      * and reused until the archive changes.
      */
     suspend fun extractArchivePage(bookDtoId: String, pageNumber: Int): File? =
         withContext(Dispatchers.IO) {
-            val entries = archiveEntries(bookDtoId)
-            val entry = entries.getOrNull(pageNumber - 1) ?: return@withContext null
+            val entry = downloadedPageEntries(bookDtoId)[pageNumber] ?: return@withContext null
             val dir = bookDir(bookDtoId)
             val archive = DownloadMeta.read(dir)?.contentFile(dir) ?: return@withContext null
             val target = extractedPage(bookDtoId, pageNumber)
             if (target.isFile && target.length() > 0L && target.lastModified() >= archive.lastModified()) {
                 return@withContext target
             }
-            runCatching {
-                target.parentFile?.mkdirs()
+            // Striped locks serialize writes to the shared `<target>.part` across ReaderViewModel
+            // instances (single-instance `extractingPages` dedup only covers one ViewModel), without
+            // blocking concurrent extractions of unrelated pages.
+            val lock = extractLocks[(target.absolutePath.hashCode() and 0x7fffffff) % extractLocks.size]
+            synchronized(lock) {
+                // Another coroutine may have finished the same page while we waited for the lock.
+                if (target.isFile && target.length() > 0L && target.lastModified() >= archive.lastModified()) {
+                    return@synchronized target
+                }
                 val part = File(target.parentFile, "${target.name}.part")
-                ZipFile(archive).use { zip ->
-                    val zipEntry = zip.getEntry(entry) ?: return@withContext null
-                    zip.getInputStream(zipEntry).use { input ->
-                        part.outputStream().use { output -> input.copyTo(output) }
-                    }
-                }
-                if (!part.renameTo(target)) {
-                    part.copyTo(target, overwrite = true)
+                try {
+                    target.parentFile?.mkdirs()
                     part.delete()
+                    ZipFile(archive).use { zip ->
+                        val zipEntry = zip.getEntry(entry) ?: return@synchronized null
+                        zip.getInputStream(zipEntry).use { input ->
+                            part.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    }
+                    if (!part.renameTo(target)) {
+                        part.copyTo(target, overwrite = true)
+                        part.delete()
+                    }
+                    target
+                } catch (cancelled: CancellationException) {
+                    runCatching { part.delete() }
+                    throw cancelled
+                } catch (error: Exception) {
+                    runCatching { part.delete() }
+                    null
                 }
-                target
-            }.getOrNull()
+            }
         }
 
     fun extractedPage(bookDtoId: String, pageNumber: Int): File =
@@ -156,9 +264,7 @@ class OfflineLibrary @Inject constructor(
         if (target.isFile && target.length() > 0L && target.lastModified() >= pdf.lastModified()) {
             return@withContext target
         }
-        val holder = runCatching {
-            pdfHolders.getOrPut(bookDtoId) { PdfDocumentHolder(pdf) }
-        }.getOrNull() ?: return@withContext null
+        val holder = holderFor(bookDtoId, pdf) ?: return@withContext null
         val bitmap = runCatching { holder.renderPage(pageNumber - 1, PDF_PAGE_RENDER_WIDTH) }.getOrNull()
             ?: return@withContext null
         runCatching {
@@ -176,13 +282,48 @@ class OfflineLibrary @Inject constructor(
     }
 
     /** Releases the cached PDF renderer for a book (called when the reading session ends). */
-    fun closePdf(bookDtoId: String) {
+    fun closePdf(bookDtoId: String): Unit = synchronized(pdfHolders) {
+        pdfHolderStamps.remove(bookDtoId)
         pdfHolders.remove(bookDtoId)?.close()
+    }
+
+    /**
+     * Cached holder for the *current* [pdf] file. A re-download renames a new file over `book.pdf`,
+     * which leaves an existing `PdfRenderer` reading the old unlinked inode — re-open when the file
+     * stamp changed so both page metadata and rendered pages come from the new file.
+     */
+    private fun holderFor(bookDtoId: String, pdf: File): PdfDocumentHolder? = synchronized(pdfHolders) {
+        val stamp = "${pdf.absolutePath}@${pdf.length()}@${pdf.lastModified()}"
+        if (pdfHolderStamps[bookDtoId] != stamp) {
+            pdfHolders.remove(bookDtoId)?.close()
+            val created = runCatching { PdfDocumentHolder(pdf) }.getOrNull() ?: run {
+                pdfHolderStamps.remove(bookDtoId)
+                return null
+            }
+            pdfHolders[bookDtoId] = created
+            pdfHolderStamps[bookDtoId] = stamp
+            created
+        } else {
+            pdfHolders[bookDtoId]
+        }
     }
 
     fun epubFile(bookDtoId: String): File? = contentFile(bookDtoId, DownloadKind.Epub)
 
     fun pdfFile(bookDtoId: String): File? = contentFile(bookDtoId, DownloadKind.Pdf)
+
+    /** Persisted `divina+json` manifest for a downloaded book (iOS `database.fetchTOC` source). */
+    suspend fun divinaManifest(bookDtoId: String): EpubManifestDto? = withContext(Dispatchers.IO) {
+        DownloadSidecars.readDivinaManifest(bookDir(bookDtoId))
+    }
+
+    /** Saves an online-fetched DIVINA manifest into an existing download directory (best effort, IO thread). */
+    suspend fun saveDivinaManifest(bookDtoId: String, manifest: EpubManifestDto): Boolean =
+        withContext(Dispatchers.IO) {
+            val dir = bookDir(bookDtoId)
+            if (DownloadMeta.read(dir) == null) return@withContext false
+            DownloadSidecars.writeDivinaManifest(dir, manifest)
+        }
 
     /** A single resource out of the downloaded EPUB, or null when it is not available locally. */
     suspend fun epubResource(bookDtoId: String, href: String): EpubResource? =
