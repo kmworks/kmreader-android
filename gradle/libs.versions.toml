@@ -28,6 +28,8 @@ jsoup = "1.18.3"
 # 1.1.7 requires compileSdk 37.2; this app pins 37. 1.1.6 already ships libarchive 3.8.1
 # with 16 KB page-size support and the same reader API.
 libarchive = "1.1.6"
+# PDF outline (bookmarks) parsing; PdfRenderer only renders pages and cannot read outlines.
+pdfboxAndroid = "2.0.27.0"
 kotlinxCoroutines = "1.11.0"
 kotlinxSerialization = "1.12.0"
 onnxRuntime = "1.32.0"
@@ -88,6 +90,7 @@ jxl-coder = { group = "io.github.awxkee", name = "jxl-coder", version.ref = "jxl
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 # Same archive engine iOS uses (LibArchive): RAR4/RAR5 pages and ComicInfo for CBR.
 libarchive = { group = "me.zhanghai.android.libarchive", name = "library", version.ref = "libarchive" }
+pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }

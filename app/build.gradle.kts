@@ -209,6 +209,12 @@ dependencies {
     implementation(libs.miuix.blur)
     implementation(libs.jsoup)
     implementation(libs.libarchive)
+    implementation(libs.pdfbox.android) {
+        // PdfOutlineReader only reads bookmarks. PDFBox touches Bouncy Castle solely from
+        // PublicKeySecurityHandler (certificate-encrypted PDFs); standard password PDFs use JCE.
+        // Excluding it keeps ~5.4k BC classes and multi-MB PQC tables out of Debug APKs.
+        exclude(group = "org.bouncycastle")
+    }
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
     implementation(libs.avif.coder)

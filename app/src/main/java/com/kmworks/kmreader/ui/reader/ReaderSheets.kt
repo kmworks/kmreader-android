@@ -25,9 +25,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
@@ -146,8 +148,9 @@ private enum class ReaderMenuPicker { Direction, Layout, Split, Rotation }
 /**
  * Reader top-bar "More" menu (mirrors DivinaControlsOverlayView+Menu):
  * Current Reading Options (direction/layout/split wide pages/rotation, opening option dialogs like iOS picker submenus) →
- * Reader Settings → Current Page (share/solo) → Go to Page.
- * The original menu also has a table of contents, but DIVINA (image) books have no TOC data source, so it is not shown (mirrors the hasTOC gate).
+ * Reader Settings → Current Page (share/solo) → Navigation (TOC / Go to Page / Book Navigation).
+ * TOC is gated by `hasTOC` (non-empty tableOfContents, mirrors DivinaControlsOverlayView+Menu) and
+ * Book Navigation by the presence of previous/next books (mirrors `previousBook != nil || nextBook != nil`).
  */
 @Composable
 fun ReaderOptionsMenu(
@@ -180,6 +183,10 @@ fun ReaderOptionsMenu(
     onOpenSettings: () -> Unit,
     onSharePage: () -> Unit,
     onOpenPageJump: () -> Unit,
+    /** Opens the in-book table of contents; null hides the entry (mirrors the iOS `hasTOC` gate). */
+    onOpenToc: (() -> Unit)? = null,
+    /** Opens series/read-list Book Navigation; null when there is no sibling book (mirrors iOS gate). */
+    onOpenBookNavigation: (() -> Unit)? = null,
     /** Opens the previous book; null when there is none (the entry is hidden, mirroring canOpenPreviousBook). */
     onOpenPreviousBook: (() -> Unit)? = null,
     /** Opens the next book; null when there is none (the entry is hidden, mirroring canOpenNextBook). */
@@ -324,6 +331,16 @@ fun ReaderOptionsMenu(
         }
         HorizontalDivider()
         MenuSectionHeader(stringResource(R.string.reader_menu_page_nav))
+        onOpenToc?.let { openToc ->
+            AppMenuItem(
+                text = stringResource(R.string.reader_table_of_contents),
+                leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null) },
+                onClick = {
+                    onDismiss()
+                    openToc()
+                },
+            )
+        }
         AppMenuItem(
             text = stringResource(R.string.reader_jump_to_page),
             leadingIcon = { Icon(Icons.Filled.Bookmark, contentDescription = null) },
@@ -332,6 +349,16 @@ fun ReaderOptionsMenu(
                 onOpenPageJump()
             },
         )
+        onOpenBookNavigation?.let { openBookNavigation ->
+            AppMenuItem(
+                text = stringResource(R.string.reader_book_navigation),
+                leadingIcon = { Icon(Icons.Filled.FormatListNumbered, contentDescription = null) },
+                onClick = {
+                    onDismiss()
+                    openBookNavigation()
+                },
+            )
+        }
     }
 
     // Option dialogs (mirror iOS picker submenus: all options + checkmark on the current value)

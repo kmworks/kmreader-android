@@ -27,12 +27,13 @@ class DownloadKindTest {
     }
 
     @Test
-    fun `epub reads pages only when Komga renders it`() {
+    fun `divina epub downloads whole epub like ios while text epub stays webpub`() {
         val divina = DownloadSpec.forMedia("application/epub+zip", epubDivinaCompatible = true)
         val webPub = DownloadSpec.forMedia("application/epub+zip", epubDivinaCompatible = false)
 
-        assertEquals(DownloadKind.Pages, divina.kind)
-        assertEquals(DownloadSpec.FORMAT_IMAGES, divina.format)
+        assertEquals(DownloadKind.EpubDivina, divina.kind)
+        assertEquals("epub", divina.format)
+        assertTrue(divina.kind.isSingleFile)
         assertEquals(DownloadKind.Epub, webPub.kind)
         assertEquals("epub", webPub.format)
     }
@@ -62,6 +63,7 @@ class DownloadKindTest {
     @Test
     fun `legacy download kinds infer safe offline media types`() {
         assertEquals("application/epub+zip", DownloadSpec.inferredMediaType(DownloadKind.Epub, "epub"))
+        assertEquals("application/epub+zip", DownloadSpec.inferredMediaType(DownloadKind.EpubDivina, "epub"))
         assertEquals("application/pdf", DownloadSpec.inferredMediaType(DownloadKind.Pdf, "pdf"))
         assertEquals(
             "application/vnd.comicbook+zip",
@@ -74,6 +76,13 @@ class DownloadKindTest {
     @Test
     fun `downloaded media metadata preserves offline reader routes`() {
         assertOfflineReaderRoute(DownloadKind.Epub, "epub", "application/epub+zip", false, "EPUB")
+        assertOfflineReaderRoute(
+            DownloadKind.EpubDivina,
+            "epub",
+            "application/epub+zip",
+            true,
+            "CBZ",
+        )
         assertOfflineReaderRoute(
             DownloadKind.Pages,
             DownloadSpec.FORMAT_IMAGES,
@@ -98,6 +107,8 @@ class DownloadKindTest {
         DownloadKind.entries.forEach { kind ->
             assertEquals(kind, DownloadKind.fromMeta(kind.metaValue))
         }
+        assertEquals(DownloadKind.EpubDivina, DownloadKind.fromMeta("epubDivina"))
+        assertEquals(DownloadKind.EpubDivina, DownloadKind.fromMeta("EPUBDIVINA"))
         assertEquals(DownloadKind.Pages, DownloadKind.fromMeta(null))
         assertEquals(DownloadKind.Pages, DownloadKind.fromMeta("something-new"))
     }

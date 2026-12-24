@@ -458,7 +458,8 @@ class DownloadRepository @Inject constructor(
                 format = meta.fileFormat,
                 mediaType = enqueueMeta.getString("${dir.name}#mediaType", null)
                     ?: DownloadSpec.inferredMediaType(meta.kind, meta.fileFormat),
-                epubDivinaCompatible = enqueueMeta.getBoolean("${dir.name}#epubDivinaCompatible", false),
+                epubDivinaCompatible = enqueueMeta.getBoolean("${dir.name}#epubDivinaCompatible", false) ||
+                    meta.kind == DownloadKind.EpubDivina,
                 seriesDtoId = enqueueMeta.getString("${dir.name}#series", null),
                 coverFile = meta.coverFile(dir),
             )
