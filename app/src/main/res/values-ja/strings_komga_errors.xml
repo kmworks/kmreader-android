@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="komga_error_1000">分析中にファイルへのアクセスができませんでした</string>
+    <string name="komga_error_1001">サポートしていないメディアタイプです</string>
+    <string name="komga_error_1002">暗号化 RAR 書庫はサポートしていません</string>
+    <string name="komga_error_1003">ソリッドモードの RAR 書庫はサポートしていません</string>
+    <string name="komga_error_1004">マルチボリュームの RAR 書庫はサポートしていません</string>
+    <string name="komga_error_1005">分析中に想定外のエラーがありました</string>
+    <string name="komga_error_1006">書籍にページが含まれていません</string>
+    <string name="komga_error_1007">分析できない項目がありました</string>
+    <string name="komga_error_1008">想定外のエラーで書籍の項目が取得できません</string>
+    <string name="komga_error_1009">すでに同じ名前の読書リストがあります</string>
+    <string name="komga_error_1015">ComicRack CBLのデシリアライズ時のエラー</string>
+    <string name="komga_error_1016">ディレクトリにアクセスできない、またはディレクトリではありません</string>
+    <string name="komga_error_1017">既存のライブラリの一部であるフォルダをスキャンできない</string>
+    <string name="komga_error_1018">ファイルが見つかりませんでした</string>
+    <string name="komga_error_1019">既存のライブラリの一部であるファイルはインポートできません</string>
+    <string name="komga_error_1020">アップグレードする本は、提供されたシリーズに属していない</string>
+    <string name="komga_error_1021">宛先は既に存在しています</string>
+    <string name="komga_error_1022">新しく取り込んだ本がスキャンできませんでした</string>
+    <string name="komga_error_1023">書籍は既に読書リストに存在します</string>
+    <string name="komga_error_1024">OAuth2ログインエラー: email属性がありません</string>
+    <string name="komga_error_1025">OAuth2ログインエラー: 電子メールを持つローカルユーザが存在しない</string>
+    <string name="komga_error_1026">OpenID Connectログインエラー：電子メールが検証されていません</string>
+    <string name="komga_error_1027">OpenID Connectログインエラー：email_verified属性がありません</string>
+    <string name="komga_error_1028">OpenID Connectログインエラー：email 属性がありません</string>
+    <string name="komga_error_1029">ComicRack CBLは本が一冊もありません</string>
+    <string name="komga_error_1030">ComicRack CBLにはName要素がありません</string>
+    <string name="komga_error_1031">ComicRack CBL Bookにシリーズまたは番号がありません</string>
+    <string name="komga_error_1032">EPUBのメディアタイプが間違っています</string>
+    <string name="komga_error_1033">いくつかの項目が欠落しています</string>
+    <string name="komga_error_1034">そのコメントのAPIキーは既に存在します</string>
+    <string name="komga_error_1035">EPUBファイルの目次を読み込む際にエラーが発生しました</string>
+    <string name="komga_error_1036">EPUBのランドマーク取得中にエラーが発生しました</string>
+    <string name="komga_error_1037">EPUBのページリスト取得中にエラーが発生しました</string>
+    <string name="komga_error_1038">EPUBファイルから Divina ページを取得する際にエラーが発生しました</string>
+    <string name="komga_error_1039">EPUBファイルからの位置情報の取得中にエラーが発生しました</string>
+</resources>

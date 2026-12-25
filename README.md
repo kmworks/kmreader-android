@@ -151,7 +151,7 @@ tablets (≥840dp), and the wide detail layout from the Apple app at ≥960dp wi
 rail of `max(38.2%, 340dp)`. UI is monochrome Material 3 — no brand color, no gradients, no
 invented variants. On a Komga server, list and collection covers are the server-generated thumbnails.
 
-The UI ships in English, Simplified Chinese, and Traditional Chinese.
+The UI ships in English, Simplified Chinese, Traditional Chinese, and Japanese.
 
 ## Screen map
 
