@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="batch_books_edit_title">
+        <item quantity="other">%1$d冊のメタデータを編集</item>
+    </plurals>
+    <plurals name="batch_series_edit_title">
+        <item quantity="other">%1$dシリーズのメタデータを編集</item>
+    </plurals>
+    <plurals name="batch_books_shared_hint">
+        <item quantity="other">有効にしたフィールドを%1$d冊すべてに適用します。</item>
+    </plurals>
+    <plurals name="batch_series_shared_hint">
+        <item quantity="other">有効にしたフィールドを%1$dシリーズすべてに適用します。</item>
+    </plurals>
+    <string name="batch_tab_shared_fields">共通フィールド</string>
+    <string name="batch_tab_per_book">書籍ごと</string>
+    <string name="batch_metadata_empty_clears">空欄にすると、このメタデータは消去されます。</string>
+    <string name="batch_metadata_replaces_all">既存の項目はすべてこのリストに置き換わります。リストが空の場合は消去されます。</string>
+    <string name="batch_books_per_book_hint">編集した値と変更したロックだけを送信します。書籍ごとの発行日とISBNは、共通の値より優先されます。</string>
+    <string name="batch_books_copy_sort_to_number">ソート番号を番号にコピー</string>
+    <string name="batch_books_decrement_all">すべてのソート番号を1減らす</string>
+    <string name="batch_books_increment_all">すべてのソート番号を1増やす</string>
+    <string name="batch_save_progress">保存中 %1$d/%2$d</string>
+    <string name="batch_author_role">役割</string>
+    <string name="batch_entity_kind">種類</string>
+    <string name="batch_reading_direction_not_set">未設定</string>
+    <string name="batch_series_direction_not_set_hint">「未設定」を選ぶと、読書方向を消去します。</string>
+    <string name="batch_validation_invalid">無効な値があります。日付、ISBN、リンク、タイトル、巻数、ソート番号を確認してください。</string>
+    <string name="batch_isbn_invalid">978または979で始まり、チェックディジットが正しいISBN-13を入力するか、空欄にしてください。</string>
+    <string name="batch_title_required">タイトルは空欄にできません。</string>
+    <string name="batch_number_required">巻数は空欄にできません。</string>
+    <string name="batch_number_sort_invalid">有限の数値を入力してください。</string>
+    <string name="batch_age_rating_invalid">年齢レーティングは0以上の整数か、空欄にしてください。</string>
+    <string name="batch_books_load_failed">一部の本を読み込めませんでした。共通フィールドは選択したすべての本に適用されますが、読み込めなかった本の個別フィールドは利用できません。</string>
+    <string name="batch_books_updated">%1$d冊を更新しました</string>
+    <string name="batch_series_updated">%1$dシリーズを更新しました</string>
+    <string name="batch_books_deleted">%1$d冊を削除しました</string>
+    <string name="batch_series_deleted">%1$dシリーズを削除しました</string>
+    <string name="batch_series_komf_queued">komfジョブを%1$d件キューに追加しました</string>
+</resources>

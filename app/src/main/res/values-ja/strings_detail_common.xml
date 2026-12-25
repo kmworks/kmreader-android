@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="detail_show_more">もっと見る</string>
+    <string name="detail_show_less">折りたたむ</string>
+    <string name="detail_copy_title">タイトルをコピー</string>
+    <string name="detail_copied">コピーしました!</string>
+    <string name="detail_summary_from_book">（%1$s巻より）</string>
+</resources>

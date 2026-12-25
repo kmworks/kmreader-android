@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="download_no_session">有効なセッションがありません</string>
+    <string name="download_wrong_instance">再試行するには、このダウンロードを開始したサーバーアカウントに切り替えてください</string>
+    <string name="download_failed">ダウンロードに失敗しました</string>
+    <string name="download_status_downloading">ダウンロード中</string>
+    <string name="download_status_queued">待機中</string>
+    <string name="download_status_paused">一時停止中</string>
+    <string name="download_status_failed">失敗</string>
+</resources>

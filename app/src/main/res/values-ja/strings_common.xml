@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="common_cancel">キャンセル</string>
+    <string name="common_save">保存</string>
+    <string name="common_delete">削除</string>
+    <string name="common_edit">編集</string>
+    <string name="common_done">完了</string>
+    <string name="common_back">戻る</string>
+    <string name="common_close">閉じる</string>
+    <string name="common_more">その他</string>
+    <string name="common_share">共有</string>
+    <string name="common_download">ダウンロード</string>
+    <string name="common_retry">再試行</string>
+    <string name="common_all">すべて</string>
+    <string name="common_search">検索</string>
+    <string name="common_load_failed">読み込みに失敗しました</string>
+    <string name="common_refresh">更新</string>
+    <string name="common_add">追加</string>
+    <string name="common_confirm">OK</string>
+    <string name="common_loading">読み込み中…</string>
+    <string name="common_open">開く</string>
+    <string name="common_reset">リセット</string>
+    <string name="common_name">名前</string>
+    <string name="common_title">タイトル</string>
+    <string name="common_none">なし</string>
+    <string name="common_off">オフ</string>
+    <string name="common_load_more_failed">続きを読み込めませんでした</string>
+    <string name="common_offline">オフライン</string>
+    <string name="common_offline_cached_hint">サーバーに接続できないため、キャッシュを表示しています。タップで再試行します。</string>
+    <string name="common_action_failed_retry">%1$sに失敗しました。しばらくしてからもう一度お試しください</string>
+    <string name="common_author">著者</string>
+    <string name="common_series">シリーズ</string>
+    <string name="common_book">本</string>
+    <string name="common_collection">コレクション</string>
+    <string name="common_readlist">読書リスト</string>
+    <string name="common_tag">タグ</string>
+    <string name="common_all_libraries">全ライブラリ</string>
+    <string name="common_refresh_cover">表紙を更新</string>
+    <string name="common_unread">未読</string>
+    <string name="common_completed">読了</string>
+    <string name="common_page_number">ページ %1$d</string>
+    <plurals name="book_pages">
+        <item quantity="other">%1$dページ</item>
+    </plurals>
+    <plurals name="book_count">
+        <item quantity="other">%1$d冊</item>
+    </plurals>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="selection_more_actions">その他の操作</string>
+    <string name="selection_delete_files">ファイルを削除</string>
+    <string name="selection_batch_progress">処理中 %1$d / %2$d</string>
+    <string name="selection_batch_failure">%2$d件中%1$d件が失敗しました</string>
+    <string name="selection_item_selected">選択中</string>
+    <string name="selection_select_loaded">読み込み済みを選択</string>
+    <string name="selection_deselect_loaded">読み込み済みの選択を解除</string>
+    <string name="selection_delete_books_title">選択した本のファイルを削除しますか？</string>
+    <string name="selection_delete_series_title">選択したシリーズのファイルを削除しますか？</string>
+    <string name="selection_delete_files_message">選択した%1$d件のファイルを削除しますか？この操作は取り消せません。</string>
+</resources>

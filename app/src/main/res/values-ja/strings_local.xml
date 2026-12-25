@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="local_title">このデバイス上</string>
+    <string name="local_import_action">本をインポート</string>
+    <string name="local_importing">%1$sをインポート中</string>
+    <string name="local_importing_generic">インポート中…</string>
+    <string name="local_empty_title">まだ本がありません</string>
+    <string name="local_empty_body">CBZ、CBR、ZIP、PDF、EPUBファイルはこのデバイスに保存されます。どこにもアップロードされません。</string>
+    <string name="local_import_unsupported">このファイル形式にはまだ対応していません。</string>
+    <string name="local_import_queued">「このデバイス上」にインポート中…</string>
+    <string name="local_login_entry">「このデバイス上」を使う</string>
+    <string name="local_import_failed">インポート失敗: %1$d件</string>
+    <string name="local_instance_subtitle">このデバイスに保存されている本</string>
+    <string name="settings_local_libraries_title">ローカルライブラリ</string>
+    <string name="settings_local_libraries_subtitle">このデバイス上のフォルダ</string>
+    <string name="local_libraries_intro">本は選択したフォルダに残ります。ここでフォルダを削除しても登録が解除されるだけで、ファイルが削除されることはありません。</string>
+    <string name="local_libraries_add">フォルダを追加</string>
+    <string name="local_libraries_not_a_folder">フォルダではありません。単独のファイルではなく、フォルダを選んでください。</string>
+    <string name="local_libraries_rescan">再スキャン</string>
+    <string name="local_libraries_oneshot">サブフォルダを読み切りとして扱う</string>
+    <string name="local_libraries_oneshot_subtitle">サブフォルダ内も含め、すべてのファイルを独立した本として扱います。オフの場合は、第1階層のサブフォルダがそれぞれシリーズになります。</string>
+    <string name="local_libraries_remove">削除</string>
+    <string name="local_libraries_remove_title">「%1$s」を削除しますか？</string>
+    <string name="local_libraries_remove_body">このフォルダの本をKMReaderから削除します。フォルダとファイルはそのまま残ります。</string>
+    <string name="local_libraries_scanning">スキャン中…</string>
+    <string name="local_libraries_failed">スキャンに失敗しました: %1$s</string>
+    <string name="local_libraries_grant_lost">このフォルダへのアクセスをもう一度許可してから、再スキャンしてください。</string>
+    <string name="local_libraries_books">%1$d冊</string>
+    <string name="local_libraries_last_scan">最終スキャン: %1$s</string>
+    <string name="local_libraries_empty">登録したフォルダはまだありません。追加すると、本を元の場所のまま読めます。</string>
+    <string name="local_libraries_scan_result">%1$d件追加、%2$d件削除</string>
+    <string name="local_libraries_scan_skipped">%1$d件スキップ（読み取れない、または本ではないファイル）</string>
+    <string name="local_libraries_managed">インポートした本</string>
+    <string name="lists_local_empty_title">このデバイスにリストはありません</string>
+    <string name="lists_local_empty_subtitle">ファイルのComicInfo.xmlに指定があると、リストが表示されます（SeriesGroupはコレクション、AlternateSeriesとStoryArcは読書リスト）。「コレクションに追加」や「読書リストに追加」の画面からも作成できます。</string>
+    <string name="local_libraries_managed_subtitle">アプリのストレージ内のコピー</string>
+    <string name="local_import_confirm_title">「このデバイス上」にインポートしますか？</string>
+    <string name="local_import_confirm_body">本をKMReaderにコピーします。接続中のサーバーは変更されません。</string>
+    <string name="local_import_confirm_action">インポート</string>
+    <string name="local_import_duplicate">すでに「このデバイス上」にあります</string>
+    <string name="local_import_drm">このEPUBはDRMで保護されています</string>
+    <string name="local_import_open_failed">ファイルを開けませんでした。</string>
+    <string name="stats_local_catalog_note">このデバイス上の本から集計しています</string>
+</resources>

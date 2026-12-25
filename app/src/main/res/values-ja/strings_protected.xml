@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="protected_auth_prompt_title">KMReader</string>
+    <string name="protected_auth_unlock_reason">この保護されたサーバーのロックを解除するには認証してください。</string>
+    <string name="protected_auth_show_reason">保護されたサーバーを表示するには認証してください。</string>
+    <string name="protected_auth_change_reason">このサーバーの保護を変更するには認証してください。</string>
+    <string name="protected_auth_unavailable">このデバイスではデバイス認証を利用できません。</string>
+    <string name="protected_auth_failed">認証に失敗しました。</string>
+    <string name="protected_locked_title">サーバーはロックされています</string>
+    <string name="protected_locked_message">アプリがバックグラウンドに移ったため、この保護されたサーバーはロックされました。続けるには認証するか、別のインスタンスに切り替えてください。</string>
+    <string name="protected_unlock">ロック解除</string>
+    <string name="protected_leave">離れる</string>
+    <string name="protected_privacy_title">プライバシー</string>
+    <string name="protected_server_toggle">保護されたサーバー</string>
+    <string name="protected_server_toggle_hint">このサーバーを通常のサーバー一覧から非表示にし、切り替える前にデバイス認証を要求します。</string>
+    <string name="protected_requires_auth">保護されたサーバーにはデバイス認証が必要ですが、このデバイスでは利用できません。</string>
+    <string name="protected_show_servers">保護されたサーバーを表示</string>
+    <string name="protected_visibility_footer">保護されたサーバーは、認証するまで表示されません。アプリがバックグラウンドに移ると再び非表示になります。</string>
+    <string name="protected_lock_section_title">保護されたサーバー</string>
+    <string name="protected_lock_in_background">アプリを離れたらロック</string>
+    <string name="protected_leave_automatically">自動的に切り替える</string>
+    <string name="protected_leave_target">切り替え先</string>
+    <string name="protected_lock_footer_manual">アプリがバックグラウンドに移ると保護されたサーバーはロックされ、戻ったときに認証を求めます。再起動後は代わりに「このデバイス上」が開きます。</string>
+    <string name="protected_lock_footer_auto">アプリを離れると、保護されたサーバーから必ず離れます。戻ったとき、または再起動後に、確認なしでここで選んだサーバーに切り替わります。接続できない場合はオフラインモードで開きます。その他のエラー時は「このデバイス上」を開きます。</string>
+</resources>
